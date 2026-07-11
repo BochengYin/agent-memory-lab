@@ -1,4 +1,8 @@
-# Codex 可行性审阅 — membench2 设计草案 v0
+# Legacy Codex 可行性审阅 — Agent Memory Lab 设计草案 v0
+
+> 这是 2026-07-11 在项目仍使用临时名称 `membench2` 时生成的历史审阅记录。
+> 正文中的旧术语、schema 和 `membench-*` Docker identifiers 按原始证据保留；当前规范
+> 以 [design.zh.md](./design.zh.md) 为准，不应从本文件复制 active naming。
 
 - 日期：2026-07-11；codex-cli 0.144.1，model gpt-5.6-sol，effort medium
 - 审阅对象：docs/design.zh.md v0 + 末尾 9 个可行性问题
