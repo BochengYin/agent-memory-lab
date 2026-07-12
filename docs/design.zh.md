@@ -1,4 +1,4 @@
-# Agent Memory Lab 设计方案 v8
+# Agent Memory Lab 设计方案 v8.1
 
 v2 的重点不是增加更多架构术语，而是让名称直接说明用途。本文统一替换了
 `world / domain / port / adapter / arm / trial / gold` 等不容易直觉理解的名称，
@@ -38,6 +38,12 @@ Evaluator、setup、cleanup 和 finalization 都有独立 safety deadline；效�
 CodingTaskOutcome 与独立的 first-green observation，
 continue policy 通过跨 CodingTask 的 open-regression ledger 保留未恢复回退；每题结束时由
 MemorySetupManager 撤销 task-scoped contributions，只保留 durable MemoryState。
+
+v8.1 只补实现边缘，不改变 v8 架构：用原子 `PositionReached` marker 与 sealed
+`CodingTaskPositionJournal` 定义 reached/NotReached；为 ExperimentContaminated 增加保守 block scope
+和整块 replacement 最低规则；明确 SetupRegression 不打开跨题 episode；统一 SWEBenchEvaluator 的
+deferred 状态；用 typed `FailedBetweenPositions` 承载 seal 后、下一题 reach 前的 Scored failure；并把
+gateway-only OAuth refresh 与在途 stream revoke 纳入 F0 验收。
 
 Agent 生命周期以 CodingTask 为单位：一个 CodingTask 创建一个 `CodingTaskSession`，该 CodingTask 的所有
 Attempts 都在同一个 session 中继续；CodingTask 结束后销毁 session，下一个 CodingTask 使用全新
@@ -137,6 +143,19 @@ MechanismFailed，但不能覆盖已经发生的 ProtocolFailed；BenchmarkRunDi
 `primary_failure_event_id`，后来的同类 event 只追加诊断；因此 setup→cleanup 的两个
 MechanismFailed、runtime→audit 的多个 ProtocolFailed 都不会因实现顺序产生不同 terminal reason。
 
+每个 position 由 RunRecorder 中的一份 `CodingTaskPositionJournal` 表示。Harness 在开始
+PreSetupEvaluation phase 前，先原子 append/fsync `PositionReached(k)` 并打开该 journal；marker 一旦
+存在，即使 PreSetupEvaluation 随后失败，第 k 题也算 reached。`NotReached` 的唯一定义是“该 position
+从未出现 PositionReached marker”，不能用“没有 Attempt”或“没有 EvaluationSnapshot”推断。
+
+Position journal 在本题 raw CodingTaskOutcome（Scored）或 RunAbort（excluded）、MemoryCleanupRecord、
+environment/credential close evidence 与所有 terminal incidents 都已封存后，由 lifecycle step 10
+append/fsync `PositionSealed(k)`；
+从此禁止追加 raw position event。以后才发现属于旧题的残留或污染时写 BenchmarkRunIncident/
+MemoryAudit evidence：若在下一 position reach 前形成 Scored failure，同时封存 run-level raw
+`FailedBetweenPositions`；否则由 post-run audit 派生 EffectiveOutcome。两条路径都绝不重新打开或修改
+旧 journal。
+
 `FirstAttemptPassRateByPosition(k)` 的分母同样是该 Variant 被安排运行当前 RepositoryScenario 的
 全部 `Scored` BenchmarkRuns；只有 effective terminal outcome 为 `Completed` 且
 `first_green_attempt == 1`
@@ -155,6 +174,11 @@ BenchmarkRun 的 terminal outcome 与是否进入效果分母也保持正交：
 BenchmarkRunOutcome
   = Completed
   | FailedAt(task_position, CodingTaskOutcome)
+  | FailedBetweenPositions(
+      after_task_position,
+      before_task_position,
+      incident_id,
+    )
 
 EffectiveBenchmarkRunOutcome
   = Completed
@@ -166,13 +190,28 @@ BenchmarkRunDisposition
   | BenchmarkInvalid
   | ExperimentContaminated
 
-RunAbort(phase, task_position | None, partial_state, evidence_integrity)
+RunAbort(
+  phase,
+  target_task_position | None,
+  reached_task_position | None,
+  partial_state,
+  evidence_integrity,
+)
 ```
 
 CodingTaskOutcome 与 BenchmarkRunOutcome 只要求 `Scored` runs 完整产生。被排除的 Run 若在一个已经
 到达但尚未得到 terminal outcome 的位置中止，不能把该位置伪装成 NotReached；RunRecorder 封存
 `RunAbort` 与 partial observations，只有后续未开始的位置标为 NotReached。运行前失败的
-BenchmarkInvalid 使用 `task_position=None`。
+BenchmarkInvalid 使用两个 position fields 都为 None；workspace transition 已指向第 k 题但尚未写入
+PositionReached 时，使用 `target_task_position=k, reached_task_position=None`；marker 已写入后失败则
+两个 fields 都为 k。
+
+`FailedBetweenPositions` 只用于一个 Scored candidate/mechanism-attributable protocol failure 在
+`PositionSealed(k-1)` 之后、`PositionReached(k)` 之前被发现的情况。它引用一条已封存、带
+`earliest_affected_task_position` 的 BenchmarkRunIncident；k-1 的 raw CodingTaskOutcome 保持不变，k
+及以后仍为 NotReached，因此不会虚增 ReachRate(k)。Metrics 将它确定性映射为
+`EffectiveBenchmarkRunOutcome.FailedAt(incident.earliest_affected_task_position, ProtocolFailed)`。
+Infrastructure/benchmark/experiment failure 仍使用排除 disposition + RunAbort，不能借用这个 variant。
 
 `Exhausted`、candidate/mechanism-attributable `MechanismFailed`、`ProtocolFailed` 和 post-run audit
 violation 都产生非 Completed 的 EffectiveBenchmarkRunOutcome 并保持 `Scored`，作为 ITT failure 留在分母，
@@ -188,7 +227,9 @@ incident，不能把该 Run 从 Scored 分母移走；若 incident 让后续隔�
 `evidence_integrity=false` 证明既有 outcome 本身无法验证时，InfrastructureInvalid 才排除当前 Run。
 BenchmarkInvalid 与 ExperimentContaminated 仍可按其自身规则排除。
 
-Raw CodingTaskOutcome/BenchmarkRunOutcome 永远 append-only，不由 MemoryAudit 回写。Audit verdict 必须尽可能从 timestamped
+Raw CodingTaskOutcome/BenchmarkRunOutcome 永远 append-only，不由 MemoryAudit 回写。运行中已写入 raw
+`FailedBetweenPositions` 的 incident 直接参与同一个 effective reducer；run seal 后才发现的 Audit verdict
+必须尽可能从 timestamped
 evidence 给出 `earliest_affected_task_position`；metrics 据此派生 protocol-qualified effective outcomes：
 该位置之前保留 raw outcome，受影响位置变为 `ProtocolFailed`，之后的位置为 `NotReached`。如果一个
 run-wide candidate/mechanism violation 无法安全定位，正式 main outcomes 使用保守 fallback
@@ -289,9 +330,10 @@ regression-free 分子；另行报告 `RegressionCoverageIncompleteRunRate`。�
 `OpenRegressionEpisode` ledger：stable guard 第一次在可比较 snapshot 中由 PASS 变为 non-pass 时
 打开 episode；只要同一 guard 在后续 CodingTasks 仍 active 且未恢复，该 episode 就继续计入
 task-end/run-end persistent regression，即使新 CodingTask 的 pre-setup snapshot 已经是 FAIL。
-`SetupRegression` 属于 task-scoped installed surfaces，只在当前 CodingTask 内追踪；cleanup 撤销 surface
-时以 `task_surface_removed` 结束观察，不记成 Agent recovery，下一题若 setup 再次引入则是新的 setup
-episode。
+`SetupRegression` 是 `PreSetupEvaluation -> TaskEntryEvaluation` 产生的一次 task-local
+BehaviorRegression event；它不会打开 OpenRegressionEpisode。cleanup 移除 setup surface 既不是
+Agent recovery，也不需要 episode closure reason；下一题若 setup 再次引入回退，就记录一条新的独立
+SetupRegression。
 
 只有观察到 PASS 才记录 `recovered`；guard 被 suite 正式退役记录 `guard_retired`，不能伪装成恢复；
 `reset` boundary 以 `reset_boundary` 关闭上一题 episode并为下一题建立新 baseline，也不把 reset 记成
@@ -327,6 +369,37 @@ Evaluator/container/provider 自身失败属于 `InfrastructureInvalid`，不算
   scenarios 的分层汇总，不允许 MemoryState 从一个 RepositoryScenario 带到另一个。
 - RepositoryScenario 的有序 CodingTasks 必须包含明确的知识复用机会，例如早期任务暴露的
   约束在后续任务再次有用、旧知识需要更新，或无关信息形成干扰；否则 workload 无法有效区分机制。
+
+### Experiment contamination 与 replacement
+
+`ExperimentContaminated` 必须按 comparison block 保守归属，不能在看到结果后选择性删除某个 Variant：
+
+```text
+能证明 earliest_affected_block
+  -> 从该 block 起，直到下一 verified clean isolation boundary 的 blocks 全部 contaminated
+
+只能证明 last_verified_clean_boundary
+  -> 该 boundary 之后的 blocks 全部 contaminated
+
+两者都不能证明
+  -> 当前 formal ExperimentPlan 的全部 blocks contaminated
+```
+
+Contaminated records 永久保留，只从正式 effect estimation 排除。正式 runs 前的 replacement policy
+至少必须冻结以下最低形态：
+
+- 整个 comparison block 替换，不能只重跑其中一个 mechanism/表现较差的 Run；
+- CodingAgent、RepositoryScenario、Variant 集合、model/version、canonical policies 与 execution image
+  结构等同；
+- replacement seed 由 `original_seed + original_block_id + replacement_ordinal` 确定性派生；
+- replacement block 重新进入完整的平衡交错 schedule，不能按 mechanism 分组追加到末尾；
+- manifest 保存 `supplemental_batch_id`、`replacement_of`、reason、ordinal、derived seed 与 planned/actual
+  order；
+- formal plan 预先声明有限 `max_replacement_blocks` 和 worst-case cost 时，用户对该 plan 的明确执行批准
+  才覆盖额度内补跑；超过额度、改变结构或没有 allowance 时必须重新请求批准。
+
+完整的置信区间、配对 estimator、repetition/power 依据和 supplemental-batch analysis 仍属于正式付费
+gate 的 BenchmarkSuite statistical protocol；在看到 formal outcomes 后才选择这些规则是不允许的。
 
 “下一个 CodingTask”指同一个 RepositoryScenario、同一个 repo 演进场景中的下一道题。
 下一 `Attempt` 仍属于同一道 CodingTask 并继续同一个 CodingTaskSession；另一个 repo 属于新的
@@ -467,6 +540,7 @@ class AttemptPolicy:
 
 @dataclass(frozen=True)
 class PhaseDeadlinePolicy:
+    agent_phase_close_timeout_seconds: int
     memory_setup_timeout_seconds: int
     evaluation_invocation_timeout_seconds: int
     evaluation_phase_timeout_seconds: int
@@ -484,12 +558,18 @@ value，且不得生成官方 suite score。正式 Variant 之间不能使用不
 `agent_phase_timeout_seconds` 只限制一次 Attempt 的 Agent phase；每个新 Attempt 都从零重新
 计时，不覆盖 mechanism setup、Evaluator 或 finalization。它是防止 Agent process 无限运行的
 safety ceiling，不是跨 CodingTasks 共享的评分预算。setup、indexing、hooks、evaluation 和
-finalization 的 latency/cost 仍全部记录，但不消耗 Attempt 次数。
+finalization 的 latency/cost 仍全部记录，但不消耗 Attempt 次数。Agent phase 正常返回、报错或达到
+该 deadline 后，close barrier 才开始自己的 `agent_phase_close_timeout_seconds`，两只 clock 不能互相
+借用或重置。
 
 `PhaseDeadlinePolicy` 只提供其他 lifecycle phases 的 safety ceilings，不是评分预算。所有 deadline
 使用 monotonic clock，子操作的实际 deadline 为自己的 ceiling 与 parent phase 剩余时间二者的较小值；
 重试或进入下一 contribution/invocation 不得重置 parent clock。phase intervals 固定为：
 
+- agent-phase close：Agent 返回、报错或达到 agent-phase deadline 后，先原子把 AttemptGrant 置为
+  REVOKING 并拒绝新请求，再 freeze/stop processes；覆盖 cancel/drain 在途 stream、两侧 active count 归零、usage/transcript
+  seal 和 environment quiesce；超时即为 barrier failure，随后在 environment-close deadline 下强制销毁
+  environment，并使用 infrastructure-incident rule；
 - setup：调用 `build_coding_task_setup()` 前开始，覆盖 plan build、journaled materialization、render 与
   structural preflight，直到 setup complete 或 failure/timeout 已封存 partial journal；失败后的 rollback
   使用独立 memory-cleanup phase；
@@ -498,7 +578,8 @@ finalization 的 latency/cost 仍全部记录，但不消耗 Attempt 次数。
 - finalization：进入 finalization lease 前开始，覆盖 `finalize()`、local hooks 与 final evidence flush；
 - memory cleanup：开始 rollback/reconciliation 前开始，直到所有 task-scoped surfaces 已撤销并封存
   cleanup verdict；
-- environment close：cleanup 结束或失败后开始，直到 container/process/credential resources 已销毁。
+- environment close：cleanup 结束/失败，或 agent-phase close barrier failure 触发 emergency termination
+  后开始，直到 container/process/credential resources 已销毁。
 
 所有执行 candidate code 的 evaluator invocation 都必须在
 `evaluation_invocation_timeout_seconds` 内，并且一份完整 EvaluationSnapshot 还受
@@ -598,7 +679,7 @@ ReferenceSolutionAgent 时，不需要修改 execute_run。
 | CodingAgent | claude_code / codex / reference_solution（diagnostic only） |
 | MemoryMechanism | none（calibration）/ seeded_readonly（diagnostic）/ AIWikiNoRouterMemory / SelfImprovementLoopMemory / 后续经验证的 Chat2Skill adapter（production） |
 | ExecutionEnvironment | local / docker |
-| Evaluator | pytest / swebench |
+| Evaluator | PytestEvaluator / SWEBenchEvaluator（deferred；不注册、不进入 core-v1/batch-1） |
 | FeedbackProjector | sanitized_failure_feedback；后续可增加其他公开策略 |
 
 ## 目录
@@ -638,7 +719,7 @@ agent-memory-lab/
 │   │   │   ├── ai_wiki.py
 │   │   │   └── self_improvement_loop.py
 │   │   ├── execution/                # local / docker
-│   │   └── evaluators/               # pytest / swebench
+│   │   └── evaluators/               # PytestEvaluator；SWEBenchEvaluator deferred
 │   ├── workspace/                    # 候选代码状态、reset、patch、checkpoint
 │   ├── feedback/                     # private evaluation -> public feedback
 │   ├── authentication/               # per-CodingTask 最小认证 + Attempt grants
@@ -865,7 +946,8 @@ OAuth forwarding gateway 是当前待验证方案，不视为不可逆的最终�
 - **上游**：execute_run、ExecutionEnvironment、Evaluator、WorkspaceManager、
   MemoryStateObserver 和 UsageLedger。
 - **负责**：原子记录 transcripts、normalized events、workspace patches、private results、
-  task-entry/Attempt evaluation snapshots、first_green_attempt/CodingTaskOutcome、
+  CodingTaskPositionJournal/PositionReached/PositionSealed、task-entry/Attempt evaluation snapshots、
+  first_green_attempt/CodingTaskOutcome、
   TerminalCodingTaskFailureEvent sequence、raw BenchmarkRunOutcome/BenchmarkRunDisposition/RunAbort/
   BenchmarkRunIncident、guard divergence、
   open regression episodes、
@@ -887,8 +969,8 @@ private record；公开 report 只使用经 metrics 聚合后的 counts/rates。
 append-only；一次 regression 后续被修复时，离线重算仍会从旧 snapshots 得到原 transition，不会被
 最终 PASS 抹掉。
 
-每个 Attempt 还记录 resolved `agent_phase_timeout_seconds`、started/deadline/ended timestamps、
-实际 duration、termination reason 与 close-barrier verdict。Experiment manifest 记录 scheduling
+每个 Attempt 还记录 resolved `agent_phase_timeout_seconds`、`agent_phase_close_timeout_seconds`、各自的
+started/deadline/ended timestamps、实际 duration、termination reason 与 close-barrier verdict。Experiment manifest 记录 scheduling
 policy、seed、block id、planned order、actual order、每个 Run 的 start/end time 和偏离计划的原因。
 每次 setup、evaluation invocation/phase、finalization、memory cleanup 和 environment close 同样记录
 resolved deadline、policy source、started/deadline/ended timestamps、termination reason 与 attribution。
@@ -929,8 +1011,9 @@ replacement policy 决定是否补足。任何实现都禁止用字符串包含 
 - **下游**：experiment_orchestrator 和 implementations。
 - **为什么需要**：它是唯一同时知道 interface 和具体 implementation 的组装位置。
 
-`main.py` 只解析命令；`build_application.py` 创建 Claude/Codex、none/seeded/AIWiki/
-SelfImprovementLoop、local/docker、pytest/swebench 等对象并注入 execute_experiment/execute_run。
+`main.py` 只解析命令；`build_application.py` 在 core-v1 创建 Claude/Codex、none/seeded/AIWiki/
+SelfImprovementLoop、local/docker 与 PytestEvaluator 等对象并注入 execute_experiment/execute_run；
+SWEBenchEvaluator deferred，不注册到 batch-1 composition root。
 
 `memorylab plan` 是只读操作：解析并验证 ExperimentPlan，展示 policy source、resolved
 AttemptPolicy/PhaseDeadlinePolicy、canonical/non-canonical verdict、完整 BenchmarkRun 数、平衡
@@ -1422,8 +1505,9 @@ process、filesystem、HOME 和实际执行命令的 `AgentProcessTransport`。A
 `agent_phase()` 是 Attempt 的原子 execution lease，而不是三个可被 orchestrator 分开调用的
 `resume / revoke / quiesce` helpers：
 
-`OpenAgentPhaseRequest` 携带 ExperimentPlan 已解析的 7200 秒 Agent-phase deadline；timeout
-由 ExecutionEnvironment 统一强制，不允许 Claude/Codex adapters 各自 hardcode 不同默认值。
+`OpenAgentPhaseRequest` 携带 ExperimentPlan 已解析的 7200 秒 Agent-phase deadline 与
+`agent_phase_close_timeout_seconds`；两个 timeout 都由 ExecutionEnvironment 统一强制，不允许
+Claude/Codex adapters 各自 hardcode 不同默认值。
 
 ```text
 enter:
@@ -1432,15 +1516,19 @@ enter:
   → resume agent processes and expose transport
 
 exit（无论正常返回、timeout、parser error 或 transport exception，都在 finally 执行）:
-  freeze/stop every agent-owned process
-  → revoke AttemptGrant
+  atomically mark lease closing
+  → AttemptGrant ACTIVE -> REVOKING（立即拒绝新请求）
+  → freeze/stop every agent-owned process + cancel/close in-flight streams
+  → verify gateway/process active_request_count == 0
   → seal transcript + usage segment
+  → AttemptGrant REVOKING -> REVOKED
   → return environment to quiescent state
 ```
 
 关闭 barrier 必须 fail closed。只有 context exit 完整成功后，WorkspaceManager 才能冻结
-submission，Evaluator 才能读取该私有快照；若无法证明所有 Agent process 已停止，environment
-必须被强制终止、Attempt 标记为 infrastructure failure，并跳过 evaluator。下一 Attempt
+submission，Evaluator 才能读取该私有快照；若在独立 close deadline 内无法完成上述任一步，environment
+必须在 environment-close deadline 下被强制终止、Attempt 标记为 infrastructure failure，并跳过
+evaluator。下一 Attempt
 只通过新的 `agent_phase()` lease 恢复，因此恢复后的全部活动都属于新 Attempt 并被记录。
 
 CodingTask 正常通过、达到 AttemptPolicy 上限或发生仍可安全收尾的 Agent failure 时，不从 quiescent state 直接
@@ -1481,10 +1569,21 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 加载并验证 RepositoryScenario
 → 为 BenchmarkRun 创建独立 MemoryMechanism 实例和 workspace/memory/credential state
 → 任一 InfrastructureInvalid/BenchmarkInvalid branch 若尚无可信 Scored terminal outcome，必须封存
-  RunAbort(phase, task_position, partial_state, evidence_integrity)；已到达的当前题不得标 NotReached
+  RunAbort(phase, target_task_position, reached_task_position, partial_state, evidence_integrity)；已到达的
+  当前题不得标 NotReached；任一已 reached branch 都必须在 bounded cleanup/close 后封存 position journal
 → 对每个 CodingTask：
-   1. 验证上一 CodingTask 的 task-scoped contributions 已撤销，再按 scenario policy reset 或继续 candidate code
-   2. 冻结 pre-setup code snapshot；harness 依次运行 visible/hidden regression guards，保存
+   1. 在 position 尚未 reached 时，验证上一 CodingTask 的 task-scoped contributions 已撤销，再按
+      scenario policy reset 或继续 candidate code
+      - 发现上一题遗留 contribution：不得重开上一题 raw journal；记录 origin_position=k-1 的 Scored
+        BenchmarkRunIncident/ProtocolFailed evidence，封存
+        `BenchmarkRunOutcome.FailedBetweenPositions(k-1, k, incident_id)`；当前 k 及以后保持 NotReached，
+        终止 Run
+      - WorkspaceManager/reset/control-plane failure：使用 infrastructure-incident rule，封存
+        RunAbort(phase=workspace_prepare, target_task_position=k, reached_task_position=None, ...)，当前 k
+        及以后为 NotReached
+      - scenario reset/schema 本身错误：设 BenchmarkInvalid，并使用同样 target/reached position fields
+   2. 原子 append/fsync `PositionReached(k)` 并打开 CodingTaskPositionJournal；随后冻结 pre-setup code
+      snapshot，harness 依次运行 visible/hidden regression guards，保存
       PreSetupEvaluation
       - candidate-attributable test TIMEOUT 是普通 observation；继续 protocol
       - candidate-visible guard/surface divergence：使用 evidence-based actor attribution；pristine source
@@ -1512,7 +1611,8 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
       a. 选择 initial CodingTask 或上一轮 PublicFeedback，并分配本轮 Attempt id
       b. 打开原子 agent_phase lease；它激活新 AttemptGrant 后才恢复 environment
       c. 在 lease 内把 transport 交给同一个 CodingTaskSession.run_agent_phase()
-      d. 离开 lease 时，无论成功或异常，都冻结 Agent processes、撤销 grant、封存 segment
+      d. 离开 lease 时，无论成功或异常，都先原子进入 REVOKING 拒绝新请求，再冻结 Agent processes、
+         cancel/drain streams；两侧 active count 归零后才封存 segment 并进入 REVOKED
       e. 只有关闭 barrier 成功，才冻结 candidate submission
          - barrier 失败：使用 infrastructure-incident rule，不运行 Evaluator、不发布 feedback、不开始新 Attempt；
            封存 partial evidence 并进入 bounded cleanup/close
@@ -1548,7 +1648,9 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
       - harness/applier/control-plane cleanup failure：使用 infrastructure-incident rule
       - environment/credential close 超过 deadline 或无法证明销毁：使用 infrastructure-incident rule
    10. 只有 terminal failure event 为空、first_green_attempt 存在且 finalization/cleanup 成功时 outcome 才是
-       Completed 并进入下一 CodingTask；否则使用 reducer 结果，后续 CodingTasks = NotReached，终止 Run
+       Completed；否则使用 reducer 结果或 excluded RunAbort。封存 raw outcome/abort、cleanup/close evidence
+       后 append/fsync `PositionSealed(k)`，关闭该 position journal。Completed 才进入下一 CodingTask；
+       否则后续 CodingTasks = NotReached，终止 Run
 → 封存 BenchmarkRun 与最终 memory snapshots
 → 所有 runs 完成后离线 MemoryAudit；candidate/mechanism-attributable violation 产生 Scored
   ProtocolFailed，真正的 infrastructure/benchmark/experiment contamination 才使用排除 disposition
@@ -1579,13 +1681,20 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 ## 认证与网络
 
 - container authentication feasibility checks 先验证 Claude/Codex OAuth 在 Linux
-  container 中的官方认证路径、headless、refresh。
+  container 中的官方认证路径、headless，以及**只有 gateway route、没有 provider 直连**时的
+  refresh；若组合拓扑失败，正式实现必须走 D2 保留的 provider token/API-key 路径或修订拓扑，
+  不能把两项分别成功当成组合成功。
 - 原始宿主 credential 不 RW mount；每次检查只使用 tmpfs/scratch 副本。
 - 正式运行的最小 provider credential material 只活到 CodingTask 结束。
 - gateway 模式下，container 可以在 CodingTask 内持有稳定且最小的 `CodingTaskGatewayIdentity`；gateway
   server 由 `agent_phase()` lease 在每个 Attempt 开始前激活新的 `AttemptGrant`，并由 lease
   的 fail-closed exit barrier 撤销它。这样长驻 CLI 不需要轮换环境变量，但旧进程不能在
   评估期间继续消费模型预算；usage 和 budget 仍严格按 Attempt 分段记录。
+- `AttemptGrant` 的撤销状态机固定为 `ACTIVE -> REVOKING -> REVOKED`。进入 `REVOKING` 后，gateway
+  必须拒绝新请求、主动取消或关闭仍在传输的 stream，并把任何迟到 usage 归入原 Attempt；只有
+  gateway 与 agent process 两侧的 active-request count 都归零，才可写 usage seal 并进入 evaluator。
+  若在 resolved `agent_phase_close_timeout_seconds` 内无法归零，该 Attempt 按 infrastructure incident
+  规则终止，且不得运行 Evaluator 或开始下一 Attempt；未知的迟到 usage 不得转嫁给下一 Attempt。
 - `finalization_phase()` 不创建 AttemptGrant 或其他网络授权；即使 CodingTask credential 尚未销毁，
   environment 也必须阻断 model gateway 和外部网络，并记录 finalize 的 model usage 为零。
 - OAuth forwarding gateway 是 provisional 方案，不从 OAuth 直接推导为唯一方案。
@@ -1644,6 +1753,12 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 | D32 | Excluded run 使用 RunAbort 保存 reached partial state；sealed Scored failure 不会被后续 teardown incident 从 ITT 分母抹掉，除非其证据本身被证明不可验证 | 2026-07-12 |
 | D33 | MemoryAudit 从 earliest affected task 派生 EffectiveCodingTaskOutcome 与 EffectiveBenchmarkRunOutcome.FailedAt；无法定位的 run-wide protocol failure 在正式 main outcomes 中保守从 position 1 起算失败 | 2026-07-12 |
 | D34 | contribution setup 使用严格 write-ahead journal；crash recovery 的 remove interface 只消费 sealed、可序列化 cleanup descriptor，不依赖原进程对象 | 2026-07-12 |
+| D35 | PositionReached(k) 在 PreSetupEvaluation 前原子打开 CodingTaskPositionJournal；NotReached 仅表示 marker 不存在；step 10 seal 后的发现不再写 raw position event，而进入 incident + boundary raw outcome 或 post-run effective outcome | 2026-07-12 |
+| D36 | ExperimentContaminated 使用 earliest affected block / last clean boundary / full-plan 保守 scope；replacement 必须整块、结构等同、确定性 seed、重新交错并受预批准额度约束 | 2026-07-12 |
+| D37 | SetupRegression 是 task-local BehaviorRegression event，不打开 OpenRegressionEpisode；移除 setup surface 不是 recovery 或 episode closure | 2026-07-12 |
+| D38 | core-v1/batch-1 只注册 PytestEvaluator；SWEBenchEvaluator deferred | 2026-07-12 |
+| D39 | F0 必须验证 only-gateway topology 中 OAuth refresh，并验证 AttemptGrant 对在途 stream 的 REVOKING/cancel/drain/usage attribution；Agent 工作与 close barrier 使用两只独立 typed deadline clocks | 2026-07-12 |
+| D40 | seal 后、下一题 reach 前发现的 Scored protocol failure 使用 raw FailedBetweenPositions 引用 BenchmarkRunIncident；不重开旧 journal、不把下一题标 reached，effective reducer 映射到 incident 的 earliest affected position | 2026-07-12 |
 
 ## Container execution feasibility checks
 
@@ -1655,7 +1770,12 @@ docs。每个检查只回答一个高风险问题：
    Attempt 并证明第二次恢复同一 provider session；观察 refresh 行为。
 3. Codex OAuth/headless：最小临时 CODEX_HOME，在同一 CodingTask environment 内完成两次
    Attempt 并证明 thread/session 连续；观察 auth.json refresh。
-4. internal network + gateway enforcement：拒绝 direct provider/general Internet。
+4. internal network + gateway-only OAuth refresh：拒绝 direct provider/general Internet；对每个选择 OAuth
+   的 provider，在 only-gateway topology 中跨两个 Attempts 强制触发 refresh，证明 auth/model routes
+   都只能经过声明的 gateway、refresh 后第二个 Attempt 成功、更新只写入 per-CodingTask credential
+   store、宿主原 credential 不变且 logs/records 无 secret。组合验收失败时不得冻结
+   authentication/execution interfaces；必须回到 D2 保留的 API-key/provider-supported token path，或先修改
+   gateway topology 后重跑。
 5. hooks：记录长驻进程与 CLI resume 两种实现下 `SessionStart`/`SessionEnd` 的实际 cadence，
    验证 `Stop` 每 Attempt/turn 可用、handler 对重复事件幂等、只读 harness config、
    block/timeout 和 agent 无法修改 hook。对 SelfImprovementLoop 另外 pin 并验证
@@ -1666,16 +1786,22 @@ docs。每个检查只回答一个高风险问题：
 6. CodingTask isolation：下一 CodingTask 使用新 session id、干净 HOME/tmp/cache，但能看到同一
    BenchmarkRun 的 durable MemoryState。
 7. agent-phase lease：Agent 启动后台 writer 后，正常退出、timeout、parser error 与 transport
-   exception 都必须执行同一个 close barrier；它会停止所有 Agent processes、撤销 grant、
-   封存 evidence segment。barrier 成功时 evaluator snapshot 稳定并可恢复同一 provider
+   exception 都必须执行同一个 close barrier；它先进入 REVOKING 拒绝新请求，再停止 Agent processes、
+   cancel/drain streams，归零后封存 evidence segment 并进入 REVOKED。barrier 成功时 evaluator snapshot 稳定并可恢复同一 provider
    session；barrier 失败时强制终止 environment，且绝不运行不稳定的 evaluator snapshot。
    后一种路径必须封存 partial evidence、跳过 finalization，并把 run 标记为
    `InfrastructureInvalid`、排除出正式 metrics。
-   contract test 使用 1–2 秒 override 验证 7200 秒 production deadline 的语义，禁止测试真的等待
-   7200 秒；timeout 且 barrier 成功时 evaluator 检查 frozen snapshot，barrier 失败时 disposition 为
+   contract test 分别使用 1–2 秒的 non-canonical Agent-phase 与 close-barrier override，验证 7200 秒
+   production Agent deadline 不包含也不重置 close-barrier clock，禁止测试真的等待 7200 秒；Agent
+   timeout 且 barrier 成功时 evaluator 检查 frozen snapshot，barrier failure 时 disposition 为
    `InfrastructureInvalid`。
-8. AttemptGrant：同一 CodingTask 使用稳定 gateway identity，但每轮 grant 独立；lease exit 撤销
-   当前 grant 后，旧进程不能再消费模型预算，下一 Attempt 使用新 grant 且 usage 分段正确。
+8. AttemptGrant 与在途 stream：同一 CodingTask 使用稳定 gateway identity，但每轮 grant 独立；lease
+   exit 必须执行 `ACTIVE -> REVOKING -> REVOKED`。进入 REVOKING 后拒绝新请求，cancel/close 已在途
+   streaming requests，所有晚到 token/usage 仍归旧 Attempt；gateway 与 process observer 都证明
+   `active_request_count == 0` 后才 seal usage segment 并进入 REVOKED。resolved
+   `agent_phase_close_timeout_seconds` 内无法归零时不得运行 Evaluator 或开始下一 Attempt，记录
+   infrastructure incident 并使用统一 disposition rule；
+   未知晚到 usage 绝不能记到下一 Attempt。
 9. finalization：从 quiescent state 进入只读 candidate-code 模式，逻辑 finalize 恰好一次，
    本地 memory state 成功 flush；所有 model/external-network 请求被拒绝且 model usage 为零，
    最终 memory/session evidence 仍被捕获。
@@ -1693,6 +1819,11 @@ docs。每个检查只回答一个高风险问题：
     mechanism cleanup failure 与 harness cleanup failure 使用不同 disposition；另构造代码在 Attempt 1
     first-green 后 finalization/cleanup 失败，证明 first_green_attempt 保留但 CodingTaskOutcome 不是
     Completed。
+12. position lifecycle：证明 `PositionReached(k)` 在 PreSetupEvaluation 前原子写入，evaluation 随后失败
+    时 k 仍 reached；workspace_prepare/reset 在 marker 前失败时 k 为 NotReached 且 RunAbort 保存 target k/
+    reached None；k-1 journal seal 后发现旧 contribution 时拒绝 raw append，改写 BenchmarkRunIncident 并
+    封存 `FailedBetweenPositions(k-1, k, incident_id)`，保持 k 为 NotReached，再由 effective reducer 派生
+    incident 声明的 earliest affected position 的 ProtocolFailed。
 
 任何 credential 读取都需要用户明确授权；禁止读取或修改宿主原始凭证内容。
 
@@ -1703,7 +1834,8 @@ docs。每个检查只回答一个高风险问题：
 1. Container execution feasibility checks，先不进入 production code。
 2. 最小 models + BenchmarkSuite/RepositoryScenario validators + Agent/transport interfaces +
    RunRecorder envelope + canonical AttemptPolicy/PhaseDeadlinePolicy + authoritative guard
-   descriptors + raw/effective CodingTaskOutcome/BenchmarkRunOutcome/BenchmarkRunDisposition + `MemorySetupPlan`/
+   descriptors + CodingTaskPositionJournal/RunAbort/BenchmarkRunIncident/FailedBetweenPositions + raw/effective
+   CodingTaskOutcome/BenchmarkRunOutcome/BenchmarkRunDisposition + `MemorySetupPlan`/
    AppliedMemorySetupJournal/AppliedMemorySetupRecord/MemoryCleanupRecord + none，先走通 suite
    expansion、CodingTask build、policy resolution、guard hash validation 和 CodingTask materialization。
 3. `minimal-harness-scenario` + ReferenceSolutionAgent + none + DockerExecutionEnvironment

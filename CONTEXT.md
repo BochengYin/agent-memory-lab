@@ -40,9 +40,9 @@ _Avoid_: Run budget, cost score, provider timeout
 
 **PhaseDeadlinePolicy**:
 The BenchmarkSuite-owned canonical safety ceilings for memory setup, individual evaluation
-invocations, the whole evaluation phase plus its setup/teardown overhead margin, finalization,
-memory cleanup, and
-environment close. It
+invocations, the whole evaluation phase plus its setup/teardown overhead margin, Agent-phase close
+barrier, finalization, memory cleanup, and environment close. Agent work and its close barrier use
+independent clocks. It
 requires typed candidate, mechanism, or infrastructure attribution rather than acting as a scoring
 budget.
 _Avoid_: Attempt timeout, provider timeout, one global timeout
@@ -179,6 +179,14 @@ Completed, with the earliest sealed event as the tie-break within one class. Lif
 events and calls one reducer; it never overwrites a prior outcome directly.
 _Avoid_: GreenOutcome, AttemptsToGreen integer for every task, pass boolean
 
+**CodingTaskPositionJournal**:
+The append-only raw record opened by an atomic `PositionReached(k)` marker immediately before the
+PreSetupEvaluation phase. `NotReached` means that marker never existed. The journal seals after the
+raw outcome or RunAbort plus cleanup/close evidence. A later finding becomes a BenchmarkRunIncident;
+before the next position is reached it may also seal a run-level `FailedBetweenPositions`, otherwise
+audit derives an effective outcome. Neither path reopens raw position history.
+_Avoid_: Attempt journal, mutable task result, inferring reached from an Attempt
+
 **TerminalCodingTaskFailureEvent**:
 One append-only, ordered `Exhausted`, `MechanismFailed`, or `ProtocolFailed` event that blocks the
 current CodingTask from completing. Ordinary failed Attempts, candidate test timeouts, and
@@ -194,8 +202,11 @@ append-only diagnostics.
 _Avoid_: Mutating raw CodingTaskOutcome, counting unaudited passes
 
 **BenchmarkRunOutcome**:
-The raw execution-seal result for a Scored run: `Completed` or
-`FailedAt(task_position, CodingTaskOutcome)`. It remains append-only after audit.
+The raw execution-seal result for a Scored run: `Completed`,
+`FailedAt(task_position, CodingTaskOutcome)`, or `FailedBetweenPositions(after, before, incident_id)`
+when an attributable protocol failure is discovered after one position seals and before the next is
+reached. The boundary variant preserves both adjacent raw position outcomes and maps through its
+incident's earliest affected position. It remains append-only after audit.
 _Avoid_: BenchmarkRunDisposition, completion boolean, invalid status
 
 **EffectiveBenchmarkRunOutcome**:
@@ -210,10 +221,19 @@ Whether a run is `Scored`, `InfrastructureInvalid`, `BenchmarkInvalid`, or
 three dispositions are excluded from effect estimation under a predeclared replacement policy.
 _Avoid_: Valid boolean, one generic invalid status, excluding mechanism failures
 
+**ExperimentContaminated**:
+The block-level excluded disposition used when cross-Run or cross-Variant isolation can no longer be
+proven. Scope starts at the earliest affected block, otherwise after the last verified clean
+boundary, otherwise at the first block of the formal plan. Replacement is whole-block,
+structure-equivalent, deterministically seeded, interleaved, retained alongside originals, and
+bounded by pre-approved allowance.
+_Avoid_: Dropping one bad-looking Run, ad hoc rerun, deleting contaminated evidence
+
 **RunAbort**:
-The phase, optional reached task position, partial state, and evidence-integrity verdict sealed when
-an excluded run stops before an honest terminal BenchmarkRunOutcome exists. A reached unresolved
-task is not mislabeled NotReached.
+The phase, optional target task position, optional reached task position, partial state, and
+evidence-integrity verdict sealed when an excluded run stops before an honest terminal
+BenchmarkRunOutcome exists. A workspace-transition failure can target position k before it is
+reached; a reached unresolved task is never mislabeled NotReached.
 _Avoid_: CodingTaskOutcome for infrastructure failure, empty run result
 
 **BenchmarkRunIncident**:
@@ -229,6 +249,12 @@ are reported separately. Pre-setup to post-setup transitions are SetupRegression
 later adjacent Attempt transitions are NewAttemptRegression. Any-source aggregates are boolean
 rates, not sums of visible and hidden test counts.
 _Avoid_: Any edited file, protected-file violation, hidden-test failure only
+
+**SetupRegression**:
+A task-local BehaviorRegression from PreSetupEvaluation to TaskEntryEvaluation. It never opens an
+OpenRegressionEpisode; removing the setup surface is neither recovery nor an episode-close reason.
+A later CodingTask may produce a new independent SetupRegression.
+_Avoid_: Setup episode, cross-task setup regression ledger, task_surface_removed closure
 
 **OpenRegressionEpisode**:
 A source-separated run-level record of a candidate-caused NewAttemptRegression that has not
