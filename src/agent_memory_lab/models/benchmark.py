@@ -1,0 +1,105 @@
+"""Immutable benchmark, scenario, CodingTask, and guard models."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path, PurePosixPath
+
+from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
+
+
+class CodeStatePolicy(str, Enum):
+    RESET = "reset"
+    CONTINUE = "continue"
+
+
+class GuardVisibility(str, Enum):
+    VISIBLE = "visible"
+    HIDDEN = "hidden"
+
+
+class GuardRole(str, Enum):
+    TARGET = "target"
+    REGRESSION = "regression"
+    BOTH = "both"
+
+
+class FlakyPolicy(str, Enum):
+    STABLE = "stable"
+    EXCLUDED = "excluded"
+
+
+class ExpectedEvaluationPhase(str, Enum):
+    PRE_SETUP = "pre_setup"
+    TASK_ENTRY = "task_entry"
+    ATTEMPT = "attempt"
+    ALL_SNAPSHOTS = "all_snapshots"
+
+
+@dataclass(frozen=True)
+class CodingTask:
+    coding_task_id: str
+    position: int
+    specification_path: PurePosixPath
+    specification: str
+
+
+@dataclass(frozen=True)
+class AuthoritativeGuardDescriptor:
+    guard_id: str
+    visibility: GuardVisibility
+    source_path: PurePosixPath
+    content_sha256: str
+    evaluator_mount_path: PurePosixPath
+    selector: str
+    role: GuardRole
+    flaky_policy: FlakyPolicy
+    expected_phase: ExpectedEvaluationPhase
+
+
+@dataclass(frozen=True)
+class RepositoryScenario:
+    schema_version: int
+    scenario_id: str
+    version: str
+    source_revision: str
+    bundle_root: Path
+    repository_source_path: PurePosixPath
+    code_state_policy: CodeStatePolicy
+    coding_tasks: tuple[CodingTask, ...]
+    authoritative_guards: tuple[AuthoritativeGuardDescriptor, ...]
+
+
+@dataclass(frozen=True)
+class RepositoryScenarioReference:
+    scenario_id: str
+    content_sha256: str
+
+
+@dataclass(frozen=True)
+class BenchmarkSuite:
+    schema_version: int
+    benchmark_id: str
+    suite_id: str
+    version: str
+    scoring_protocol_id: str
+    repository_scenarios: tuple[RepositoryScenarioReference, ...]
+    attempt_policy: AttemptPolicy
+    phase_deadline_policy: PhaseDeadlinePolicy
+
+
+@dataclass(frozen=True)
+class ExpandedBenchmarkSuite:
+    suite: BenchmarkSuite
+    repository_scenarios: tuple[RepositoryScenario, ...]
+    is_subset: bool
+
+
+@dataclass(frozen=True)
+class MaterializedCodingTask:
+    coding_task: CodingTask
+    root: Path
+    candidate_source: Path
+    specification_file: Path
+    visible_guard_files: tuple[Path, ...]
