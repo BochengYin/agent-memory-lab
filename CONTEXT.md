@@ -11,27 +11,50 @@ evaluation, evidence, and reporting without itself being a benchmark.
 _Avoid_: membench2, MemBench
 
 **Coding Agent Memory Continuity Benchmark**:
-The named benchmark for measuring whether coding-agent memory mechanisms preserve, retrieve,
-update, and correctly use information across ordered coding work.
+The named benchmark for comparing complete external-memory mechanisms by how reliably and
+efficiently they help coding agents complete ordered coding work.
 _Avoid_: AgentMemBench, CodeMemoryBench
 
 **BenchmarkSuite**:
 An immutable, versioned manifest of RepositoryScenario identities and content hashes with one
-scoring and protocol definition.
+scoring and protocol definition, including canonical AttemptPolicy and PhaseDeadlinePolicy.
 _Avoid_: Dataset folder, case list, suite run
 
 **RepositoryScenario**:
-One repository evolution scenario containing a source revision, ordered CodingTasks, private
-evaluation assets, reusable facts, reference solutions, and code-state policy.
+One repository evolution scenario containing a source revision, ordered CodingTasks, hash-pinned
+public/private authoritative evaluation assets, reusable facts, reference solutions, and code-state
+policy.
 _Avoid_: BenchmarkCase, World, repo
 
 **ExperimentPlan**:
 An immutable declaration that pins one BenchmarkSuite, an optional scenario subset from that
-suite, the Variants, repetition counts, and budgets to run.
+suite, the Variants, repetition counts, and scheduling policy to run. It resolves the suite-owned
+canonical execution policies; any explicit override makes the plan non-canonical and
+non-comparative.
 _Avoid_: Experiment config, run config
 
+**AttemptPolicy**:
+The BenchmarkSuite-owned canonical limits applied uniformly to CodingTask Attempts. It bounds retry
+count and Agent-phase duration without acting as a cross-task scoring budget.
+_Avoid_: Run budget, cost score, provider timeout
+
+**PhaseDeadlinePolicy**:
+The BenchmarkSuite-owned canonical safety ceilings for memory setup, individual evaluation
+invocations, the whole evaluation phase plus its setup/teardown overhead margin, finalization,
+memory cleanup, and
+environment close. It
+requires typed candidate, mechanism, or infrastructure attribution rather than acting as a scoring
+budget.
+_Avoid_: Attempt timeout, provider timeout, one global timeout
+
+**EvaluationInvocationPlan**:
+The validator-compiled, deterministic list of authoritative evaluation invocations, required
+partitions, ordering or concurrency groups, and worst-case deadline bound for one snapshot.
+_Avoid_: Ad hoc pytest command, evaluator-selected test list, unbounded suite run
+
 **Variant**:
-One immutable experimental condition, normally differing from its peers only by memory mechanism.
+One immutable experimental condition. Within a head-to-head mechanism comparison, peer Variants
+differ only by MemoryMechanism.
 _Avoid_: Arm, treatment
 
 **BenchmarkRun**:
@@ -50,7 +73,8 @@ _Avoid_: TaskAgentSession, BenchmarkRun session, shared agent session, per-attem
 
 **Attempt**:
 One complete agent-phase, private-evaluation, and optional-public-feedback cycle for a CodingTask.
-Only its agent phase runs through the CodingTaskSession; later Attempts continue that same session.
+Only its bounded agent phase runs through the CodingTaskSession; later Attempts continue that same
+session under the same AttemptPolicy.
 _Avoid_: Independent agent invocation, new session, retry process
 
 **CodingAgent**:
@@ -63,8 +87,9 @@ and the harness; it is excluded from formal agent and memory comparisons.
 _Avoid_: GoldAgent, oracle agent
 
 **MemoryMechanism**:
-The complete external-memory condition under test, including capture, storage, retrieval,
-read/write policy, and maintenance.
+The complete external-memory experimental condition under one Variant, including capture,
+storage, retrieval, read/write policy, and maintenance. Null and diagnostic conditions may use
+the same contract but are excluded from production-mechanism ranking.
 _Avoid_: Memory mode, memory environment
 
 **MemoryIntegrationPoint**:
@@ -81,10 +106,33 @@ An immutable declaration of a MemoryMechanism's contributions, state ownership, 
 requirements, and audit policy for one CodingTask within a BenchmarkRun.
 _Avoid_: Memory event handlers, runtime setup, callback plan
 
+**AppliedMemorySetupRecord**:
+The immutable terminal form of an AppliedMemorySetupJournal, including complete or partial paths,
+managed blocks, mounts, processes, hashes, owners, typed cleanup descriptors, and setup status. It
+is the sole input used to remove task-scoped surfaces without calling the
+MemoryMechanism again.
+_Avoid_: Mutable setup state, uninstall callback, mechanism cleanup hook
+
+**AppliedMemorySetupJournal**:
+The append-only transactional journal opened before the first setup side effect. It seals each
+prepared/applied contribution and cleanup descriptor so a partial setup can be rolled back in
+reverse order and finalized as an AppliedMemorySetupRecord.
+_Avoid_: Best-effort cleanup list, record created only after setup succeeds
+
+**MemoryCleanupRecord**:
+The immutable result of bounded reverse-order rollback or normal task-surface reconciliation from
+an AppliedMemorySetupRecord: `cleaned`, `rolled_back`, or `cleanup_failed`, with typed attribution.
+_Avoid_: Mutating AppliedMemorySetupRecord, best-effort teardown log
+
 **MemoryState**:
 The mutable state owned by one MemoryMechanism within one BenchmarkRun; it may persist across
 CodingTasks but never across BenchmarkRuns or RepositoryScenarios.
 _Avoid_: Workspace state, shared memory volume
+
+**MemoryUsageEvidence**:
+Harness-observed evidence that an installed memory surface was read, written, queried, or injected.
+It is diagnostic evidence, not a mechanism-quality score or a universal `memory call` count.
+_Avoid_: Memory call count, proof of usefulness
 
 **AgentInstructions**:
 Provider-neutral standing instructions rendered into the project instruction source understood by
@@ -92,13 +140,102 @@ the selected CodingAgent.
 _Avoid_: CLAUDE.md section, AGENTS.md prompt, prompt pointer
 
 **MemoryAudit**:
-The experiment-level post-execution verdict on whether memory behavior stayed within declared
-state and information access rules after all BenchmarkRuns are sealed.
+The experiment-level post-execution typed verdict on whether memory behavior stayed within declared
+state and information access rules after all BenchmarkRuns are sealed, including attribution,
+disposition, and the earliest affected CodingTask position when a violation is localizable.
 _Avoid_: Runtime guard, feedback sanitizer, memory evaluation
 
 **PrivateEvaluationResult**:
-The evaluator's confidential correctness result, which may contain hidden-test information.
+The evaluator's confidential correctness result, including the typed EvaluationSnapshot and any
+hidden-test information used to decide task correctness.
 _Avoid_: Test output, feedback
+
+**EvaluationSnapshot**:
+A harness-produced, immutable set of stable per-test observations for one frozen candidate-code
+state. It keeps visible and hidden test partitions separate and records tests that were not run as
+unobserved rather than passed.
+_Avoid_: Agent-reported pytest output, feedback, final test result
+
+**AuthoritativeGuardAsset**:
+A hash-pinned, harness-owned visible or hidden test asset used for correctness or regression
+evidence. Evaluation combines it with candidate product source; a writable candidate copy is never
+the authoritative assertion source.
+_Avoid_: Any repository test file, Agent-written test, candidate-controlled test source
+
+**GuardAssetDivergence**:
+Evidence that an Agent-visible candidate copy of an authoritative guard no longer matches its
+manifest hash. A pre-run pristine mismatch is BenchmarkInvalid; a post-start divergence is a Scored
+ProtocolFailed outcome. Actor is derived from clean hashes, ownership, and
+observer evidence and may be candidate, mechanism, or unknown; it is never inferred from phase
+alone. Neither can create PASS, recovery, or regression-free evidence.
+_Avoid_: Test failure, BehaviorRegression, harmless patch
+
+**CodingTaskOutcome**:
+The terminal per-position result `Completed`, `Exhausted(max_attempts)`, `MechanismFailed(phase)`,
+`ProtocolFailed(actor, reason)`, or `NotReached`. The separate `first_green_attempt: int | None`
+preserves when candidate code first passed even if finalization or cleanup later failed. Ordered
+terminal failure events are retained; terminal precedence is ProtocolFailed, MechanismFailed, Exhausted,
+Completed, with the earliest sealed event as the tie-break within one class. Lifecycle code appends
+events and calls one reducer; it never overwrites a prior outcome directly.
+_Avoid_: GreenOutcome, AttemptsToGreen integer for every task, pass boolean
+
+**TerminalCodingTaskFailureEvent**:
+One append-only, ordered `Exhausted`, `MechanismFailed`, or `ProtocolFailed` event that blocks the
+current CodingTask from completing. Ordinary failed Attempts, candidate test timeouts, and
+BehaviorRegressions remain in their own records and do not enter this terminal journal. All terminal
+events remain even though a deterministic reducer derives one CodingTaskOutcome.
+_Avoid_: Every failed Attempt, BehaviorRegression, overwriting the previous terminal failure
+
+**EffectiveCodingTaskOutcome**:
+The protocol-qualified outcome derived by metrics after MemoryAudit. An attributable audit
+violation turns its earliest affected task into ProtocolFailed and later positions into NotReached;
+an unlocalizable run-wide violation conservatively starts at position one. Raw outcomes remain
+append-only diagnostics.
+_Avoid_: Mutating raw CodingTaskOutcome, counting unaudited passes
+
+**BenchmarkRunOutcome**:
+The raw execution-seal result for a Scored run: `Completed` or
+`FailedAt(task_position, CodingTaskOutcome)`. It remains append-only after audit.
+_Avoid_: BenchmarkRunDisposition, completion boolean, invalid status
+
+**EffectiveBenchmarkRunOutcome**:
+The protocol-qualified result derived after MemoryAudit: `Completed` or
+`FailedAt(task_position, EffectiveCodingTaskOutcome)`. An audit violation maps to its earliest
+affected position, or conservatively position one when it cannot be localized.
+_Avoid_: Mutating BenchmarkRunOutcome, top-level post-audit ProtocolFailed run variant
+
+**BenchmarkRunDisposition**:
+Whether a run is `Scored`, `InfrastructureInvalid`, `BenchmarkInvalid`, or
+`ExperimentContaminated`. Candidate/mechanism failures remain Scored ITT failures; only the other
+three dispositions are excluded from effect estimation under a predeclared replacement policy.
+_Avoid_: Valid boolean, one generic invalid status, excluding mechanism failures
+
+**RunAbort**:
+The phase, optional reached task position, partial state, and evidence-integrity verdict sealed when
+an excluded run stops before an honest terminal BenchmarkRunOutcome exists. A reached unresolved
+task is not mislabeled NotReached.
+_Avoid_: CodingTaskOutcome for infrastructure failure, empty run result
+
+**BenchmarkRunIncident**:
+One append-only lifecycle or audit incident. A later infrastructure teardown incident does not erase
+an already sealed Scored failure unless it proves that failure's evidence is itself unverifiable.
+_Avoid_: Last error wins, mutating prior incident attribution
+
+**BehaviorRegression**:
+A stable visible or hidden regression-guard test changing from PASS in one comparable
+EvaluationSnapshot to a non-infrastructure non-pass attributable to setup or candidate state in the
+next. Visible and hidden sources
+are reported separately. Pre-setup to post-setup transitions are SetupRegression; post-setup and
+later adjacent Attempt transitions are NewAttemptRegression. Any-source aggregates are boolean
+rates, not sums of visible and hidden test counts.
+_Avoid_: Any edited file, protected-file violation, hidden-test failure only
+
+**OpenRegressionEpisode**:
+A source-separated run-level record of a candidate-caused NewAttemptRegression that has not
+recovered. Under a continue code-state policy it may remain open across CodingTasks; recovery, guard
+retirement, and a reset boundary close it with different reasons. An unobserved guard remains open
+with unknown recovery status.
+_Avoid_: One task's adjacent transition, persistent failure count without history
 
 **PublicFeedback**:
 The explicitly sanitized projection of a PrivateEvaluationResult that may be shown to a later

@@ -1,4 +1,4 @@
-# Agent Memory Lab 设计方案 v4
+# Agent Memory Lab 设计方案 v8
 
 v2 的重点不是增加更多架构术语，而是让名称直接说明用途。本文统一替换了
 `world / domain / port / adapter / arm / trial / gold` 等不容易直觉理解的名称，
@@ -16,6 +16,29 @@ v4 把实验平台和被它运行的 benchmark 分开命名：`Agent Memory Lab`
 是平台可以运行的一套标准化 benchmark。Benchmark 内部再分为版本化的
 `BenchmarkSuite`、完整的 `RepositoryScenario` 和有序的 `CodingTask`。
 
+v5 冻结实验目标：比较完整 MemoryMechanism 在有序 coding work 中的端到端正确性、效率
+和可靠性，而不是证明 memory 一般是否有用，也不是把 instructions、folders、hooks 等机制
+组成部分逐项剥离。Memory 使用证据只作为诊断；机制优劣首先由任务结果决定。
+
+v6 冻结第一版执行限制与调度授权：每个 CodingTask 最多 10 个 Attempts，每个 Attempt 的
+Agent phase 独立使用 7200 秒 safety timeout；第 10 次仍未通过则整个 RepositoryScenario
+fail-fast。正式 mechanism comparison 使用按 repetition 分块的平衡交错 schedule，但所有
+harness/benchmark tests 通过后只生成并展示计划，必须获得用户新的明确批准才能启动付费或正式 runs。
+
+v7 增加 Attempt 级行为回退测量，并冻结第一批机制范围。Regression 的来源不限于 hidden tests：
+harness 在 CodingTask entry 和每个 Attempt 的冻结代码快照上运行稳定的 visible/hidden guard
+tests，分别记录两类 `PASS -> candidate-caused non-pass`，再提供 any-source 总览。第一批计划只含
+none calibration、AIWikiNoRouterMemory 和 SelfImprovementLoopMemory；最后一个使用 upstream
+self-improvement 的 capture，并配套 upstream pre-flight-check 完成下一 CodingTask 的 retrieval。
+
+v8 闭合 RepositoryScenario 与 Evaluator 的执行契约：权威 visible/hidden guards 都来自
+harness-owned immutable assets，candidate 只能提供被测源码；BenchmarkSuite 拥有 canonical
+AttemptPolicy 与 phase deadlines，任何 ExperimentPlan override 都只能产生 non-canonical 结果。
+Evaluator、setup、cleanup 和 finalization 都有独立 safety deadline；效率指标使用明确的
+CodingTaskOutcome 与独立的 first-green observation，
+continue policy 通过跨 CodingTask 的 open-regression ledger 保留未恢复回退；每题结束时由
+MemorySetupManager 撤销 task-scoped contributions，只保留 durable MemoryState。
+
 Agent 生命周期以 CodingTask 为单位：一个 CodingTask 创建一个 `CodingTaskSession`，该 CodingTask 的所有
 Attempts 都在同一个 session 中继续；CodingTask 结束后销毁 session，下一个 CodingTask 使用全新
 session。这样 session history 只帮助当前 CodingTask；跨 CodingTask 只允许 RepositoryScenario 明确声明的
@@ -23,15 +46,309 @@ candidate-code policy 与 MemoryState，主 memory 实验应优先 reset candida
 
 ## 目标
 
-Agent Memory Lab 用来设计并运行可复现的实验，测量外部记忆机制对 coding agent
-跨任务表现的影响。它可以制作和运行 benchmarks，但平台本身不是 benchmark。
+Agent Memory Lab 用来设计并运行可复现的实验，比较完整外部记忆机制在连续 coding work
+中的端到端表现。它可以制作和运行 benchmarks，但平台本身不是 benchmark。
 
-- 被测对象：MemoryMechanism（none、seeded-readonly、AI Wiki，以及后续经验证的
-  Chat2Skill adapter 等）。
+核心实验问题是：
+
+> 在固定 RepositoryScenario、CodingAgent、model/version、任务顺序、AttemptPolicy、PhaseDeadlinePolicy、
+> ExecutionEnvironment、Evaluator 和 PublicFeedback protocol 的条件下，哪一种完整的
+> MemoryMechanism 能让 CodingAgent 更可靠、更高效地完成一系列有序 CodingTasks？
+
+被比较的单位是完整 `MemoryMechanism`，包括 capture、storage、retrieval、update、maintenance，
+以及它为了工作所需的 instructions、folders、skills、tools 和 hooks。主实验不把这些组成部分
+当成需要从机制效果中排除的“杂质”。因此 core benchmark 不要求 placebo；如果以后要回答
+“某个机制为什么有效”，再建立单独标记、可选的 ablation suite。
+
+Agent Memory Lab 的主要目标不是再次证明“memory 一般是否有用”，也不以 memory 调用次数
+给机制排名。`none` 可以作为 calibration baseline，检查机制是否反而降低表现或 benchmark
+是否缺少区分度；`seeded-readonly` 是 diagnostic reference condition，不与从运行中自行
+形成记忆的生产机制混进同一个排行榜。只有明确声明 seed provenance、private-information
+例外和隔离规则的 BenchmarkSuite 才能把某个 seeded Variant 标为 oracle upper bound。
+
+- 被测对象：生产 `MemoryMechanism`（AIWikiNoRouter、SelfImprovementLoop，以及后续经验证的 Chat2Skill adapter 等）；
+  同一 contract 也承载 none calibration 和 seeded diagnostic conditions。
 - 做题者：CodingAgent（Claude Code、Codex）。
 - 标准 benchmark：Coding Agent Memory Continuity Benchmark。
 - 测试场景：RepositoryScenario（一个 repo、有序 CodingTasks、隐藏测试和参考答案）。
 - 执行方式：ExecutionEnvironment（本地开发模式或 Docker 正式模式）。
+
+### 测量顺序与机制优劣判定
+
+正式比较按照以下优先级解释，不能因为一个很早失败的机制花费较少，就把它判为更优：
+
+1. **正确性与有序进度（primary outcomes）**
+   - `ScenarioCompletionRate`：在统一 AttemptPolicy 下完成整个有序 CodingTask sequence 的
+     `Scored` BenchmarkRun 比例，completion 以 audit 后的 EffectiveBenchmarkRunOutcome 为准；
+   - `OrderedCodingTaskProgress`：未完成整个 scenario 时，完成的最长有序 CodingTask
+     前缀长度，以及停在哪个 task position；
+   - `CodingTaskPassRateByPosition`：分别报告第 1、2、3……个 CodingTask 的通过率。
+2. **达到同等正确结果时的效率（secondary outcomes）**
+   - `FirstAttemptPassRateByPosition` 与 `AttemptsToGreen`；
+   - `AgentModelTurnCount` 与 `AgentToolActionCount`；
+   - total token usage、end-to-end wall-clock latency 和 monetary cost。
+3. **可靠性与资格门槛**
+   - `SetupRegressionRunRate`：mechanism setup 本身是否让原本通过的 guard 变坏；
+   - `AnyRegressionIntroducingAttemptRate`，以及分开报告的
+     `VisibleRegressionIntroducingAttemptRate` / `HiddenRegressionIntroducingAttemptRate`；
+   - `RegressionFreeRunRate`、`VisiblePersistentRegressionCountAtTaskEnd` 与
+     `HiddenPersistentRegressionCountAtTaskEnd`；
+   - 重复运行之间的波动；
+   - scored mechanism/protocol failures、infrastructure/benchmark invalid、泄漏和跨 Run 污染率。
+4. **解释性诊断（不参与主排名）**
+   - memory surface 的 read/write/query/context-injection evidence；
+   - captured/retrieved/applied 等只有在具体 BenchmarkSuite 提供可操作定义时才计算的指标。
+
+总 latency 与总 cost 必须包括 mechanism setup、indexing、maintenance、hook/tool overhead 和
+机制自身的模型调用，不能只计算 CodingAgent 主对话。若两个机制的完成表现没有达到预先声明
+的等价范围，先报告正确性差异；达到等价范围后才比较效率。若一个机制完成更多但成本也更高，
+报告 effect-cost Pareto trade-off，不强行压成一个不透明总分。
+
+本文不使用含糊的“step 数”作为指标：有序工作单元叫 `CodingTask`；同一道 CodingTask 内的
+评估重试叫 `Attempt`；Agent 内部工作量分别记录 model turns 和 tool actions。
+
+`CodingTaskPassRateByPosition(k)` 与 `OrderedCodingTaskProgress` 使用下文经 MemoryAudit 派生的
+effective CodingTaskOutcomes。主报告分母固定为该 Variant 被安排运行当前
+RepositoryScenario 的全部 `Scored` BenchmarkRuns；未到达第 k 个 CodingTask 的 Run 按未通过处理。
+另行报告的 `ReachRate(k)` 与 `ConditionalPassRateAmongReached(k)` 只用于诊断，后者必须与
+ReachRate 成对展示，不能单独用于 mechanism 排名。
+
+每个 CodingTask position 保存两个正交事实，不能让“代码曾通过测试”掩盖之后的 mechanism failure：
+
+```text
+first_green_attempt: int | None
+
+CodingTaskOutcome
+  = Completed
+  | Exhausted(max_attempts = 10)
+  | MechanismFailed(phase)
+  | ProtocolFailed(actor, reason)
+  | NotReached
+```
+
+RunRecorder 仍保存 append-only ordered `TerminalCodingTaskFailureEvent`；它只包含会阻止当前题完成的
+`Exhausted | MechanismFailed | ProtocolFailed`。普通 Attempt non-pass、candidate TIMEOUT 与
+BehaviorRegression 分别留在 EvaluationSnapshot/Attempt/regression records，不进入这个 terminal journal。
+单一 terminal outcome 使用固定 precedence
+`ProtocolFailed > MechanismFailed > Exhausted > Completed`，`NotReached` 只用于未开始的位置。后续
+finalization/cleanup failure 因而可以把原本准备写入的 Completed/Exhausted 提升为
+MechanismFailed，但不能覆盖已经发生的 ProtocolFailed；BenchmarkRunDisposition 若变成排除类型则与
+该 outcome 正交保留。同一 class 内使用最早 sealed event（最小 sequence number）作为
+`primary_failure_event_id`，后来的同类 event 只追加诊断；因此 setup→cleanup 的两个
+MechanismFailed、runtime→audit 的多个 ProtocolFailed 都不会因实现顺序产生不同 terminal reason。
+
+`FirstAttemptPassRateByPosition(k)` 的分母同样是该 Variant 被安排运行当前 RepositoryScenario 的
+全部 `Scored` BenchmarkRuns；只有 effective terminal outcome 为 `Completed` 且
+`first_green_attempt == 1`
+进入分子。`AttemptsToGreen` 的正式效率分布也只使用 terminal `Completed` 的
+`first_green_attempt`，并且必须与该 position 的 ReachRate、PassRate、`Exhausted`、
+`MechanismFailed`、`ProtocolFailed` 和 `NotReached` counts 一起展示；它位于“达到同等正确结果
+之后”的效率层，不能脱离 primary outcomes 单独排名。run records 保存原始 CodingTaskOutcome 与
+first_green_attempt，未来的
+正式 statistical protocol 可以在不重跑 Agent 的情况下增加 censored/time-to-event 分析。若代码在
+Attempt n 首次 green、随后 finalization/cleanup 失败，保留 `first_green_attempt=n` 作为诊断，但 terminal
+outcome 是 `MechanismFailed`，不能算 Completed 或 first-attempt pass。
+
+BenchmarkRun 的 terminal outcome 与是否进入效果分母也保持正交：
+
+```text
+BenchmarkRunOutcome
+  = Completed
+  | FailedAt(task_position, CodingTaskOutcome)
+
+EffectiveBenchmarkRunOutcome
+  = Completed
+  | FailedAt(task_position, EffectiveCodingTaskOutcome)
+
+BenchmarkRunDisposition
+  = Scored
+  | InfrastructureInvalid
+  | BenchmarkInvalid
+  | ExperimentContaminated
+
+RunAbort(phase, task_position | None, partial_state, evidence_integrity)
+```
+
+CodingTaskOutcome 与 BenchmarkRunOutcome 只要求 `Scored` runs 完整产生。被排除的 Run 若在一个已经
+到达但尚未得到 terminal outcome 的位置中止，不能把该位置伪装成 NotReached；RunRecorder 封存
+`RunAbort` 与 partial observations，只有后续未开始的位置标为 NotReached。运行前失败的
+BenchmarkInvalid 使用 `task_position=None`。
+
+`Exhausted`、candidate/mechanism-attributable `MechanismFailed`、`ProtocolFailed` 和 post-run audit
+violation 都产生非 Completed 的 EffectiveBenchmarkRunOutcome 并保持 `Scored`，作为 ITT failure 留在分母，
+不能通过改名成 invalid 被排除。只有 harness/
+container/control-plane failure、运行前就存在的 benchmark asset/schema 错误，或无法归属且污染比较的
+experiment-level state 才使用三个排除 disposition；具体 replacement policy 必须在正式 runs 前预先
+声明。
+
+RunRecorder 同时 append-only 保存 `BenchmarkRunIncident`。一旦一个 candidate/mechanism-attributable
+Scored failure 及其必要证据已经 sealed，后续 cleanup/close infrastructure incident 只能作为 secondary
+incident，不能把该 Run 从 Scored 分母移走；若 incident 让后续隔离无法证明，scheduler 必须停止，
+把可能受影响的后续 block 标为 ExperimentContaminated。只有在任何 Scored outcome 建立前发生，或
+`evidence_integrity=false` 证明既有 outcome 本身无法验证时，InfrastructureInvalid 才排除当前 Run。
+BenchmarkInvalid 与 ExperimentContaminated 仍可按其自身规则排除。
+
+Raw CodingTaskOutcome/BenchmarkRunOutcome 永远 append-only，不由 MemoryAudit 回写。Audit verdict 必须尽可能从 timestamped
+evidence 给出 `earliest_affected_task_position`；metrics 据此派生 protocol-qualified effective outcomes：
+该位置之前保留 raw outcome，受影响位置变为 `ProtocolFailed`，之后的位置为 `NotReached`。如果一个
+run-wide candidate/mechanism violation 无法安全定位，正式 main outcomes 使用保守 fallback
+`earliest_affected_task_position=1`，因此该 Run 的 qualified ordered progress/pass numerators 为零；
+raw first-green 与 raw task outcomes 仍可作为明确标记的 diagnostic 展示。这样 post-run audit failure
+确定性地产生 `EffectiveBenchmarkRunOutcome.FailedAt(earliest_position, ProtocolFailed)`，不会一边让
+Run 失败、一边继续贡献所有 per-position passes。没有需要保留的 top-level ProtocolFailed run variant。
+
+### Behavior regression
+
+这里的 regression 指行为回退，不以 hidden test 为唯一来源，也不以“文件被修改过”作为判据。
+RepositoryScenario 必须声明一组具有稳定 test id 的 regression guards，并把它们标记为
+`visible` 或 `hidden`。每个 authoritative guard 还必须声明 harness-owned source、content hash、
+evaluator mount path、selector、role 和 flaky policy。`visible` 表示 Agent 可以读取一份相同内容的
+只读公开副本，不表示 candidate workspace 中的可写文件可以成为权威测试来源；`hidden` source
+始终留在 private assets。harness 把冻结的 candidate product source 与 immutable authoritative
+guards 组合到 ephemeral evaluator 中运行；在两个相邻、
+可比较的 `EvaluationSnapshot` 之间，同一 guard 从 `PASS` 变成由当前比较区间内的 mechanism
+setup 或 candidate state 导致的 `FAIL`、`ERROR`、`TIMEOUT`、非协议预期的 `SKIP/XFAIL` 或
+`NOT_COLLECTED`，就产生一个
+`BehaviorRegression`。
+
+Scenario validator 必须验证所有 authoritative guard hashes，并证明 Agent 可见的 guard copy 属于
+protected assets。Evaluator 在每次运行前从 RepositoryScenario bundle 重新装入权威版本，只从
+candidate snapshot 取得被测源码。candidate 内同路径 visible copy 若与 manifest hash 不同，记录
+`GuardAssetDivergence`；运行前 pristine bundle 自身不匹配属于 `BenchmarkInvalid`，setup/Agent
+执行后产生的 divergence 则形成 `ProtocolFailed(actor=mechanism|candidate|unknown)`，保持 `Scored` 并终止
+当前 Run。两者都不能制造 PASS、recovery 或 regression-free 证据。Agent 自己新增的测试可以作为
+transcript/diagnostic evidence，但不自动成为 authoritative guard。
+
+Actor 不能只从当前 lifecycle phase 硬编码。harness 使用最近一次 clean hash、AppliedMemorySetupRecord
+owner、process/tool event、hook/sidecar identity 与 workspace observer evidence 做 typed attribution：
+pre-setup carry-state divergence 通常指向 previous-task candidate activity；clean pre-setup 到 task-entry
+之间才可能归 mechanism setup；Attempt 内仍要区分 Agent tool 与 mechanism-owned hook/sidecar；cleanup
+也使用同一 evidence。证据不足时使用 `actor=unknown` 的 Scored ProtocolFailed，不能降级成可排除的
+infrastructure failure。
+
+每个 CodingTask 至少保存这条时间序列：
+
+```text
+PreSetupEvaluation
+→ TaskEntryEvaluation（post-setup、pre-Agent）
+→ Attempt 1 EvaluationSnapshot
+→ Attempt 2 EvaluationSnapshot
+→ ...
+```
+
+`PreSetupEvaluation -> TaskEntryEvaluation` 的回退单独记为 `SetupRegression`；
+`TaskEntryEvaluation` 发生在 MemorySetupPlan 已 materialize、结构性 preflight 已通过之后，但在
+第一次 Agent model call 之前，因此 `TaskEntryEvaluation -> Attempt 1` 才是 Attempt 1 regression。
+两者不能混算。WorkspaceManager 同时证明 setup 没有改动声明外的 candidate-code paths；即使没有
+路径越界，repo-visible memory assets 若改变了行为，仍可由这对 snapshots 观察到。
+Setup regression 同样分别报告 visible/hidden source rates；`SetupRegressionRunRate` 是“任一 source
+出现 setup regression”的 Run-level boolean rate，不把两类 raw test counts 相加。
+
+- `TaskEntryRegression` 比较 task-entry baseline 与当前 Attempt，回答“本题开始时正常的行为现在
+  是否仍正常”；
+- `NewAttemptRegression` 比较相邻 snapshots，回答“这一 Attempt 是否新引入回退”。某个测试在
+  Attempt 1 被修成 PASS、Attempt 2 又被破坏，也属于后者；
+- Agent 在一次 Attempt 内暂时改坏、提交前又修好，不算 Attempt-boundary regression；
+- Attempt 引入的 regression 即使以后被修复，形成它的前后 snapshots 也保留在 append-only
+  records 中，离线 reducer 仍会重建该事件，不能被最终绿色结果抹掉。
+
+正式数据不能直接采用 Agent transcript 中偶然出现的 `pytest` 输出：Agent 可能只跑子集、完全
+没跑或输出无法稳定解析。`visible` 的含义是 Agent 有权看到该测试，不代表观察者属于 Agent；
+harness 仍要在每个冻结 snapshot 上统一重跑 visible guards，然后运行 hidden guards。core-v1
+即使 visible guards 失败也继续运行 hidden guards，以保持两类 coverage 一致；若未来某 suite
+采用 visible-first gating，未运行的 hidden partition 必须记录成 `NOT_RUN(reason=...)`，不能记成
+“零 hidden regression”。
+
+报告必须分开给出 `VisibleRegressionIntroducingAttemptRate` 与
+`HiddenRegressionIntroducingAttemptRate`，因为两组测试数量、可见性和修复机会不同，不能把 raw
+test counts 直接相加后排名。`AnyRegressionIntroducingAttemptRate` 只回答一个 Attempt 是否在任一
+已观测 partition 引入至少一个 regression；只有协议要求的 partitions 都成功观测且均无回退时，
+该 Attempt 才能判为 regression-free。另行报告 `RegressionFreeRunRate`、source-separated
+persistent counts、恢复比例与恢复所需 Attempts；any-source 只提供“是否存在”的 boolean/rate，
+不合并 raw test counts。raw count 只作诊断；正式
+比较应使用 per-Attempt rate 或 per-Run macro aggregation，避免 Attempts 更多的机制因为暴露机会
+更多而被机械惩罚。
+
+```text
+SourceRegressionIntroducingAttemptRate
+  = 该 source 至少出现一个 NewAttemptRegression 的有效 Attempts
+    / 该 source 在前后 snapshots 都可比较的有效 Attempts
+
+RegressionFreeRunRate
+  = 所有协议要求 partitions 在 setup/全部有效 Attempts 均可比较，
+    且从未出现 SetupRegression 或 any-source NewAttemptRegression 的 Scored BenchmarkRuns
+    / 该 Variant 的全部 Scored BenchmarkRuns
+```
+
+只要一个 Run 有协议要求的 partition 未执行、缺 baseline 或无法比较，它就不能进入
+regression-free 分子；另行报告 `RegressionCoverageIncompleteRunRate`。这与“没有观察到回退”严格
+区分，避免把 hidden suite 没运行误写成安全。
+
+上述相邻 snapshot transitions 仍然是 CodingTask-local。对于 `continue` code-state policy，metrics
+另外只为 candidate-caused `NewAttemptRegression` 维护 source-separated、run-level
+`OpenRegressionEpisode` ledger：stable guard 第一次在可比较 snapshot 中由 PASS 变为 non-pass 时
+打开 episode；只要同一 guard 在后续 CodingTasks 仍 active 且未恢复，该 episode 就继续计入
+task-end/run-end persistent regression，即使新 CodingTask 的 pre-setup snapshot 已经是 FAIL。
+`SetupRegression` 属于 task-scoped installed surfaces，只在当前 CodingTask 内追踪；cleanup 撤销 surface
+时以 `task_surface_removed` 结束观察，不记成 Agent recovery，下一题若 setup 再次引入则是新的 setup
+episode。
+
+只有观察到 PASS 才记录 `recovered`；guard 被 suite 正式退役记录 `guard_retired`，不能伪装成恢复；
+`reset` boundary 以 `reset_boundary` 关闭上一题 episode并为下一题建立新 baseline，也不把 reset 记成
+Agent recovery。若 active guard 出现 `NOT_RUN`、缺 snapshot 或其他 coverage gap，episode 保持 open，
+`recovery_status=unknown`，同时增加 coverage-incomplete；未观察绝不关闭 episode。后来才激活的 guard
+从第一次可比较 observation 建立 baseline。这样 task-local attribution 与跨题 persistence 不会互相
+混淆。
+
+Evaluator/container/provider 自身失败属于 `InfrastructureInvalid`，不算 candidate regression；
+`NOT_RUN` 是未观测，不是 PASS；已知 flaky tests 必须在 scenario authoring/preflight 时排除并记录；
+测试资产被删除或篡改优先属于 protected-file/protocol violation；若可归因于 candidate/mechanism，
+使用 Scored `ProtocolFailed`，不能排除出分母。Regression 位于正确性与进度之后
+的可靠性维度：一个什么都不改、始终做不完任务的机制，不能凭“零 regression”胜过完成更多任务的
+机制。
+
+### 公平比较协议
+
+- 一个 head-to-head comparison block 中，Variant 之间只能改变 `MemoryMechanism`；Agent、
+  model/version/parameters、RepositoryScenario、CodingTask 顺序、AttemptPolicy、PhaseDeadlinePolicy、
+  Evaluator、feedback policy 和 ExecutionEnvironment 必须相同，并且来自同一 suite-owned canonical
+  protocol。
+- Claude 与 Codex 分层比较，不能先混成一个 mechanism 分数；reset 与 continue scenarios 也
+  分开报告。reset 更容易隔离 external memory 能力，continue 更接近持续开发，两者回答不同问题。
+- 所有生产机制获得相同的初始公开信息，不能读取 private facts、hidden tests 或 reference
+  solutions。机制可以从公开 repo 构建自己的 index，但 setup 时间和成本必须计入总成本。
+- 每个 BenchmarkRun 使用全新隔离状态；Variant 之间不共享 MemoryState。正式 comparison
+  以 `CodingAgent × RepositoryScenario × repetition` 为 block，每个 block 包含各 comparison
+  Variant 的一个完整 BenchmarkRun；scheduler 平衡不同先后位置，再使用记录过的 seed 决定
+  等价顺序，避免时间、provider 状态、冷启动或限流与某个机制绑定。它绝不改变 Run 内部的
+  CodingTask 或 Attempt 顺序。pilot、smoke 和 diagnostic runs 可以顺序执行，但必须标为
+  `non-comparative`。
+- 正式 BenchmarkSuite 应包含多个 RepositoryScenarios；跨 repo 的结论来自对多个独立
+  scenarios 的分层汇总，不允许 MemoryState 从一个 RepositoryScenario 带到另一个。
+- RepositoryScenario 的有序 CodingTasks 必须包含明确的知识复用机会，例如早期任务暴露的
+  约束在后续任务再次有用、旧知识需要更新，或无关信息形成干扰；否则 workload 无法有效区分机制。
+
+“下一个 CodingTask”指同一个 RepositoryScenario、同一个 repo 演进场景中的下一道题。
+下一 `Attempt` 仍属于同一道 CodingTask 并继续同一个 CodingTaskSession；另一个 repo 属于新的
+RepositoryScenario 和独立 BenchmarkRun，MemoryState 不跨过去。
+
+### Memory 使用证据
+
+不存在对所有机制都公平的单一“是否调用 memory”布尔值：AI Wiki 可能通过文件读写工作，MCP
+机制通过 tool query 工作，hook 可能自动注入 context，而 prompt-only 机制甚至没有显式调用。
+`MemoryMechanism` 只通过 contributions 声明自己需要安装什么；`MemorySetupManager` 从
+contribution 类型确定性推导 expected integration surfaces。materialize 后由 harness-owned
+observer 根据实际 CodingAgent 与 ExecutionEnvironment 计算 coverage，并把 applied contributions、
+derived surfaces 与 coverage 写入 `AppliedMemorySetupRecord`。机制本身不知道 Docker/filesystem
+tracing 细节，因此不能声明 observer coverage。harness 再独立记录规范化的 `MemoryUsageEvidence`，
+例如 read、write、query、hook-fired 和 context-injected。
+
+这些 evidence 用于确认 integration 正常和解释机制为什么成功或失败，不用于直接排名：调用十次
+可能表示 retrieval 很差，只调用一次也可能在关键处解决问题。证据还必须携带 observer 与 coverage；
+例如 MCP tool call 可以精确记录，而没有 filesystem tracing 时，文件读取只能报告可观测下界，
+不能把“未观察到”误写成“没有使用”。setup 未正确安装属于 preflight failure；setup 已正确安装、
+但运行中没有观察到使用证据，仍是有效实验结果，因为 discoverability 和 activation 本来就是完整
+mechanism 表现的一部分。coverage 不完整只降低诊断证据强度，不单独使 Run invalid。
 
 ## 命名原则
 
@@ -84,8 +401,8 @@ Agent Memory Lab
             └── CodingTask: fix-concurrency
 ```
 
-- `Coding Agent Memory Continuity Benchmark`：对外命名的评估协议，测试 memory 是否能在
-  连续 coding work 中被保留、检索、更新并正确使用。
+- `Coding Agent Memory Continuity Benchmark`：对外命名的评估协议，比较完整 MemoryMechanism
+  能否让 agent 在连续 coding work 中更可靠、更高效地完成有序 CodingTasks。
 - `BenchmarkSuite`：不可变、版本化的 RepositoryScenario id/content-hash references，
   加上一份 scoring 和 protocol manifest；例如 `core-v1`。
 - `RepositoryScenario`：一个 repo 随一系列有序 CodingTasks 演进的完整测试情境。
@@ -98,7 +415,9 @@ RepositoryScenario 至少包含：
 ```text
 repository source/base commit
 + ordered CodingTasks
-+ private evaluators/hidden tests
++ harness-owned visible guard bundle available read-only to the Agent
++ harness-owned private evaluators/hidden guard bundle
++ stable regression-guard ids, source hashes, evaluator mount paths, visibility and flaky exclusions
 + facts and relationships
 + reference solutions
 + code reset/carry policy
@@ -107,7 +426,8 @@ repository source/base commit
 
 ### ExperimentPlan、Variant、BenchmarkRun
 
-例如在 `core-v1` 的 Flask scenario 上比较 `none` 和 `seeded-readonly`，各运行三次：
+例如下面的 diagnostic ExperimentPlan 展示如何在 `core-v1` 的 Flask scenario 上展开
+`none` 和 `seeded-readonly`，各运行三次；它只说明层级，不构成生产机制排行榜：
 
 ```text
 ExperimentPlan
@@ -124,7 +444,8 @@ ExperimentPlan
 ```
 
 - `ExperimentPlan`：必须 pin 一个 BenchmarkSuite；可以选择该 suite 的明确 scenario subset，
-  并声明准备比较什么、每个配置运行几次。
+  并声明准备比较什么、每个配置运行几次和 scheduling policy。正式 comparison 只能 resolve
+  suite-owned canonical AttemptPolicy/PhaseDeadlinePolicy，不能静默重写。
 - `Variant`：一组固定配置，通常只改变 memory mechanism。
 - `BenchmarkRun`：一个 Variant × 一个 RepositoryScenario × 一次 repetition 的独立执行；
   拥有自己的 workspace 和 memory。
@@ -132,7 +453,91 @@ ExperimentPlan
 - `Attempt`：一道 CodingTask 的一次完整“Agent 工作 → 私有评估 → 可选公开反馈”循环；其中只有
   Agent 工作阶段通过该 CodingTask 的 CodingTaskSession 执行。
 
-Attempt 是评估、预算和证据记录的边界，不是新的 Agent session、进程或 container 的边界。
+Attempt 是评估、Agent-phase 执行限制和证据记录的边界，不是新的 Agent session、进程或
+container 的边界。
+
+第一版 `core-v1` 的 scoring/protocol manifest 拥有一份 Variant 之间完全相同的 canonical typed
+policies：
+
+```python
+@dataclass(frozen=True)
+class AttemptPolicy:
+    max_attempts_per_coding_task: int = 10
+    agent_phase_timeout_seconds: int = 7200
+
+@dataclass(frozen=True)
+class PhaseDeadlinePolicy:
+    memory_setup_timeout_seconds: int
+    evaluation_invocation_timeout_seconds: int
+    evaluation_phase_timeout_seconds: int
+    evaluation_overhead_margin_seconds: int
+    finalization_timeout_seconds: int
+    memory_cleanup_timeout_seconds: int
+    environment_close_timeout_seconds: int
+```
+
+`BenchmarkSuite` 是 canonical policy 的唯一所有者。ExperimentPlan 默认只引用并 resolve suite
+policy；为了让 unit、smoke、diagnostic runs 可以快速验证 timeout path，CLI 可以接受显式 override，
+但必须把整个 plan 标为 `non-canonical`、`non-comparative`，在 manifest 记录 override 与原始 suite
+value，且不得生成官方 suite score。正式 Variant 之间不能使用不同 policy。
+
+`agent_phase_timeout_seconds` 只限制一次 Attempt 的 Agent phase；每个新 Attempt 都从零重新
+计时，不覆盖 mechanism setup、Evaluator 或 finalization。它是防止 Agent process 无限运行的
+safety ceiling，不是跨 CodingTasks 共享的评分预算。setup、indexing、hooks、evaluation 和
+finalization 的 latency/cost 仍全部记录，但不消耗 Attempt 次数。
+
+`PhaseDeadlinePolicy` 只提供其他 lifecycle phases 的 safety ceilings，不是评分预算。所有 deadline
+使用 monotonic clock，子操作的实际 deadline 为自己的 ceiling 与 parent phase 剩余时间二者的较小值；
+重试或进入下一 contribution/invocation 不得重置 parent clock。phase intervals 固定为：
+
+- setup：调用 `build_coding_task_setup()` 前开始，覆盖 plan build、journaled materialization、render 与
+  structural preflight，直到 setup complete 或 failure/timeout 已封存 partial journal；失败后的 rollback
+  使用独立 memory-cleanup phase；
+- evaluation：创建 ephemeral evaluator 前开始，覆盖 pristine overlay、全部 manifest-declared
+  invocations 与 teardown，直到 sealed EvaluationExecutionResult；
+- finalization：进入 finalization lease 前开始，覆盖 `finalize()`、local hooks 与 final evidence flush；
+- memory cleanup：开始 rollback/reconciliation 前开始，直到所有 task-scoped surfaces 已撤销并封存
+  cleanup verdict；
+- environment close：cleanup 结束或失败后开始，直到 container/process/credential resources 已销毁。
+
+所有执行 candidate code 的 evaluator invocation 都必须在
+`evaluation_invocation_timeout_seconds` 内，并且一份完整 EvaluationSnapshot 还受
+`evaluation_phase_timeout_seconds` watchdog 保护。RepositoryScenario validator 必须先从 manifests
+编译确定性的 `EvaluationInvocationPlan`（stable invocation ids、顺序/并发组和 required partitions）；
+core-v1 的 sequential plan 必须满足：
+
+```text
+evaluation_phase_timeout_seconds
+  >= required_invocation_count * evaluation_invocation_timeout_seconds
+     + evaluation_overhead_margin_seconds
+```
+
+未来的并发 plan 必须提供等价、可验证的 worst-case bound，不能只检查 phase timeout 大于一个
+invocation timeout。具体 canonical 数值随 suite version pin，不能由 Evaluator adapter 自行 hardcode。
+
+Timeout attribution 必须由 typed result 明确记录，不能仅凭 exit code 猜测：
+
+- 已进入 harness-owned、带稳定 guard/invocation identity 的 candidate execution，因为 candidate
+  import、collection 或测试代码卡死而超时，记 `TIMEOUT(attribution=candidate)`，可以构成
+  correctness failure 或 BehaviorRegression；
+- evaluator runner、container、transport 或 control plane 本身失败，或 whole-phase watchdog 到期后
+  无法把 failure 归到一个 candidate invocation，未完成 observations 记
+  `NOT_RUN(attribution=infrastructure)`，再使用统一 infrastructure-incident rule；尚无可信 Scored
+  failure 时 disposition 为 `InfrastructureInvalid`；
+- mechanism-owned setup、initializer、finalization hook 或 cleanup surface 超过自己的 deadline，记为可计分的
+  `mechanism-failure` reliability outcome，并在 completion 的 ITT 分母中按未完成处理，不能排除成
+  `InfrastructureInvalid`；
+- environment close/barrier 无法在 deadline 内证明 quiescent，仍按现有 fail-closed 规则记录
+  infrastructure incident 并使用统一 helper；绝不把不稳定 snapshot 交给 Evaluator。
+
+达到 7200 秒时，ExecutionEnvironment 必须通过同一个 lease close barrier 停止 Agent activity。
+若 barrier 成功，Evaluator 仍检查冻结的 candidate snapshot：通过则 CodingTask 通过；未通过则
+该 timeout Attempt 计入 10 次上限。若 barrier 失败、无法证明环境稳定，则记录 infrastructure
+incident、跳过不稳定 snapshot，并由统一 helper 决定 disposition，不能伪装成 mechanism 的一次正常失败。
+
+第 10 个有效 Attempt 仍未通过时，当前 CodingTask 与整个 RepositoryScenario 失败，后续
+CodingTasks 标记为 `NotReached`，不得继续执行。不存在额外的 run-level 评分预算；token usage、
+monetary cost 与 latency 是结果指标，不决定是否进入下一 CodingTask。
 
 Variant 只是配置，不能拥有可变状态。BenchmarkSuite 只负责展开与聚合，不拥有运行状态；
 不同 BenchmarkRun 之间绝不共享 workspace、memory、feedback 或 credential state，
@@ -171,7 +576,8 @@ class ClaudeCodeAgent(CodingAgent):
 ```
 
 每个 Attempt 只调用一次 `run_agent_phase()`：第一次接收 initial CodingTask input；失败后的
-下一次调用接收通过 FeedbackLeakGuard 的 PublicFeedback 和新的 Attempt budget。它只负责
+下一次调用接收通过 FeedbackLeakGuard 的 PublicFeedback、新 Attempt id 和相同的 resolved
+AttemptPolicy。它只负责
 Agent 工作阶段，不运行 evaluator，也不生成 PublicFeedback。Claude/Codex implementation
 可以使用长驻进程，也可以在同一 CodingTask container 内用稳定 session id 恢复 CLI；这是
 implementation detail，但 contract 必须证明上下文确实连续。下一 CodingTask 调用
@@ -190,7 +596,7 @@ ReferenceSolutionAgent 时，不需要修改 execute_run。
 | Interface | 具体 implementations |
 |---|---|
 | CodingAgent | claude_code / codex / reference_solution（diagnostic only） |
-| MemoryMechanism | none / seeded_readonly；后续 AI Wiki / 经验证的 Chat2Skill adapter |
+| MemoryMechanism | none（calibration）/ seeded_readonly（diagnostic）/ AIWikiNoRouterMemory / SelfImprovementLoopMemory / 后续经验证的 Chat2Skill adapter（production） |
 | ExecutionEnvironment | local / docker |
 | Evaluator | pytest / swebench |
 | FeedbackProjector | sanitized_failure_feedback；后续可增加其他公开策略 |
@@ -229,7 +635,8 @@ agent-memory-lab/
 │   │   ├── memory_mechanisms/
 │   │   │   ├── none.py
 │   │   │   ├── seeded_readonly.py
-│   │   │   └── ai_wiki.py
+│   │   │   ├── ai_wiki.py
+│   │   │   └── self_improvement_loop.py
 │   │   ├── execution/                # local / docker
 │   │   └── evaluators/               # pytest / swebench
 │   ├── workspace/                    # 候选代码状态、reset、patch、checkpoint
@@ -261,7 +668,8 @@ agent-memory-lab/
 
 - **上游**：interfaces、experiment_orchestrator 和所有 implementations 都会引用。
 - **负责**：保存不可变 typed data structures，例如 `ExperimentPlan`、`Variant`、
-  `BenchmarkRunId`、`AttemptResult`、events 和 typed errors。
+  `BenchmarkRunId`、`AttemptResult`、`TestObservation`、`EvaluationSnapshot`、
+  `TestVisibility`、events 和 typed errors。
 - **下游**：无；不读文件、不运行 Docker、不调用网络。
 - **为什么需要**：让所有 module 对字段含义达成一致，避免跨层传裸 `dict`。
 
@@ -291,10 +699,13 @@ agent-memory-lab/
 ```text
 读取 ExperimentPlan
 → resolve 并验证指定的 BenchmarkSuite version
+→ resolve suite-owned canonical AttemptPolicy/PhaseDeadlinePolicy；若存在显式 override，整份 plan
+  强制标为 non-canonical/non-comparative
 → 选择 suite 内的 RepositoryScenarios（完整 suite 或明确标记的 subset）
 → 展开 RepositoryScenarios × Variants × repetitions
 → 为每个组合创建独立 BenchmarkRun
-→ 可选地随机化执行顺序
+→ 编译 ExperimentSchedule：正式 comparison 按 repetition block 平衡交错；
+  pilot/smoke/diagnostic 可顺序执行但标为 non-comparative
 → 调用 execute_run
 → 等所有 runs 封存后运行 MemoryAudit
 → 汇总 run IDs 与 audit verdicts
@@ -323,7 +734,9 @@ memory carrier。运行 scenario subset 时，报告必须标记为 subset，不
 - **上游**：execute_run 在每个 CodingTask 开始时调用；execute_experiment 在所有 runs 封存后
   调用 audit。
 - **负责**：让一个 MemoryMechanism 为当前 CodingTask 生成不可变 `MemorySetupPlan`，在该 CodingTask 的
-  workspace 中安装 provider-neutral contributions，观察声明过的 memory state，并在
+  workspace 中安装 provider-neutral contributions；CodingTask finalization 后按
+  `AppliedMemorySetupRecord` 撤销 task-scoped surfaces、保留 durable MemoryState；观察声明过的
+  memory state，并在
   ExperimentPlan 的所有 runs 封存后审计泄漏和越界。
 - **下游**：MemoryMechanism interface、WorkspaceManager、agent renderers、
   ExecutionEnvironment 和 RunRecorder。
@@ -334,8 +747,10 @@ memory carrier。运行 scenario subset 时，报告必须标记为 subset，不
 仍然由具体 MemoryMechanism 定义；它只负责安装和记录机制已经声明的方案。
 `registry.py` 只把 mechanism id 解析成 factory；它不 materialize files，也不管理
 BenchmarkRun state。选择和安装保持两个职责。
-`MemorySetupManager` 只协调并选择 contribution applier；真正改写 canonical workspace 的
-唯一所有者仍是 WorkspaceManager，agent-specific rendering 仍由对应 CodingAgent 实现。
+`MemorySetupManager` 只协调 desired/applied contribution reconciliation 并选择 contribution
+applier；真正改写 canonical workspace 的唯一所有者仍是 WorkspaceManager，agent-specific
+rendering 仍由对应 CodingAgent 实现。撤销 task-scoped surfaces 是 harness cleanup，不会再次调用
+MemoryMechanism，也不会清空 mechanism-owned durable state。
 
 ### `src/agent_memory_lab/implementations/`
 
@@ -347,16 +762,29 @@ BenchmarkRun state。选择和安装保持两个职责。
 子目录：
 
 - `agents/`：Claude Code、Codex 和 ReferenceSolutionAgent。
-- `memory_mechanisms/`：none、seeded-readonly、AI Wiki 等完整机制定义；每个实现只负责
+- `memory_mechanisms/`：none、seeded-readonly、AI Wiki、SelfImprovementLoop 等机制定义；每个实现只负责
   生成 `MemorySetupPlan`，不直接掌握 BenchmarkRun 的执行顺序。
 - `execution/`：LocalExecutionEnvironment 与 DockerExecutionEnvironment。
-- `evaluators/`：PytestEvaluator 与 SWEBenchEvaluator。
+- `evaluators/`：core-v1 只实现 PytestEvaluator；SWEBenchEvaluator 明确 deferred，不进入 batch-1。
+
+所有 Evaluator implementations 必须把一个冻结代码状态归一化成 typed
+`EvaluationSnapshot`：每个 observation 包含稳定 test id、`visible | hidden`、outcome、执行状态和
+candidate/infra attribution。Evaluator 可以分两阶段先执行 visible 再执行 hidden，但不能把
+Agent 自己声称运行过的测试当成权威 snapshot。`PrivateEvaluationResult` 包含该 snapshot 与 task
+correctness verdict；具体 pytest node id、SWE-bench 结果和错误输出只留在 implementation/private
+records 中。
+
+Evaluator 只接受 WorkspaceManager 冻结的 candidate product-source snapshot，以及
+RepositoryScenario loader 验证过的 immutable authoritative guard bundle。它必须按 manifest hash
+装入 visible/hidden guard code，不能从 candidate snapshot 读取权威断言。每个 candidate-executing
+invocation 与整个 phase 都使用 resolved PhaseDeadlinePolicy；adapter 返回 typed timeout attribution，
+不能自行决定把 timeout 排除为 infrastructure failure。
 
 ### `src/agent_memory_lab/benchmark_suite/`
 
 - **上游**：execute_experiment、`validate-suite` CLI 和 suite contract tests。
-- **负责**：加载并验证不可变的 BenchmarkSuite manifest、scenario membership、版本和
-  scoring/protocol metadata。
+- **负责**：加载并验证不可变的 BenchmarkSuite manifest、scenario membership、版本、canonical
+  AttemptPolicy/PhaseDeadlinePolicy 和 scoring/protocol metadata。
 - **下游**：repository_scenario loader 和 models。
 - **为什么需要**：让公开 benchmark 的成员与评分协议可以被 hash、版本化和复现，避免
   experiment plan 临时拼目录后仍声称得到官方 suite score。
@@ -370,8 +798,9 @@ RepositoryScenario references。
 - **负责**：根据 suite manifest 中的 id/hash，从 benchmark-level
   `repository_scenarios/<id>/` 加载并预先校验 RepositoryScenario。
 - **下游**：filesystem 和 models。
-- **为什么需要**：确保 repo source、CodingTask specs、hidden evaluators、reference solutions、
-  reset policy 在花钱运行 agent 之前已经完整且一致。
+- **为什么需要**：确保 repo source、CodingTask specs、visible/hidden authoritative guard
+  ids/source hashes/mount paths、flaky exclusions、reference solutions、reset policy 在花钱运行 agent
+  之前已经完整且一致，并证明可写 candidate paths 不能成为权威测试来源。
 
 它不保存可写代码；可写副本属于 workspace。
 
@@ -403,6 +832,9 @@ PrivateEvaluationResult
 
 `FeedbackLeakGuard` 必须在 PublicFeedback 交给下一 Attempt 前通过；它保护 private-to-public
 seam。它不同于所有 runs 结束后才执行的 MemoryAudit，也不属于 contribution-phase 检查。
+Visible guard 的名称和输出只有在 BenchmarkSuite feedback 白名单允许时才可投影；hidden guard
+的 id、路径、断言和原始输出永远不能直接进入 PublicFeedback。Regression reducer 读取 sealed
+private snapshots，不得绕过 FeedbackProjector 把 hidden regression 细节送回 Agent。
 
 ### `src/agent_memory_lab/authentication/`
 
@@ -433,7 +865,12 @@ OAuth forwarding gateway 是当前待验证方案，不视为不可逆的最终�
 - **上游**：execute_run、ExecutionEnvironment、Evaluator、WorkspaceManager、
   MemoryStateObserver 和 UsageLedger。
 - **负责**：原子记录 transcripts、normalized events、workspace patches、private results、
-  public feedback、memory diffs、usage 和 manifest。
+  task-entry/Attempt evaluation snapshots、first_green_attempt/CodingTaskOutcome、
+  TerminalCodingTaskFailureEvent sequence、raw BenchmarkRunOutcome/BenchmarkRunDisposition/RunAbort/
+  BenchmarkRunIncident、guard divergence、
+  open regression episodes、
+  AppliedMemorySetupJournal/AppliedMemorySetupRecord/MemoryCleanupRecord、public feedback、memory diffs、
+  usage 和 manifest。
 - **下游**：filesystem；metrics 只读这些 records。
 - **为什么需要**：让指标可以离线重算，不必重新花钱运行 agent。
 
@@ -444,19 +881,39 @@ RunRecorder 由 harness 拥有，绝不挂载到 agent container。Agent 只产�
 normalized events、usage 和 feedback。这样既能证明后续 Attempt 继续了同一 session，
 又能分别计算每次 Attempt 的成本与结果。
 
+每个 CodingTask 还必须先后记录 `PreSetupEvaluation` 与 post-setup `TaskEntryEvaluation`，随后按
+Attempt 保存 visible/hidden partitions 的稳定 test observations。完整原始 hidden details 留在
+private record；公开 report 只使用经 metrics 聚合后的 counts/rates。原始 snapshot sequence 保持
+append-only；一次 regression 后续被修复时，离线重算仍会从旧 snapshots 得到原 transition，不会被
+最终 PASS 抹掉。
+
+每个 Attempt 还记录 resolved `agent_phase_timeout_seconds`、started/deadline/ended timestamps、
+实际 duration、termination reason 与 close-barrier verdict。Experiment manifest 记录 scheduling
+policy、seed、block id、planned order、actual order、每个 Run 的 start/end time 和偏离计划的原因。
+每次 setup、evaluation invocation/phase、finalization、memory cleanup 和 environment close 同样记录
+resolved deadline、policy source、started/deadline/ended timestamps、termination reason 与 attribution。
+
 MemoryAudit 也只读封存后的 records 和 snapshots；它不会在 Agent 执行途中改变机制行为。
 
 ### `src/agent_memory_lab/metrics/`
 
 - **上游**：CLI 的 score/report 命令。
-- **负责**：从 run records 计算 first-attempt pass、attempts-to-green、
-  captured/retrieved/applied、coding-task/mechanism cost 和 invalid-run counts，并按
-  RepositoryScenario 与 BenchmarkSuite 聚合。
+- **负责**：从 run records 计算 scenario completion、ordered CodingTask progress、
+  raw/effective BenchmarkRun/CodingTask outcomes、per-position pass/reach/conditional-pass rates、
+  per-position first-attempt pass、typed outcome counts 与 conditional attempts-to-green、
+  model turns、tool actions、total token usage、end-to-end latency、total cost 和
+  setup/visible/hidden/any-source regression rates、regression-free/coverage-incomplete run rates、
+  task-local transitions、continue-mode source-separated open/persistent/recovered regression episodes 和
+  scored-failure/disposition counts；MemoryUsageEvidence 与
+  captured/retrieved/applied 作为可选诊断结果单独输出，并按 RepositoryScenario、CodingAgent、
+  code-state policy 与 BenchmarkSuite 分层聚合。
 - **下游**：run_records；输出 typed metric results 给 reports。
 - **为什么需要**：评分规则变化时可以重算已有 runs，不必重跑模型。
 
-metrics 必须先读取 MemoryAudit verdict；`invalid` runs 只能计入 invalid-run counts，不能
-进入机制效果比较。
+metrics 必须先读取 MemoryAudit verdict。`Scored` runs（包括 Exhausted、MechanismFailed 与
+ProtocolFailed）进入 ITT 分母；`InfrastructureInvalid`、`BenchmarkInvalid` 与
+`ExperimentContaminated` 只进入 disposition/invalid counts，不进入机制效果估计，并由预声明的 block
+replacement policy 决定是否补足。任何实现都禁止用字符串包含 `invalid` 作为统一排除条件。
 
 ### `src/agent_memory_lab/reports/`
 
@@ -467,13 +924,20 @@ metrics 必须先读取 MemoryAudit verdict；`invalid` runs 只能计入 invali
 
 ### `src/agent_memory_lab/cli/`
 
-- **上游**：用户执行 `memorylab run/validate-suite/validate-scenario/score/report`。
+- **上游**：用户执行 `memorylab plan/run/validate-suite/validate-scenario/score/report`。
 - **负责**：解析参数、加载 ExperimentPlan、选择具体 implementations。
 - **下游**：experiment_orchestrator 和 implementations。
 - **为什么需要**：它是唯一同时知道 interface 和具体 implementation 的组装位置。
 
-`main.py` 只解析命令；`build_application.py` 创建 Claude/Codex、none/seeded、
-local/docker、pytest/swebench 等对象并注入 execute_experiment/execute_run。
+`main.py` 只解析命令；`build_application.py` 创建 Claude/Codex、none/seeded/AIWiki/
+SelfImprovementLoop、local/docker、pytest/swebench 等对象并注入 execute_experiment/execute_run。
+
+`memorylab plan` 是只读操作：解析并验证 ExperimentPlan，展示 policy source、resolved
+AttemptPolicy/PhaseDeadlinePolicy、canonical/non-canonical verdict、完整 BenchmarkRun 数、平衡
+schedule、执行顺序、各 phase 最大时限与预计总运行时间，但不启动 Agent。`memorylab run`
+才执行 schedule。测试、实施步骤或自动化通过不等于获得正式运行授权；所有 harness/benchmark
+tests 通过后必须停在 plan 输出，等待用户一次新的明确批准，才可以由 Agent 代为启动任何付费或
+正式 BenchmarkRuns。用户亲自执行 `memorylab run` 本身视为明确执行动作。
 
 ### `benchmarks/coding_agent_memory_continuity/`
 
@@ -488,25 +952,37 @@ local/docker、pytest/swebench 等对象并注入 execute_experiment/execute_run
 
 ```text
 benchmarks/coding_agent_memory_continuity/suites/core-v1/
-└── suite.yaml                       # references scenario id + immutable content hash
+└── suite.yaml                       # scenarios + canonical policies + scoring protocol
 
 benchmarks/coding_agent_memory_continuity/repository_scenarios/
 └── flask-extension-sequence/
     ├── scenario.yaml
     ├── public/                      # 可 materialize 给 agent
     │   ├── repository/
-    │   └── coding_tasks/
+    │   ├── coding_tasks/
+    │   ├── visible_guards/          # harness-owned immutable source；可只读展示给 agent
+    │   └── visible_test_manifest.yaml # stable ids/source hashes/mount paths/selectors
     └── private/                     # 只允许 evaluator/harness 读取
         ├── hidden_tests/
+        ├── hidden_test_manifest.yaml  # hidden guards + stable ids/selectors
         ├── reference_solutions/
         └── facts/
 ```
+
+两个 test manifests 还要声明 target/guard role、authoritative source content hash、evaluator mount
+path、预期执行阶段和 flaky exclusions。原始 repo 可以自带开发者测试，但位于可写
+`public/repository/` 的文件不能直接作为 authoritative guard source；若要用于评分，scenario builder
+必须把固定版本放进 `public/visible_guards/`，Evaluator 再从该 bundle overlay 到私有 evaluation
+copy。Agent 可以读取一份 read-only visible guard view，hidden bundle 永不 materialize 给 Agent。
+Scenario validator 必须证明 task-entry baseline 可执行、guard id 在同一 scenario 内唯一、所有 hashes
+匹配、Agent-visible copy 受保护，并且 private manifest/path 从未 materialize 给 Agent。
 
 ### `experiment_plans/`
 
 - **上游**：用户编辑，cli 读取。
 - **负责**：pin 一个 BenchmarkSuite，可选该 suite 内的 scenario subset，并声明 Variants、
-  每个运行多少次及预算。
+  每个运行多少次、scheduling policy 与 randomization seed；默认 resolve suite-owned canonical
+  policies。显式 policy override 只允许 smoke/diagnostic，并强制 non-canonical/non-comparative。
 - **下游**：execute_experiment。
 - **为什么需要**：让“实验计划”可版本控制并与运行代码分离。
 
@@ -597,6 +1073,39 @@ class MemorySetupPlan:
 Attempts 重用 frozen setup output。开始下一 CodingTask 时可以生成不同的 plan，但不会清空
 该 BenchmarkRun 已积累的 durable memory state。
 
+Materialize 不能等“全部成功”后才记录结果。`MemorySetupManager` 在第一个 side effect 前创建
+append-only `AppliedMemorySetupJournal`；`ContributionApplyContext` 只暴露 journal-aware transactional
+operations，每个 managed path/block/mount/process 的 prior state、owner、content hash 与 typed cleanup
+descriptor 必须在对应 externally visible mutation 之前持久化并 fsync，成功后再追加 applied status，
+随后才允许处理下一个 contribution。v1 不提供“side effect 与 journal 大概同时发生”的例外；只有未来
+某个 same-store ACID primitive 能提供并通过 crash test 证明真正原子提交时，才可作为单独 capability
+加入。Applier 不能绕过 journal-aware operations 直接改 host/workspace。
+
+Setup 完成、失败或 timeout 后，journal 封存为 immutable `AppliedMemorySetupRecord`，包含 complete/
+partial entries 与 setup status。若 apply 到一半失败，立即进入 bounded memory-cleanup phase，按该
+record 逆序 rollback prepared/applied entries，并另行封存 immutable `MemoryCleanupRecord`，结果明确为
+`cleaned | rolled_back | cleanup_failed`。rollback 成功时当前题仍是 Scored
+`MechanismFailed(setup)`；mechanism-owned cleanup 拒绝/timeout 是 Scored
+`MechanismFailed(cleanup)`；harness transaction/control-plane 无法恢复则记录 infrastructure incident
+并使用统一 helper。任何 setup failure 都 fail-fast，不启动 Agent 或下一 CodingTask。
+
+正常 CodingTask finalization 及最终 memory evidence 捕获完成后，`MemorySetupManager` 使用完整 record
+做一次 idempotent desired-state reconciliation：task-scoped `WorkspaceOverlay`、
+`AgentInstructions`、`SkillBundle`、`ToolBundle`、`AgentHookBundle`、`SidecarRequirement` 和 mount
+binding 都恢复到“未安装”状态；`MemoryStateMount` 对应的 durable state contents 仍保存在本
+BenchmarkRun 的 state store，只解除本题 view/mount。下一 CodingTask 因而从干净 integration
+surfaces 开始，再只安装新 plan 声明的内容；reconciliation 结果另行封存为
+`MemoryCleanupRecord`，不修改 AppliedMemorySetupRecord。
+
+Cleanup/reconciliation 是 harness 根据 AppliedMemorySetupRecord 执行的生命周期操作，不会再次调用
+MemoryMechanism，也不是 Attempt runtime callback。managed block 只能按稳定 owner/id/hash 精确移除，
+不能覆盖 Agent 或 repository 原有内容。若 cleanup 时 current hash 与 record 不同，applier 必须拒绝
+覆盖，封存 `MemoryCleanupRecord(cleanup_failed, attribution=protocol_divergence)`，并根据 observer
+evidence 产生 Scored `ProtocolFailed(actor=candidate|mechanism|unknown)`；随后只允许 bounded
+environment/workspace destruction，不得
+进入下一 CodingTask。Run 异常恢复时也必须先根据 sealed record 完成或验证 cleanup；
+无法证明旧 task-scoped surface 已移除时，不得开始下一 CodingTask。
+
 ```text
 create one isolated MemoryMechanism instance + durable MemoryState per BenchmarkRun
 → for each CodingTask:
@@ -606,6 +1115,8 @@ create one isolated MemoryMechanism instance + durable MemoryState per Benchmark
    render AgentInstructions / skills / hooks for the selected CodingAgent
    start one CodingTaskSession
    run all Attempts in that session without copying setup or calling MemoryMechanism again
+   finalize session and capture final memory evidence
+   reconcile AppliedMemorySetupRecord to empty task-scoped surfaces
 ```
 
 CodingTaskEnvironment 在 CodingTask 开始时 bind/mount 已准备好的 frozen memory bundle，并在
@@ -620,21 +1131,35 @@ provider-neutral integration points：
 
 | MemoryIntegrationPoint | Contribution | 用途 |
 |---|---|---|
-| workspace assets | `WorkspaceOverlay` | 创建 `ai-wiki/`、索引或其他 repo-visible assets |
+| workspace assets | `WorkspaceOverlay` | 创建不属于 durable MemoryState 的只读索引、配置或其他 repo-visible assets |
 | agent instructions | `AgentInstructions` | standing instructions；由 Agent renderer 决定具体文件 |
 | agent skills | `SkillBundle` | 安装 Agent 可发现的 skills |
 | agent tools | `ToolBundle` | 声明 CLI/MCP 等可用 memory tools |
 | agent-native hooks | `AgentHookBundle` | 在 Agent 启动前安装 Session/Prompt/Tool/Stop hooks |
 | external runtime | `SidecarRequirement` | 声明机制需要的独立进程、服务或受控网络能力 |
-| durable state | `MemoryStateMount` | 声明跨 CodingTask、但不跨 BenchmarkRun 的 state root |
+| durable state | `MemoryStateMount` | 声明跨 CodingTask、但不跨 BenchmarkRun 的 state root；可带只在空 state 上应用一次的 deterministic initializer |
+
+`MemoryStateMount` initializer 只在该 BenchmarkRun 的 state root 首次创建且为空时应用；后续
+CodingTasks 只能复用现有内容，绝不能用模板覆盖已经捕获的 memory。它仍属于同一种 durable-state
+contribution，不为每个文件格式增加新的 touchpoint。
 
 `AgentInstructions` 是 `AGENTS.md` / `CLAUDE.md` 的 generic 名称。AI Wiki 返回带稳定
 managed-block ID 的 instruction contribution；Claude renderer 把它写入 `CLAUDE.md`，
 Codex renderer 把它写入 `AGENTS.md`。机制不能覆盖整个 instruction file。
 
 Agent-native hooks 是 `AgentHookBundle` 内部的配置。它们在 CodingTask setup 时安装，之后由
-Claude/Codex runtime 自己在 `SessionStart`、`UserPromptSubmit`、`PreToolUse`、
-`PostToolUse`、`Stop` 或 `SessionEnd` 等时刻触发。它们不是 execute_run 的额外 callback。
+Claude/Codex runtime 自己在该 provider 支持的 `SessionStart`、`UserPromptSubmit`、
+`PreToolUse`、`PostToolUse`、`Stop` 等时刻触发；Claude 另有 `SessionEnd`，不能假定 Codex
+提供同名事件。它们不是 execute_run 的额外 callback。
+
+Hook matcher 在 provider-neutral contribution 中使用 `ToolCategory`，例如
+`ToolCategory.SHELL_COMMAND`，不能写 Claude 专用的 `Bash`。Claude/Codex renderer 根据 pin 住的
+CLI contract 解析成 native matcher，并把 resolved event/matcher 写入 AppliedMemorySetupRecord；
+无法无损解析就 preflight fail，不能静默扩大或缩小覆盖面。
+
+v1 正式 `AgentHookBundle` handler 必须 local-only：可以读写已声明的 MemoryState，也可以向
+正常 Agent turn 注入 context，但不能自行发起额外模型或网络请求。需要独立模型调用的未来机制
+必须先增加单独限额、单独 usage ledger 的 `MechanismModelGrant`，不得借用 AttemptGrant。
 
 Agent Memory Lab 的逻辑 CodingTaskSession 只 start/finalize 一次，但 provider-native
 hook cadence 不得
@@ -653,19 +1178,37 @@ checks 必须把 pin 版本的实际 cadence 固化成 contract evidence。
 class MemoryContributionApplier(ABC):
     contribution_type: type[MemoryContribution]
 
-    def apply(
+    def prepare(
         self,
         contribution: MemoryContribution,
         context: ContributionApplyContext,
-    ) -> AppliedContribution: ...
+    ) -> PreparedContributionRecordEntry: ...  # frozen + serializable + side-effect free
+
+    def apply(
+        self,
+        prepared: PreparedContributionRecordEntry,
+        context: ContributionApplyContext,
+    ) -> AppliedContributionRecordEntry: ...
+
+    def remove(
+        self,
+        cleanup: ContributionCleanupDescriptor,
+        context: ContributionRemovalContext,
+    ) -> RemovedContribution: ...
 ```
 
 `ContributionApplyContext` 则由 harness 拥有，只提供安装一种已验证 contribution 所需的
 窄能力，例如 WorkspaceManager mutation、agent renderer、state-mount allocator 和
-RunRecorder sink。它不向 applier 暴露完整 MemoryMechanism。两个 context 故意不是同一类型：
+RunRecorder sink。它不向 applier 暴露完整 MemoryMechanism。MemorySetupContext 与
+ContributionApplyContext 故意不是同一类型：
 前者负责“安全地生成 plan”，后者负责“安全地执行 plan”。
 
-增加一种新的嵌入方式时，新增一个 frozen typed contribution 和对应 applier，并在
+`ContributionRemovalContext` 比 apply context 更窄，只提供从 sealed
+AppliedMemorySetupRecord 恢复/撤销所需的 typed operations。`remove()` 只能消费 record 中可序列化的
+`ContributionCleanupDescriptor`，不能依赖原进程内的 Prepared/Applied object、closure、container
+object 或未记录 host state；因此进程重启和 partial setup crash 后仍能完成 recovery。
+
+增加一种新的嵌入方式时，新增一个 frozen typed contribution 和能够 prepare/apply/remove 的对应 applier，并在
 composition root 注册；不修改已有 mechanisms 或 execute_run。禁止使用裸 `dict`、
 任意 callable、任意 shell string 或 host path 作为“通用扩展”。
 
@@ -675,20 +1218,93 @@ FeedbackPublished 或 AttemptFinished 时重新调用 MemoryMechanism。未来�
 需要新的 runtime integration point，先用可执行 spike 证明需求，再增加新的 typed
 contribution + applier；不预先建立一个任意事件总线。
 
-### AIWikiMemory
+### AIWikiNoRouterMemory
 
-AIWikiMemory 的 setup plan 至少包含：
+batch-1 不使用含糊的 `ai_wiki` alias，而是固定当前 toolkit 的默认 no-router production profile：
 
 ```text
-WorkspaceOverlay        -> materialize ai-wiki/
-MemoryStateMount        -> ai-wiki/**，跨 CodingTask 保留、跨 BenchmarkRun 隔离
-AgentInstructions       -> 告诉 Agent 如何路由、读取和写回 AI Wiki
-optional AgentHookBundle -> prompt/tool/Stop 等 hook-enabled variants
+AIWikiNoRouterMemory
+  = BochengYin/ai-wiki-toolkit 0.1.40
+  @ b6607b01140b095481a0aeaf733ae8553fea94e9
+  profile: default no-router / main-thread read+writeback
 ```
 
-纯 prompt 版本在 setup 后不再需要 harness 代码：Agent 根据 standing instructions 自己
-读写 `ai-wiki/`。hook-enabled 版本同样只在 setup 时安装 hooks；Attempt 中真正触发 hook
-的是 Agent runtime。
+对应 setup plan 至少包含：
+
+```text
+MemoryStateMount   -> repo ai-wiki/**；initializer 只在空 state 时 materialize starter tree
+MemoryStateMount   -> isolated per-Run home ai-wiki/system/**；绝不读取宿主真实 home memory
+AgentInstructions  -> managed no-router read/writeback workflow
+SkillBundle        -> package-owned ai-wiki skills，只读安装
+ToolBundle         -> pinned aiwiki-toolkit CLI 与允许的 local commands
+```
+
+两个 state roots 均跨 CodingTask 保留、跨 BenchmarkRun 隔离，且各自只有一个
+`MemoryStateMount` owner；root 内部的 writable/package-managed paths 由 state schema 声明，不再叠加
+同路径 WorkspaceOverlay。正式 image vendor 上述 commit；run container 不联网安装。adapter 使用 pin
+住的 toolkit materialization logic 生成 typed contributions，不能在 `MemoryMechanism` 内直接改 workspace。
+
+这个 profile 不安装 AgentHookBundle：当前 default path 由 managed instructions、repo-local skills 和
+同一 task thread 完成 bounded read、reuse evidence 与小规模 writeback。任何 hook-enabled AI Wiki
+必须另用 mechanism id，属于后续 ablation，不能在 batch-1 中和 no-router profile 混名。
+
+### SelfImprovementLoopMemory
+
+用户指定的 upstream `self-improvement` skill 本身主要是 capture/promotion 层：Agent 按
+SKILL.md 把 corrections、errors、best practices 和 feature requests 写入 `.learnings/*.md`；
+`UserPromptSubmit` activator 与 `PostToolUse(Bash)` error detector 只注入提醒，不会自动替 Agent
+写 memory。upstream 同一仓库把 `pre-flight-check` 定义为下一 session 的 surface/retrieval activation
+层，并明确说明缺少它时新的 session 看不到累积 learnings。当前 `pre-flight.sh` 只注入 counts/
+signals 与“去检查 learnings”的提醒，不自动注入 memory 正文；是否继续读取仍是 mechanism
+discoverability 的一部分。因此第一批 production adapter 使用一个
+明确命名的完整配方，而不把 capture-only skill 冒充完整 loop：
+
+```text
+SelfImprovementLoopMemory
+  = pinned upstream self-improvement
+  + pinned upstream pre-flight-check
+
+SkillBundle            -> 两个 upstream skill trees，只读安装
+MemoryStateMount       -> .learnings/**；initializer 含 upstream templates 与 PROMOTED.md；
+                          跨 CodingTask 保留、跨 BenchmarkRun 隔离
+AgentInstructions      -> 先回看 learnings；把 promotion 写到 durable guidance
+AgentHookBundle        -> SessionStart: pre-flight.sh
+AgentHookBundle        -> UserPromptSubmit: activator.sh
+AgentHookBundle        -> PostToolUse(ToolCategory.SHELL_COMMAND): error-detector.sh
+```
+
+第一批 pin `pskoett/pskoett-ai-skills` commit
+`20e64cec1529d9c371fdcc20c751b7ef10b68af7`，并在 manifest 记录两个 subpaths/tree hashes、
+启用的 hooks 与 adapter profile。正式 image 构建时 vendor 固定内容；run container 不执行
+`gh skill install`、`npx skills add` 或任何联网安装。
+
+第一批 `SkillBundle` 不是口头声称“禁用”后仍原封不动复制 upstream。它由 pinned upstream trees
+加一份 deterministic adapter transform 生成：把所有 promotion targets 改成
+`.learnings/PROMOTED.md`，从 bundle 删除 `extract-skill.sh` 及 automatic-extraction 指令，并加入
+同义的 provider-neutral policy。manifest 必须同时保存 upstream tree hashes、transform id/hash 与
+final bundle hash；contract test 对最终 bundle 做 golden/hash 验证。这样 `skill_extraction_enabled=false`
+是实际安装事实，不是一个没有执行力的 flag。
+
+Upstream 允许把成熟规则直接写入 `CLAUDE.md` / `AGENTS.md`，但这些文件同时含 harness-managed
+instructions，且 reset policy 会丢掉普通 candidate-code 修改。provider-neutral adapter 因而把该
+语义映射到 mechanism-owned `.learnings/PROMOTED.md`：Agent 在 Attempt 中写 durable state，下一
+CodingTask 的 `build_coding_task_setup()` 再通过 frozen `AgentInstructions` 注入。skill extraction
+同理只能写到声明过的 durable state，并在下一 CodingTask 由 `SkillBundle` 重建；第一批 profile
+实际移除 extraction helper 并声明 `skill_extraction_enabled=false`。这是记录在 manifest 的 adapter semantics，不是
+harness 在 Attempt 后替 mechanism 总结，也不需要新的 runtime callback/touchpoint。
+
+三个 hooks 都是 local-only shell scripts，不独立调用模型、网络或 sidecar；Agent 对内容的判断与
+写入发生在正常 model turns 中，所有提醒注入造成的 tokens、latency、tool activity 和成本都属于
+mechanism overhead。未观察到 read/write 仍是有效结果。Codex renderer 必须遵循 pin 住的官方
+hooks contract（当前 canonical feature key 是 `features.hooks`，旧 `codex_hooks` 只是 deprecated
+alias），并在 headless container 中预先解决 project trust/hook-hash trust；未通过 feasibility
+check 时该 Agent stratum 不得静默降级成 instructions-only profile。
+
+若以后要严格测试只安装用户链接中的单个目录，单独命名为
+`SelfImprovementStandaloneMemory` 并标为 capture-only diagnostic。它不能与上述 production
+profile 共用 mechanism id。
+
+详细源码审计见 `docs/self-improvement-skill-integration.zh.md`。
 
 ### SessionExtraction / Chat2Skill
 
@@ -713,7 +1329,9 @@ requirement 被建模后才可成为正式 mechanism。
 
 每个 CodingTask setup 后、第一次模型调用前只做一次结构性 preflight：plan schema、
 sandbox-relative paths、path collisions、Agent capabilities、hook renderer 支持和
-state isolation。它不是每个 Attempt 的动态 contribution-phase 检查。
+state isolation；同时验证 applied contributions 与 plan 一致、expected surfaces 已安装且每个
+surface 的 observer coverage 已记录，并证明除声明的 overlay/state/instruction surfaces 外，
+candidate-code paths 与 setup 前 hash 相同。它不是每个 Attempt 的动态 contribution-phase 检查。
 
 Agent 执行期间不做 contribution phase validation，也不改变 mechanism behavior。
 RunRecorder 只记录实际发生的文件、hook、tool、network 和 usage evidence。一个
@@ -726,15 +1344,40 @@ ExperimentPlan 的所有 BenchmarkRuns 封存后，离线 `MemoryAudit` 检查�
 - 同一 CodingTask 的 Attempts 是否保持同一 agent session，下一 CodingTask 是否确实更换 session；
 - setup plan、实际安装内容和记录到的 mechanism identity 是否一致。
 
-审计失败的 BenchmarkRun 标记为 `invalid`，不得进入正式 metrics。事后审计不能代替
+MemoryAudit 必须返回 typed attribution/disposition，不能返回一个含糊的 `invalid` boolean：可归因于
+candidate/mechanism 的越界、泄漏、managed-file tampering 或 identity mismatch 形成 Scored
+`ProtocolFailed`，并携带可从 timestamped evidence 定位的 earliest affected CodingTask；仍留在 ITT
+分母但绝不能贡献受影响位置及之后的 qualified completion；无法定位的 run-wide violation 从 position
+1 保守计算。harness/record corruption 使用
+`InfrastructureInvalid` 或 `BenchmarkInvalid`；真实跨 Run/Variant 污染把受影响 comparison block 标为
+`ExperimentContaminated`，并按正式 runs 前预声明的 replacement policy 处理。事后审计不能代替
 运行时安全隔离：hidden tests 不进入 agent phase；宿主原始 credential 不进入 candidate
 workspace 或 agent-controlled tools，agent CLI 只获得 per-CodingTask 最小材料；gateway
 仍按 Attempt 记录预算与 usage；网络只走受控 gateway。这些约束仍必须由
 ExecutionEnvironment 强制。
 
-第一批正式 mechanisms 是 none + seeded-readonly。contract tests 使用确定性的
+第一批用于 contract 验证的 mechanisms 是 none + seeded-readonly。contract tests 使用确定性的
 SyntheticSetupMechanism 覆盖 workspace overlay、generic instructions、hook rendering、
-跨 CodingTask state persistence、Attempt 内不重复 setup 和离线 MemoryAudit。
+跨 CodingTask state persistence、Attempt 内不重复 setup 和离线 MemoryAudit。这里的
+seeded-readonly 是 diagnostic reference，不因此进入生产机制的正式排行榜；只有 seed protocol
+明确声明 oracle 信息来源和隔离例外时才能称为 upper bound。正式 head-to-head 至少需要两个使用
+相同公开信息起点的生产 MemoryMechanisms。
+
+Contract conditions 与第一批真实机制比较不是同一份 Variant 列表。计划中的 batch-1 为：
+
+```text
+none                                                     # calibration only
+ai_wiki_no_router@b6607b0-default-v1                    # production mechanism 1
+pskoett_self_improvement_loop@20e64cec-full-hooks-v1    # production mechanism 2
+```
+
+seeded-readonly、placebo、Chat2Skill、codebase-memory-mcp 不进入 batch-1；ReferenceSolutionAgent
+只验证 scenario/harness。两种 production mechanisms 已足以形成 head-to-head，不为凑数量增加第
+三个生产机制。batch-1 先在通过 hook/session contract 的 CodingAgent stratum 内运行；Claude 与
+Codex 仍分层报告，任何一方未通过 pinned feasibility checks 都不会用 silent fallback 混入同一结果。
+AI Wiki 的纯 no-router 与 hook-enabled profile 如果以后都要测，必须使用不同 mechanism ids 并属于
+后续 ablation，不能随机落到同一个 alias。SelfImprovementLoop 同样固定上述 full-hooks-v1 profile，
+不能在某些 runs 静默少装 pre-flight 或 hooks。
 
 ## ExecutionEnvironment interface
 
@@ -766,6 +1409,11 @@ class CodingTaskEnvironment(ABC):
 provider session metadata 的 filesystem representation、process/cache state 和 prepared
 memory setup。Evaluator 每个 Attempt 仍使用独立、无网络、无模型凭证的临时环境。
 
+`run_evaluation_phase()` request 必须携带 verified authoritative guard descriptors 与 resolved
+PhaseDeadlinePolicy；implementation 负责对每个 candidate-executing invocation 和 whole phase
+执行 deadline，返回 typed observation/attribution。它不能接收 candidate-controlled test source，
+也不能用 adapter default 覆盖 suite policy。
+
 两者的所有权边界必须明确：`CodingTaskSession` 拥有逻辑 session id、provider session
 reference、turn 顺序和 transcript/parser state；`CodingTaskEnvironment` 拥有 container、
 process、filesystem、HOME 和实际执行命令的 `AgentProcessTransport`。Agent implementation
@@ -773,6 +1421,9 @@ process、filesystem、HOME 和实际执行命令的 `AgentProcessTransport`。A
 
 `agent_phase()` 是 Attempt 的原子 execution lease，而不是三个可被 orchestrator 分开调用的
 `resume / revoke / quiesce` helpers：
+
+`OpenAgentPhaseRequest` 携带 ExperimentPlan 已解析的 7200 秒 Agent-phase deadline；timeout
+由 ExecutionEnvironment 统一强制，不允许 Claude/Codex adapters 各自 hardcode 不同默认值。
 
 ```text
 enter:
@@ -792,7 +1443,7 @@ submission，Evaluator 才能读取该私有快照；若无法证明所有 Agent
 必须被强制终止、Attempt 标记为 infrastructure failure，并跳过 evaluator。下一 Attempt
 只通过新的 `agent_phase()` lease 恢复，因此恢复后的全部活动都属于新 Attempt 并被记录。
 
-CodingTask 正常通过、预算耗尽或发生仍可安全收尾的 Agent failure 时，不从 quiescent state 直接
+CodingTask 正常通过、达到 AttemptPolicy 上限或发生仍可安全收尾的 Agent failure 时，不从 quiescent state 直接
 销毁 container。
 orchestrator 打开一次 `finalization_phase()`：candidate-code paths 只读、model gateway 与外部
 网络不可用，只有已声明的 MemoryStateMount/hook state 可写；随后在该 context 内对逻辑
@@ -800,8 +1451,25 @@ orchestrator 打开一次 `finalization_phase()`：candidate-code paths 只读�
 session summary，最后关闭 environment。逻辑 finalize 必须幂等；provider-native
 `SessionEnd` 的实际次数仍取决于长驻进程或 CLI resume 实现，不能把它误写成“一定只触发一次”。
 若 agent-phase close barrier 本身失败并已强制终止 environment，则 finalization 不可伪造：
-跳过 `finalization_phase()`，封存 partial evidence，将 run 标记为 infrastructure-invalid，且不
-进入正式 metrics。finalization context 自身失败也使用相同的 invalid 结果。
+跳过 `finalization_phase()`，封存 partial evidence，并使用下述 infrastructure-incident rule。
+finalization environment/context 自身故障也使用该 rule；如果 context 健康而
+mechanism-owned finalize/hook 超过 canonical deadline，则保持 `Scored`，terminal
+CodingTaskOutcome 设为 `MechanismFailed(finalization)`，不能排除为 infrastructure failure。
+
+所有 lifecycle branches 共用一个 `record_infrastructure_incident()` 规则：先 append-only 封存
+BenchmarkRunIncident；若尚无可信 Scored failure，或 incident 明确令已有 failure evidence
+`evidence_integrity=false`，才设置 `InfrastructureInvalid` 并产生 RunAbort。若可信 Scored failure 已经
+sealed，则 disposition 保持 Scored，infra incident 只作为 secondary evidence；任何 isolation uncertainty
+仍须停止 scheduler，并把可能受影响的后续 blocks 标为 ExperimentContaminated。下文写“处理
+infrastructure incident”都指这一个规则，不允许 adapter 自行覆盖 disposition。
+
+所有 lifecycle code 只能 append TerminalCodingTaskFailureEvent 后调用统一
+`reduce_terminal_coding_task_outcome(events)`；禁止直接覆盖已有 terminal outcome。Reducer 使用前述
+class precedence 与同类 earliest-sequence tie-break。
+
+每个 candidate/mechanism-attributable Scored failure 必须在进入任何后续 finalization、rollback、cleanup
+或 close 操作前先 append/fsync 对应 TerminalCodingTaskFailureEvent/BenchmarkRunIncident；只有已经这样 sealed
+且 evidence integrity 可验证的 failure 才触发“后续 infra incident 不移出分母”的规则。
 
 Docker implementation 内部可以让 CLI process 长驻，也可以在同一 CodingTask container 内用
 session id 恢复多个非交互 CLI 进程；它还可以使用 exec、tar import/export、tmpfs 和
@@ -812,27 +1480,81 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 ```text
 加载并验证 RepositoryScenario
 → 为 BenchmarkRun 创建独立 MemoryMechanism 实例和 workspace/memory/credential state
+→ 任一 InfrastructureInvalid/BenchmarkInvalid branch 若尚无可信 Scored terminal outcome，必须封存
+  RunAbort(phase, task_position, partial_state, evidence_integrity)；已到达的当前题不得标 NotReached
 → 对每个 CodingTask：
-   1. 按 scenario policy reset 或继续 candidate code
-   2. 调用一次 build_coding_task_setup()；保留已有 durable memory state
-   3. materialize 并冻结本 CodingTask 的 AgentInstructions/skills/tools/hooks 配置
-   4. 创建一个 per-CodingTask Agent container/environment，再创建新的逻辑 CodingTaskSession
-   5. 对每个 Attempt：
+   1. 验证上一 CodingTask 的 task-scoped contributions 已撤销，再按 scenario policy reset 或继续 candidate code
+   2. 冻结 pre-setup code snapshot；harness 依次运行 visible/hidden regression guards，保存
+      PreSetupEvaluation
+      - candidate-attributable test TIMEOUT 是普通 observation；继续 protocol
+      - candidate-visible guard/surface divergence：使用 evidence-based actor attribution；pristine source
+        mismatch = BenchmarkInvalid，否则 Scored ProtocolFailed，终止 Run
+      - evaluator/harness failure：封存 partial snapshot；asset/schema 问题设 BenchmarkInvalid，其他使用
+        infrastructure-incident rule，
+        不调用 mechanism、不启动 Agent，bounded close 后终止 Run
+   3. 调用一次 build_coding_task_setup()；保留已有 durable memory state
+   4. materialize 并冻结本 CodingTask 的 AgentInstructions/skills/tools/hooks 配置，完成结构性
+      preflight，并证明声明外 candidate-code paths 未被 setup 修改
+      - setup/initializer timeout 或 mechanism-owned failure：append/fsync 唯一一条
+        MechanismFailed(setup) terminal event 并调用 reducer；随后封存 partial setup journal 并逆序
+        rollback；disposition 保持 Scored，后续 tasks = NotReached，终止 Run
+      - rollback/cleanup 的 mechanism failure：append MechanismFailed(cleanup) event 并调用 reducer，保持 Scored；
+        harness transaction/control-plane failure：使用 infrastructure-incident rule
+   5. 在第一次 Agent model call 前冻结 post-setup task-entry code snapshot；harness 依次运行 visible/hidden
+      regression guards，保存 TaskEntryEvaluation（不向 Agent 暴露 private partition）
+      - evaluator infrastructure failure：封存 partial snapshot 并使用 infrastructure-incident rule，
+        不发布 feedback、不启动 Agent；bounded
+        cleanup 后终止 Run
+      - GuardAssetDivergence：使用 evidence-based actor attribution，append ProtocolFailed event 并调用
+        reducer，保持 Scored，cleanup 后终止 Run
+   6. 创建一个 per-CodingTask Agent container/environment，再创建新的逻辑 CodingTaskSession
+   7. 对每个 Attempt：
       a. 选择 initial CodingTask 或上一轮 PublicFeedback，并分配本轮 Attempt id
       b. 打开原子 agent_phase lease；它激活新 AttemptGrant 后才恢复 environment
       c. 在 lease 内把 transport 交给同一个 CodingTaskSession.run_agent_phase()
       d. 离开 lease 时，无论成功或异常，都冻结 Agent processes、撤销 grant、封存 segment
       e. 只有关闭 barrier 成功，才冻结 candidate submission
-      f. ephemeral evaluator container 在冻结的私有副本运行 hidden tests
-      g. PrivateEvaluationResult -> FeedbackLeakGuard -> PublicFeedback
-      h. RunRecorder 原子记录 attempt evidence、session id、feedback 和 usage
-      i. 通过或预算耗尽则进入 CodingTask 收尾；否则开始下一 Attempt
-   6. 若 environment 已安全 quiesce，打开一次 local/network-free finalization_phase；
+         - barrier 失败：使用 infrastructure-incident rule，不运行 Evaluator、不发布 feedback、不开始新 Attempt；
+           封存 partial evidence 并进入 bounded cleanup/close
+      f. ephemeral evaluator container 只取冻结的 candidate product source，并按 manifest hash
+         overlay harness-owned authoritative tests；在 PhaseDeadlinePolicy 下先运行 visible
+         guards/target tests，再运行 hidden guards/target tests；core-v1 不因 visible failure 跳过
+         hidden partition
+         - candidate-attributable invocation TIMEOUT：普通 failed Attempt，可生成 sanitized feedback
+         - evaluator infrastructure/whole-phase unattributed failure：封存含 NOT_RUN 的 partial snapshot，
+           使用 infrastructure-incident rule，不发布 PublicFeedback、不消费后续 Attempts，进入 bounded cleanup/close
+         - GuardAssetDivergence：使用 evidence-based actor attribution，append ProtocolFailed event 并调用
+           reducer，保持 Scored，
+           不发布 feedback、不开始新 Attempt
+      g. 生成 typed EvaluationSnapshot；regression transitions 由 metrics 从封存的 snapshot sequence
+         离线推导，orchestrator 不理解 pytest/SWE-bench 的 test identity
+      h. PrivateEvaluationResult -> FeedbackLeakGuard -> PublicFeedback
+      i. RunRecorder 原子记录 attempt evidence、snapshot、session id、feedback 和 usage
+      j. 通过则记录/保留 first_green_attempt 并进入 CodingTask 收尾；未通过且尚未达到 10 Attempts
+         则开始下一 Attempt；第 10 次仍未通过则 append/fsync Scored Exhausted event 并调用 reducer
+   8. 若 environment 已安全 quiesce，打开一次 local/network-free finalization_phase；
       candidate code 只读，并对 CodingTaskSession 调用一次 finalize()
-      若 close barrier 已强制终止 environment，则跳过 finalization 并标记 run invalid
-   7. 捕获可用的 final 或 partial memory/session evidence，销毁 environment 和本题 credential
+      - 若 close barrier 已强制终止 environment，则跳过 finalization 并保留 incident rule 已决定的 disposition
+      - mechanism-owned finalize/hook timeout：append MechanismFailed(finalization) event 并调用 reducer，保留
+        first_green_attempt 仅作诊断，disposition 保持 Scored
+      - finalization environment/control-plane failure：使用 infrastructure-incident rule
+   9. 捕获可用的 final 或 partial memory/session evidence；按 AppliedMemorySetupRecord 撤销全部
+      task-scoped contributions，只解除 durable MemoryState mount/view 而不删除其内容；销毁
+      environment 和本题 credential
+      - mechanism-owned cleanup timeout/refusal：append MechanismFailed(cleanup) event 并调用 reducer，保持 Scored
+      - managed surface hash divergence：拒绝覆盖，MemoryCleanupRecord 记录 evidence-based actor，
+        append ProtocolFailed(actor=candidate|mechanism|unknown) event 并调用 reducer，保持 Scored，并只做
+        workspace destruction
+      - harness/applier/control-plane cleanup failure：使用 infrastructure-incident rule
+      - environment/credential close 超过 deadline 或无法证明销毁：使用 infrastructure-incident rule
+   10. 只有 terminal failure event 为空、first_green_attempt 存在且 finalization/cleanup 成功时 outcome 才是
+       Completed 并进入下一 CodingTask；否则使用 reducer 结果，后续 CodingTasks = NotReached，终止 Run
 → 封存 BenchmarkRun 与最终 memory snapshots
-→ 所有 runs 完成后离线 MemoryAudit；通过后才进入 metrics
+→ 所有 runs 完成后离线 MemoryAudit；candidate/mechanism-attributable violation 产生 Scored
+  ProtocolFailed，真正的 infrastructure/benchmark/experiment contamination 才使用排除 disposition
+→ metrics 读取 raw terminal CodingTaskOutcome、first_green_attempt、BenchmarkRunOutcome 与
+  BenchmarkRunDisposition，并在 MemoryAudit 后派生 EffectiveCodingTaskOutcome/
+  EffectiveBenchmarkRunOutcome
 ```
 
 跨状态规则：
@@ -844,12 +1566,14 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 | candidate code | 保留 | 按 RepositoryScenario policy reset/continue | 不保留 |
 | mechanism memory | 保留 | 保留 | 不保留 |
 | CodingTask setup plan | 不变 | 生成下一 CodingTask 的新 plan | 独立 mechanism 生成 |
+| materialized task-scoped contributions | 保留 | 当前题 finalization 后按 AppliedMemorySetupRecord 全部撤销；下一题只安装新 plan | 不保留 |
 | 当前 PublicFeedback input | 成为下一 turn 的输入；随后更新当前指针 | 清空 | 不保留 |
 | 已进入 session history 的 feedback | 随 session history 保留 | 不保留 | 不保留 |
 | provider credential / CodingTask gateway identity | 保留到 CodingTask 结束 | 不保留 | 不保留 |
 | server-side AttemptGrant | agent_phase lease 退出时必撤销；下一 Attempt 新建 | 不保留 | 不保留 |
 | finalization model/network grant | 不存在；finalize 严格 local/network-free | 不存在 | 不存在 |
 | evaluator container/private copy | 当前 Attempt 后销毁；下一 Attempt 新建 | 不保留 | 不保留 |
+| pre-setup/task-entry/Attempt EvaluationSnapshots | 当前 CodingTask 内 append-only；用于 setup 与相邻 Attempt 比较 | 随 run records 保留；continue policy 的 open regression episodes 延续 | 独立封存 |
 | run records | harness append-only | harness append-only | 独立封存 |
 
 ## 认证与网络
@@ -872,7 +1596,9 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 
 - image pin 到 digest；记录 resolved platform、CLI、Python、Node 和 dependency versions。
 - manifest 记录 benchmark id、BenchmarkSuite version/hash、RepositoryScenario hash、
-  Variant config hash、model request parameters 和日期。
+  Variant config hash、model request parameters、canonical policy hashes、resolved
+  AttemptPolicy/PhaseDeadlinePolicy、policy source/override verdict、scheduling policy、
+  randomization seed、block id、planned/actual order、Run timestamps 和日期。
 - raw provider streams 保存原文并记录 producer/parser version；normalized records 带
   `schema_version`。
 - LocalExecutionEnvironment 结果标记为 non-isolated，不能与正式 Docker runs 混算。
@@ -890,17 +1616,34 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 | D4 | 代码目录使用 interfaces/implementations，不使用 ports/adapters 作为目录名 | 2026-07-11 |
 | D5 | internal network + forwarding model gateway 为 provisional OAuth MVP 方案 | 2026-07-11 |
 | D6 | F0 OAuth feasibility checks 先行，完成后冻结 authentication/execution interfaces | 2026-07-11 |
-| D7 | 首批正式机制 none + seeded-readonly；contract 加 SyntheticSetupMechanism | 2026-07-11 |
+| D7 | 首批 contract conditions 使用 none + seeded-readonly，并加入 SyntheticSetupMechanism；“正式机制”角色由 D18 修正 | 2026-07-11 |
 | D8 | mini-smoke 先验证 harness；Flask 是第一个真实 BenchmarkCase（现称 RepositoryScenario） | 2026-07-11 |
 | D9 | GoldAgent 改名 ReferenceSolutionAgent，仅用于诊断 case/harness | 2026-07-11 |
 | D10 | World/Arm/Trial 改名 BenchmarkCase/Variant/BenchmarkRun | 2026-07-11 |
 | D11 | 每个 BenchmarkRun 使用独立 MemoryMechanism；每个 Task build/materialize 一次 frozen setup plan；Attempts 内不 setup | 2026-07-11 |
-| D12 | contribution phase 不在 Attempt runtime 动态检查；所有 runs 后 MemoryAudit 决定有效性，安全隔离仍实时强制 | 2026-07-11 |
+| D12 | contribution phase 不在 Attempt runtime 动态检查；所有 runs 后 MemoryAudit 产生 typed audit outcome/disposition，安全隔离仍实时强制 | 2026-07-11 |
 | D13 | 一个 Task 只创建一个 TaskAgentSession；所有 Attempts 继续该 session；下一 Task 必须全新 session | 2026-07-11 |
 | D14 | Agent phase 只能通过 fail-closed execution lease 开关；grant、process 与 evidence segment 不由 orchestrator 分步操作 | 2026-07-11 |
 | D15 | 第一版 finalization 严格 local/network-free 且 candidate code 只读；未来模型辅助收尾必须使用独立 typed grant | 2026-07-11 |
 | D16 | 平台定名 Agent Memory Lab；标准 benchmark 定名 Coding Agent Memory Continuity Benchmark；BenchmarkCase/Task 改名 RepositoryScenario/CodingTask，并引入 BenchmarkSuite | 2026-07-11 |
 | D17 | 一个 BenchmarkRun 只运行一个 Variant × 一个 RepositoryScenario × 一次 repetition；BenchmarkSuite 只展开与聚合，MemoryState 不跨 scenario | 2026-07-11 |
+| D18 | 正式目标是比较完整 MemoryMechanism 的端到端正确性、效率和可靠性；memory usage 只作诊断，placebo 仅属于可选 ablation suite，none 为 calibration baseline，seeded-readonly 为 diagnostic reference | 2026-07-11 |
+| D19 | core-v1 每个 CodingTask 最多 10 Attempts；每个 Attempt 的 Agent phase 独立限时 7200 秒；第 10 次未通过后整个 RepositoryScenario fail-fast，后续 CodingTasks 为 NotReached | 2026-07-12 |
+| D20 | 正式 comparison 按 CodingAgent × RepositoryScenario × repetition 分块并平衡交错完整 BenchmarkRuns；pilot/smoke/diagnostic 可顺序执行但必须标为 non-comparative | 2026-07-12 |
+| D21 | 所有 tests 通过后只生成并展示 formal plan；启动任何付费或正式 BenchmarkRuns 仍需用户新的明确批准 | 2026-07-12 |
+| D22 | BehaviorRegression 定义为相邻可比较 EvaluationSnapshots 中稳定 visible 或 hidden guard 的 PASS→non-infrastructure non-pass；pre/post setup 与相邻 Attempts 分开归因，两类 visibility 分开报告，并提供 any-source Run/Attempt 总览 | 2026-07-12 |
+| D23 | batch-1 机制范围为 none calibration + AIWikiNoRouterMemory@b6607b0-default-v1 + SelfImprovementLoopMemory@20e64cec-full-hooks-v1；后者 pin upstream self-improvement + pre-flight-check，并把 promoted guidance 保存在 mechanism-owned durable state | 2026-07-12 |
+| D24 | BenchmarkSuite 是 canonical AttemptPolicy 与 PhaseDeadlinePolicy 的唯一所有者；ExperimentPlan override 只产生 non-canonical/non-comparative runs | 2026-07-12 |
+| D25 | authoritative visible/hidden guards 都来自 hash-pinned harness-owned assets；Evaluator 只组合 candidate product source，candidate-visible test divergence 不能制造评分证据 | 2026-07-12 |
+| D26 | setup/evaluation/finalization/cleanup/close 各有 suite-pinned safety deadline；candidate、mechanism 与 infrastructure timeout 使用 typed attribution，candidate/mechanism timeout 不得伪装成可排除的 infrastructure failure | 2026-07-12 |
+| D27 | 每个 CodingTask position 分开保存 first_green_attempt 与 terminal CodingTaskOutcome；first-attempt 只计 Completed+first_green=1，attempts-to-green 只在与 reach/pass/terminal outcomes 同时展示时作为条件效率指标 | 2026-07-12 |
+| D28 | continue policy 使用跨 CodingTask 的 open-regression ledger；reset boundary 与 guard retirement 关闭 episode 但不伪装成 Agent recovery | 2026-07-12 |
+| D29 | task-scoped contributions 在 CodingTask finalization 后按 AppliedMemorySetupRecord 撤销；durable MemoryState 内容保留，下一题只安装新 plan | 2026-07-12 |
+| D30 | setup 在首个 side effect 前开启 AppliedMemorySetupJournal；partial failure 逆序 rollback，并把 setup/cleanup failure 与 infrastructure failure 分开归因 | 2026-07-12 |
+| D31 | raw/effective BenchmarkRunOutcome 与 BenchmarkRunDisposition 正交；disposition 区分 Scored、InfrastructureInvalid、BenchmarkInvalid、ExperimentContaminated，candidate/mechanism failure 与 protocol violation 保持 Scored ITT failure | 2026-07-12 |
+| D32 | Excluded run 使用 RunAbort 保存 reached partial state；sealed Scored failure 不会被后续 teardown incident 从 ITT 分母抹掉，除非其证据本身被证明不可验证 | 2026-07-12 |
+| D33 | MemoryAudit 从 earliest affected task 派生 EffectiveCodingTaskOutcome 与 EffectiveBenchmarkRunOutcome.FailedAt；无法定位的 run-wide protocol failure 在正式 main outcomes 中保守从 position 1 起算失败 | 2026-07-12 |
+| D34 | contribution setup 使用严格 write-ahead journal；crash recovery 的 remove interface 只消费 sealed、可序列化 cleanup descriptor，不依赖原进程对象 | 2026-07-12 |
 
 ## Container execution feasibility checks
 
@@ -915,7 +1658,11 @@ docs。每个检查只回答一个高风险问题：
 4. internal network + gateway enforcement：拒绝 direct provider/general Internet。
 5. hooks：记录长驻进程与 CLI resume 两种实现下 `SessionStart`/`SessionEnd` 的实际 cadence，
    验证 `Stop` 每 Attempt/turn 可用、handler 对重复事件幂等、只读 harness config、
-   block/timeout 和 agent 无法修改 hook。
+   block/timeout 和 agent 无法修改 hook。对 SelfImprovementLoop 另外 pin 并验证
+   `SessionStart -> pre-flight.sh`、`UserPromptSubmit -> activator.sh`、
+   `PostToolUse(ToolCategory.SHELL_COMMAND) -> error-detector.sh` 的 resolved native matcher、
+   payload/context injection；Codex 使用官方
+   `features.hooks` contract，并预先解决 exact hook hash trust，不能依赖交互式 `/hooks`。
 6. CodingTask isolation：下一 CodingTask 使用新 session id、干净 HOME/tmp/cache，但能看到同一
    BenchmarkRun 的 durable MemoryState。
 7. agent-phase lease：Agent 启动后台 writer 后，正常退出、timeout、parser error 与 transport
@@ -923,12 +1670,29 @@ docs。每个检查只回答一个高风险问题：
    封存 evidence segment。barrier 成功时 evaluator snapshot 稳定并可恢复同一 provider
    session；barrier 失败时强制终止 environment，且绝不运行不稳定的 evaluator snapshot。
    后一种路径必须封存 partial evidence、跳过 finalization，并把 run 标记为
-   infrastructure-invalid、排除出正式 metrics。
+   `InfrastructureInvalid`、排除出正式 metrics。
+   contract test 使用 1–2 秒 override 验证 7200 秒 production deadline 的语义，禁止测试真的等待
+   7200 秒；timeout 且 barrier 成功时 evaluator 检查 frozen snapshot，barrier 失败时 disposition 为
+   `InfrastructureInvalid`。
 8. AttemptGrant：同一 CodingTask 使用稳定 gateway identity，但每轮 grant 独立；lease exit 撤销
    当前 grant 后，旧进程不能再消费模型预算，下一 Attempt 使用新 grant 且 usage 分段正确。
 9. finalization：从 quiescent state 进入只读 candidate-code 模式，逻辑 finalize 恰好一次，
    本地 memory state 成功 flush；所有 model/external-network 请求被拒绝且 model usage 为零，
    最终 memory/session evidence 仍被捕获。
+10. evaluation authority/deadlines/snapshots：篡改 candidate 内 visible test copy，证明 Evaluator
+    仍从 hash-pinned pristine bundle 运行且记录 GuardAssetDivergence；用短 non-canonical policy 让
+    candidate 在 import/collection/test invocation 中分别卡死，证明 candidate TIMEOUT 与
+    evaluator infrastructure NOT_RUN 的归因不同。随后在同一 CodingTask 构造
+    pre-setup→post-setup 的 SetupRegression，并让
+    post-setup task-entry、Attempt 1/2/3 依次形成 `PASS -> FAIL -> PASS -> FAIL`，证明
+    visible/hidden partitions 分开保存、相邻回退与恢复可离线
+    重算；同时覆盖 flaky exclusion、`NOT_RUN`、candidate timeout、infra-invalid 和 hidden-detail
+    feedback leak rejection。
+11. setup transaction 与 terminal outcomes：SyntheticSetupMechanism 先成功安装一个 contribution，
+    第二个分别 timeout/失败，证明 journal 已在 side effect 前落盘、逆序 rollback、无 stale surface，
+    mechanism cleanup failure 与 harness cleanup failure 使用不同 disposition；另构造代码在 Attempt 1
+    first-green 后 finalization/cleanup 失败，证明 first_green_attempt 保留但 CodingTaskOutcome 不是
+    Completed。
 
 任何 credential 读取都需要用户明确授权；禁止读取或修改宿主原始凭证内容。
 
@@ -938,24 +1702,39 @@ docs。每个检查只回答一个高风险问题：
 
 1. Container execution feasibility checks，先不进入 production code。
 2. 最小 models + BenchmarkSuite/RepositoryScenario validators + Agent/transport interfaces +
-   RunRecorder envelope + `MemorySetupPlan` + none，先走通 suite expansion、CodingTask build
-   和 CodingTask materialization。
+   RunRecorder envelope + canonical AttemptPolicy/PhaseDeadlinePolicy + authoritative guard
+   descriptors + raw/effective CodingTaskOutcome/BenchmarkRunOutcome/BenchmarkRunDisposition + `MemorySetupPlan`/
+   AppliedMemorySetupJournal/AppliedMemorySetupRecord/MemoryCleanupRecord + none，先走通 suite
+   expansion、CodingTask build、policy resolution、guard hash validation 和 CodingTask materialization。
 3. `minimal-harness-scenario` + ReferenceSolutionAgent + none + DockerExecutionEnvironment
-   + Evaluator + MemoryAudit，跑通一个 CodingTask、一个 Attempt 和严格 local/network-free 的只读
-   finalization，并证明 finalize model usage 为零。
+   + PytestEvaluator + MemoryAudit，使用 pristine guard overlay 与短 non-canonical deadlines 跑通一个
+   CodingTask、一个 Attempt 和严格 local/network-free 的只读 finalization，并证明 candidate test
+   tampering 无法制造 PASS、timeout attribution 正确且 finalize model usage 为零。SWEBenchEvaluator
+   保持 deferred。
 4. 在同一个 CodingTask 增加失败后的第二 Attempt，验证 PublicFeedback 回到同一个
    CodingTaskSession、session id 不变、setup 不重复；同时覆盖正常、timeout、parser error
    和 transport exception，证明 phase exit 后 snapshot 稳定、旧 AttemptGrant 已撤销、
-   evidence segment 已封存、恢复后使用新 grant，且 evaluation 仍是独立容器。
+   evidence segment 已封存、恢复后使用新 grant，且 evaluation 仍是独立容器。用 harness-owned
+   visible/hidden guards 建立 task-entry 与每 Attempt snapshots，先验证 PASS→FAIL regression、
+   再验证后续 Attempt 恢复不会删除旧 transition evidence。
 5. 再增加第二个 CodingTask、seeded-readonly 和 SyntheticSetupMechanism，验证 CodingTaskSession
    已更换、HOME/cache 已清空、repo reset 后生成新 CodingTask plan、MemoryState 跨 CodingTask 保留、
-   上一 CodingTask 已完成一次逻辑 finalize、observer diff、audit 和 run-record isolation。
+   上一 CodingTask 已完成一次逻辑 finalize、AppliedMemorySetupRecord 已撤销旧 task-scoped surfaces、
+   observer diff、continue open-regression ledger、audit 和 run-record isolation。
 6. 接 Claude/Codex OAuth implementations，继续使用 `minimal-harness-scenario`，并 contract-test
    AgentInstructions 与 AgentHookBundle renderer。
-7. 接 AIWiki 纯 prompt 版本，再接 hook-enabled variants；setup 仍只发生在 CodingTask 开始。
+7. 接 pin 住的 AIWikiNoRouterMemory@b6607b0-default-v1；hook-enabled AI Wiki 留给后续 ablation。
+   随后接 pin 住的
+   SelfImprovementLoopMemory（self-improvement + pre-flight-check + durable promoted guidance）。
+   setup 仍只发生在 CodingTask 开始，native hooks 的实际触发不算重复 setup。
 8. 移植 Flask RepositoryScenario，加入 `core-v1` suite；先用 ReferenceSolutionAgent 验证
-   suite/scenario，再运行 none/seeded/AIWiki。
-9. 最后扩 metrics、reports、CLI；真实 Chat2Skill 的 integration requirements 经 spike
-   验证后再决定是否增加新的 typed contribution。
+   suite/scenario，不启动真实 mechanism comparison。
+9. 完成 metrics（含 CodingTaskOutcome/disposition、visible/hidden/any-source regression reducers）、reports、`memorylab plan`、平衡 scheduler 与 CLI；用 fake agent、短 timeout
+   和免费 fixtures 测完 schedule/manifest/10-Attempt fail-fast。所有 tests 通过后只展示 resolved
+   Run 数、顺序、7200 秒 Attempt 上限与预计总运行时间，然后停在 formal execution gate。
+10. 只有获得用户新的明确批准，才执行任何付费 pilot 或正式 BenchmarkRuns；没有批准时不得因
+    实施顺序、tests 通过、schedule 已生成或旧授权而自动开始。
+11. 真实 Chat2Skill 的 integration requirements 经 spike 验证后再决定是否增加新的 typed
+    contribution。
 
 每个 module 在实现前单独评审 interface；每个阶段结束时必须有可运行的端到端证据。
