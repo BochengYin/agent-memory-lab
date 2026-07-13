@@ -13,7 +13,15 @@ from enum import Enum
 from pathlib import Path, PurePath
 from typing import Any
 
-from agent_memory_lab.models.memory import MemoryCleanupRecord, MemoryCleanupStatus
+from agent_memory_lab.models.agent import AgentPhaseResult
+from agent_memory_lab.models.audit import MemoryAuditBoundaryEvidence, MemoryAuditVerdict
+from agent_memory_lab.models.evaluation import EvaluationExecutionResult, EvaluationPhase
+from agent_memory_lab.models.execution import FinalizationEvidence
+from agent_memory_lab.models.memory import (
+    AppliedMemorySetupRecord,
+    MemoryCleanupRecord,
+    MemoryCleanupStatus,
+)
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
@@ -61,6 +69,9 @@ class CodingTaskPositionJournal:
         self._terminal_failure_events: list[TerminalCodingTaskFailureEvent] = []
         self._cleanup_record: MemoryCleanupRecord | None = None
         self._environment_close_evidence: EnvironmentCloseEvidence | None = None
+        self._memory_setup_record: AppliedMemorySetupRecord | None = None
+        self._evaluation_results: list[EvaluationExecutionResult] = []
+        self._finalization_evidence: FinalizationEvidence | None = None
 
     @property
     def sealed(self) -> bool:
@@ -83,6 +94,67 @@ class CodingTaskPositionJournal:
         )
         self._terminal_failure_events.append(event)
         return event
+
+    def record_evaluation(self, result: EvaluationExecutionResult) -> None:
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError("evaluation cannot follow a terminal record")
+        snapshot = result.snapshot
+        if snapshot.task_position != self.task_position:
+            raise PositionJournalStateError("EvaluationSnapshot position does not match journal")
+        phases = [existing.snapshot.phase for existing in self._evaluation_results]
+        if not phases and snapshot.phase is not EvaluationPhase.PRE_SETUP:
+            raise PositionJournalStateError("first evaluation must be PreSetupEvaluation")
+        if phases == [EvaluationPhase.PRE_SETUP] and (
+            snapshot.phase is not EvaluationPhase.TASK_ENTRY
+        ):
+            raise PositionJournalStateError("TaskEntryEvaluation must follow PreSetupEvaluation")
+        if len(phases) >= 2 and snapshot.phase is not EvaluationPhase.ATTEMPT:
+            raise PositionJournalStateError("only Attempt snapshots may follow TaskEntryEvaluation")
+        self._recorder._append(result, task_position=self.task_position)
+        self._evaluation_results.append(result)
+
+    def record_memory_setup(self, setup: AppliedMemorySetupRecord) -> None:
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError("memory setup cannot follow a terminal record")
+        if self._memory_setup_record is not None:
+            raise PositionJournalStateError("position already has AppliedMemorySetupRecord")
+        self._recorder._append(setup, task_position=self.task_position)
+        self._memory_setup_record = setup
+
+    def record_agent_phase(self, result: AgentPhaseResult) -> None:
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError("Agent phase cannot follow a terminal record")
+        self._recorder._append(result, task_position=self.task_position)
+
+    def record_finalization(self, evidence: FinalizationEvidence) -> None:
+        self._ensure_open()
+        if evidence.task_position != self.task_position:
+            raise PositionJournalStateError("FinalizationEvidence position does not match journal")
+        if self._finalization_evidence is not None:
+            raise PositionJournalStateError("position already has FinalizationEvidence")
+        self._recorder._append(evidence, task_position=self.task_position)
+        self._finalization_evidence = evidence
+
+    def record_memory_audit_evidence(self, evidence: MemoryAuditBoundaryEvidence) -> None:
+        self._ensure_open()
+        if evidence.task_position not in {None, self.task_position}:
+            raise PositionJournalStateError("MemoryAudit evidence position does not match journal")
+        self._recorder._append(evidence, task_position=self.task_position)
+
+    def record_incident(self, incident: BenchmarkRunIncident) -> None:
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError(
+                "BenchmarkRunIncident must be sealed before terminal records"
+            )
+        if self._cleanup_record is not None and incident.kind is not IncidentKind.INFRASTRUCTURE:
+            raise PositionJournalStateError(
+                "only an environment-close infrastructure incident may follow cleanup"
+            )
+        self._recorder._append(incident, task_position=self.task_position)
 
     def record_raw_outcome(self, result: CodingTaskResult) -> None:
         self._ensure_open()
@@ -204,6 +276,7 @@ class RunRecorder:
         self._raw_benchmark_run_outcome: BenchmarkRunOutcome | None = None
         self._run_abort: RunAbort | None = None
         self._disposition: BenchmarkRunDisposition | None = None
+        self._memory_audit_verdict: MemoryAuditVerdict | None = None
 
     @property
     def envelopes(self) -> tuple[RunRecordEnvelope, ...]:
@@ -260,6 +333,16 @@ class RunRecorder:
             raise PositionJournalStateError("RunAbort requires an excluded disposition")
         self._append(disposition, task_position=None)
         self._disposition = disposition
+
+    def record_memory_audit(self, verdict: MemoryAuditVerdict) -> None:
+        if self._disposition is None:
+            raise RunRecorderError("MemoryAudit requires a sealed run disposition")
+        if any(not journal.sealed for journal in self._journals.values()):
+            raise RunRecorderError("MemoryAudit requires every reached position to be sealed")
+        if self._memory_audit_verdict is not None:
+            raise RunRecorderError("MemoryAuditVerdict is already recorded")
+        self._append(verdict, task_position=None)
+        self._memory_audit_verdict = verdict
 
     def record_failed_between_positions(
         self,

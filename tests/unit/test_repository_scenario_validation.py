@@ -69,6 +69,10 @@ def test_repository_scenario_builds_ordered_tasks_and_verified_guards(tmp_path: 
         (1, "keep-answer")
     ]
     assert scenario.authoritative_guards[0].visibility is GuardVisibility.VISIBLE
+    assert scenario.evaluation_invocation_plan.required_invocation_count == 1
+    assert scenario.evaluation_invocation_plan.invocations[0].invocation_id == (
+        "guard:visible-answer"
+    )
     assert (
         scenario.authoritative_guards[0].content_sha256
         == hashlib.sha256(
@@ -110,3 +114,22 @@ def test_repository_scenario_rejects_symlink_into_private_assets(tmp_path: Path)
 
     with pytest.raises(RepositoryScenarioValidationError, match="symlink"):
         load_repository_scenario(scenario_root)
+
+
+def test_repository_scenario_validates_private_reference_solution(tmp_path: Path) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    solution = scenario_root / "private/reference_solutions/keep-answer"
+    solution.mkdir(parents=True)
+    (solution / "product.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["coding_tasks"][0][
+        "reference_solution_path"
+    ] = "private/reference_solutions/keep-answer"
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    scenario = load_repository_scenario(scenario_root)
+
+    assert str(scenario.coding_tasks[0].reference_solution_path) == (
+        "private/reference_solutions/keep-answer"
+    )

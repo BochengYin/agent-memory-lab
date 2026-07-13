@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
 
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 
@@ -43,6 +47,7 @@ class CodingTask:
     position: int
     specification_path: PurePosixPath
     specification: str
+    reference_solution_path: PurePosixPath | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,7 @@ class RepositoryScenario:
     code_state_policy: CodeStatePolicy
     coding_tasks: tuple[CodingTask, ...]
     authoritative_guards: tuple[AuthoritativeGuardDescriptor, ...]
+    evaluation_invocation_plan: EvaluationInvocationPlan
 
 
 @dataclass(frozen=True)

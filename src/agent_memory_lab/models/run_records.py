@@ -6,6 +6,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeAlias
 
+from agent_memory_lab.models.agent import AgentPhaseResult
+from agent_memory_lab.models.audit import (
+    MemoryAuditBoundaryEvidence,
+    MemoryAuditVerdict,
+)
+from agent_memory_lab.models.evaluation import EvaluationExecutionResult
+from agent_memory_lab.models.execution import FinalizationEvidence
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     MemoryCleanupRecord,
@@ -52,6 +59,11 @@ RunRecordPayload: TypeAlias = (
     | TerminalCodingTaskFailureEvent
     | BenchmarkRunIncident
     | AppliedMemorySetupRecord
+    | EvaluationExecutionResult
+    | AgentPhaseResult
+    | FinalizationEvidence
+    | MemoryAuditBoundaryEvidence
+    | MemoryAuditVerdict
     | MemoryCleanupRecord
     | EnvironmentCloseEvidence
     | CompletedBenchmarkRun

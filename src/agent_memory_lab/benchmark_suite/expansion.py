@@ -52,6 +52,14 @@ def expand_benchmark_suite(
             raise BenchmarkSuiteExpansionError(
                 f"scenario directory {reference.scenario_id} declares id {scenario.scenario_id}"
             )
+        try:
+            suite.phase_deadline_policy.validate_sequential_evaluation(
+                scenario.evaluation_invocation_plan.required_invocation_count
+            )
+        except ValueError as error:
+            raise BenchmarkSuiteExpansionError(
+                f"scenario {scenario.scenario_id} evaluation plan is not bounded: {error}"
+            ) from error
         scenarios.append(scenario)
 
     return ExpandedBenchmarkSuite(

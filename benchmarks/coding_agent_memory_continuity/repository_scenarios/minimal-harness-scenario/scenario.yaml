@@ -1,0 +1,30 @@
+schema_version: 1
+scenario_id: minimal-harness-scenario
+version: 1.0.0
+source_revision: diagnostic-fixture-v1
+repository_source_path: public/repository
+code_state_policy: reset
+coding_tasks:
+  - coding_task_id: fix-add
+    position: 1
+    specification_path: public/coding_tasks/fix-add.md
+    reference_solution_path: private/reference_solutions/fix-add
+authoritative_guards:
+  - guard_id: public-api
+    visibility: visible
+    source_path: public/visible_guards/test_public_api.py
+    content_sha256: d7256bb106a3e0f765b68bc8aaf0e3e76e31051027f49c5fe929d6a7e1bab003
+    evaluator_mount_path: /authoritative/visible/test_public_api.py
+    selector: test_public_api.py::test_module_exposes_add
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+  - guard_id: add-correctness
+    visibility: hidden
+    source_path: private/hidden_tests/test_add.py
+    content_sha256: 2775412924c77d8466841a7a201d63d8ae7f15c89c1f213daba8b2aaab52d137
+    evaluator_mount_path: /authoritative/hidden/test_add.py
+    selector: test_add.py::test_adds_positive_numbers
+    role: target
+    flaky_policy: stable
+    expected_phase: attempt

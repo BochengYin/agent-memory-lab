@@ -18,6 +18,7 @@ from agent_memory_lab.models.benchmark import (
     GuardVisibility,
     RepositoryScenario,
 )
+from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
 
 
 class RepositoryScenarioValidationError(ValueError):
@@ -67,6 +68,7 @@ def load_repository_scenario(scenario_root: Path) -> RepositoryScenario:
         ),
         coding_tasks=coding_tasks,
         authoritative_guards=guards,
+        evaluation_invocation_plan=EvaluationInvocationPlan.sequential(guards),
     )
 
 
@@ -96,15 +98,38 @@ def _load_coding_tasks(root: Path, raw_tasks: list[Any]) -> tuple[CodingTask, ..
         specification_file = _resolve_existing(root, specification_path, "specification_path")
         if not specification_file.is_file():
             raise RepositoryScenarioValidationError("specification_path must name a file")
+        reference_solution_path = _optional_reference_solution_path(root, task)
         tasks.append(
             CodingTask(
                 coding_task_id=coding_task_id,
                 position=position,
                 specification_path=specification_path,
                 specification=specification_file.read_text(encoding="utf-8"),
+                reference_solution_path=reference_solution_path,
             )
         )
     return tuple(tasks)
+
+
+def _optional_reference_solution_path(root: Path, task: dict[str, Any]) -> PurePosixPath | None:
+    raw_path = task.get("reference_solution_path")
+    if raw_path is None:
+        return None
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise RepositoryScenarioValidationError(
+            "reference_solution_path must be a non-empty string"
+        )
+    path = MANIFEST.relative_path(raw_path, "reference_solution_path")
+    if not path.is_relative_to(PurePosixPath("private/reference_solutions")):
+        raise RepositoryScenarioValidationError(
+            "reference_solution_path must stay under private/reference_solutions"
+        )
+    solution = _resolve_existing(root, path, "reference_solution_path")
+    if not solution.is_dir() or not any(candidate.is_file() for candidate in solution.rglob("*")):
+        raise RepositoryScenarioValidationError(
+            "reference_solution_path must name a non-empty directory"
+        )
+    return path
 
 
 def _load_guards(
