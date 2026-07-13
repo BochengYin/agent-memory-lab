@@ -91,6 +91,7 @@ def write_suite(path: Path, content_sha256: str) -> None:
         "suite_id": "core-v1",
         "version": "1.0.0",
         "scoring_protocol_id": "ordered-progress-v1",
+        "feedback_policy": "sanitized_failure_feedback",
         "attempt_policy": {
             "max_attempts_per_coding_task": 10,
             "agent_phase_timeout_seconds": 7200,

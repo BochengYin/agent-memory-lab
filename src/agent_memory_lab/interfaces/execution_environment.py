@@ -3,33 +3,119 @@
 from abc import ABC, abstractmethod
 from typing import ContextManager
 
-from agent_memory_lab.interfaces.transport import AgentProcessTransport
-from agent_memory_lab.models.evaluation import EvaluationExecutionResult, EvaluationPhaseRequest
+from agent_memory_lab.interfaces.transport import AgentPhaseLease, FinalizationPhaseLease
+from agent_memory_lab.models.evaluation import EvaluationPhaseRequest
 from agent_memory_lab.models.execution import (
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
+)
+from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
+from agent_memory_lab.models.lifecycle_execution import (
+    EnvironmentCloseResult,
+    EvaluationPhaseExecution,
+)
+from agent_memory_lab.models.run_records import (
+    EnvironmentCloseEvidence,
+    EnvironmentResourceDisposition,
 )
 
 
 class ExecutionEnvironmentError(RuntimeError):
     """An environment control-plane invariant could not be proven."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        evidence_integrity: bool = True,
+        lifecycle_evidence: tuple[LifecyclePhaseEvidence, ...] = (),
+    ) -> None:
+        if not message:
+            raise ValueError("execution environment error message must not be empty")
+        if not isinstance(evidence_integrity, bool):
+            raise ValueError("evidence_integrity must be a bool")
+        if not isinstance(lifecycle_evidence, tuple) or any(
+            not isinstance(evidence, LifecyclePhaseEvidence) for evidence in lifecycle_evidence
+        ):
+            raise ValueError("lifecycle_evidence must contain only LifecyclePhaseEvidence values")
+        self.evidence_integrity = evidence_integrity
+        self.lifecycle_evidence = lifecycle_evidence
+        super().__init__(message)
+
+
+class CodingTaskEnvironmentOpenError(ExecutionEnvironmentError):
+    """A failed open with an explicit verdict for any partially created resources."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        resource_disposition: EnvironmentResourceDisposition,
+        close_result: EnvironmentCloseResult | None = None,
+    ) -> None:
+        if not isinstance(resource_disposition, EnvironmentResourceDisposition):
+            raise ValueError("resource_disposition must be an EnvironmentResourceDisposition")
+        if resource_disposition is EnvironmentResourceDisposition.NOT_CREATED:
+            if close_result is not None:
+                raise ValueError("a not-created environment cannot have close evidence")
+            evidence_integrity = True
+            lifecycle_evidence = ()
+        else:
+            if not isinstance(close_result, EnvironmentCloseResult):
+                raise ValueError("a partially created environment requires close evidence")
+            recorded_disposition = close_result.close_evidence.resource_disposition
+            if resource_disposition is not recorded_disposition:
+                raise ValueError("resource disposition must agree with environment close evidence")
+            evidence_integrity = close_result.close_evidence.evidence_integrity
+            lifecycle_evidence = (close_result.phase_evidence,)
+        self.resource_disposition = resource_disposition
+        self.close_result = close_result
+        super().__init__(
+            message,
+            evidence_integrity=evidence_integrity,
+            lifecycle_evidence=lifecycle_evidence,
+        )
+
+    def to_environment_close_evidence(
+        self,
+        *,
+        task_position: int,
+    ) -> EnvironmentCloseEvidence:
+        if self.close_result is not None:
+            return self.close_result.close_evidence
+        return EnvironmentCloseEvidence(
+            task_position=task_position,
+            environment_closed=False,
+            credential_state_destroyed=True,
+            evidence_integrity=True,
+            phase_evidence_id=None,
+            resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+        )
+
+
+class AgentPhaseDeadlineExceeded(ExecutionEnvironmentError):
+    """Agent work exhausted its clock; a successful close barrier may still permit evaluation."""
+
+
+class FinalizationDeadlineExceeded(ExecutionEnvironmentError):
+    """Mechanism-owned finalization exhausted its phase clock in a healthy context."""
+
 
 class CodingTaskEnvironment(ABC):
     @abstractmethod
-    def agent_phase(self, request: OpenAgentPhaseRequest) -> ContextManager[AgentProcessTransport]:
+    def agent_phase(self, request: OpenAgentPhaseRequest) -> ContextManager[AgentPhaseLease]:
         """Open one atomic Attempt execution lease."""
 
     @abstractmethod
     def finalization_phase(
         self, request: OpenFinalizationPhaseRequest
-    ) -> ContextManager[AgentProcessTransport]:
+    ) -> ContextManager[FinalizationPhaseLease]:
         """Open a local, network-free lease with candidate code read-only."""
 
     @abstractmethod
-    def close(self) -> None:
-        """Destroy all environment-owned resources."""
+    def close(self) -> EnvironmentCloseResult:
+        """Destroy resources and return the first sealed close verdict idempotently."""
 
 
 class ExecutionEnvironment(ABC):
@@ -40,5 +126,5 @@ class ExecutionEnvironment(ABC):
         """Create the persistent environment for one CodingTask."""
 
     @abstractmethod
-    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationExecutionResult:
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
         """Evaluate a frozen snapshot in isolated ephemeral environments."""

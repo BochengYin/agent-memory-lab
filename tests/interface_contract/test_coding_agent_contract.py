@@ -30,8 +30,12 @@ class RecordingTransport(AgentProcessTransport):
 
 class FakeCodingTaskSession(CodingTaskSession):
     def __init__(self, agent_session_id: str) -> None:
-        self.agent_session_id = agent_session_id
+        self._agent_session_id = agent_session_id
         self.finalize_count = 0
+
+    @property
+    def agent_session_id(self) -> str:
+        return self._agent_session_id
 
     def run_agent_phase(
         self, request: AgentPhaseRequest, transport: AgentProcessTransport

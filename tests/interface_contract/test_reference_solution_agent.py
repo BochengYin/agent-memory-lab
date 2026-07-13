@@ -3,6 +3,7 @@ from pathlib import Path
 from agent_memory_lab.implementations.agents.reference_solution import ReferenceSolutionAgent
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
+    AgentPhaseErrorKind,
     AgentPhaseRequest,
     AgentPhaseTerminationReason,
     AgentProcessRequest,
@@ -91,4 +92,5 @@ def test_reference_solution_counts_a_failed_apply_process_as_one_tool_action(
     )
 
     assert result.termination_reason is AgentPhaseTerminationReason.ERROR
+    assert result.error_kind is AgentPhaseErrorKind.TRANSPORT
     assert result.tool_action_count == 1

@@ -25,6 +25,18 @@ python3 tools/feasibility_checks/container_execution_readonly_finalization/check
 The Docker checks require a running daemon and a locally cached
 `python:3.11-alpine` image. They never pull an image.
 
+## Known host-side deadline gate
+
+The current Agent-phase watchdog and main-thread signal interrupt prove bounded
+shutdown for Python-level adapter code and for all work delegated through the
+process transport. Python cannot guarantee hard interruption of an
+uncooperative native extension, or of adapter code that deliberately catches
+`BaseException` and never returns. Production provider adapters therefore must
+either run their host-side control loop behind a separately supervised process
+boundary, or provide equivalent executable evidence that they perform no such
+unbounded host-thread work. This gate must pass before a production OAuth adapter
+is admitted; the credential-free diagnostic harness does not claim that proof.
+
 ## Authorization gates
 
 The following design checks remain intentionally unimplemented and unrun until the

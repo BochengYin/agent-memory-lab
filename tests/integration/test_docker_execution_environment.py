@@ -13,6 +13,7 @@ from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionEnvironment,
     DockerExecutionError,
 )
+from agent_memory_lab.interfaces.execution_environment import AgentPhaseDeadlineExceeded
 from agent_memory_lab.models.agent import AgentProcessRequest
 from agent_memory_lab.models.benchmark import (
     AuthoritativeGuardDescriptor,
@@ -29,11 +30,19 @@ from agent_memory_lab.models.evaluation import (
 )
 from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
+    AgentPhaseExitReason,
+    AttemptGrantState,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
-from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
+from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.policies import (
+    AttemptPolicy,
+    PhaseDeadlinePolicy,
+    PolicySource,
+    ResolvedPolicies,
+)
 
 PYTEST_IMAGE = "swe-chain:pytest-8.3.5"
 
@@ -57,6 +66,53 @@ pytestmark = pytest.mark.skipif(not docker_is_ready(), reason="cached pytest Doc
 
 def deadlines(*, invocation: int = 2, phase: int = 6) -> PhaseDeadlinePolicy:
     return PhaseDeadlinePolicy(2, 2, invocation, phase, 2, 2, 2, 2)
+
+
+def resolved_policies(
+    *,
+    attempt_policy: AttemptPolicy | None = None,
+    phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+) -> ResolvedPolicies:
+    attempt_policy = attempt_policy or AttemptPolicy(1, 5)
+    phase_deadline_policy = phase_deadline_policy or deadlines()
+    return ResolvedPolicies(
+        attempt_policy,
+        phase_deadline_policy,
+        FeedbackPolicy.SANITIZED_FAILURE_FEEDBACK,
+        attempt_policy,
+        phase_deadline_policy,
+        PolicySource.SUITE_CANONICAL,
+        True,
+        True,
+    )
+
+
+def coding_task_request(
+    candidate: Path,
+    *,
+    visible_guard_root: Path | None = None,
+    attempt_policy: AttemptPolicy | None = None,
+    phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+) -> OpenCodingTaskEnvironmentRequest:
+    return OpenCodingTaskEnvironmentRequest(
+        candidate,
+        1,
+        "policy-1",
+        resolved_policies(
+            attempt_policy=attempt_policy,
+            phase_deadline_policy=phase_deadline_policy,
+        ),
+        visible_guard_root,
+    )
+
+
+def finalization_request() -> OpenFinalizationPhaseRequest:
+    return OpenFinalizationPhaseRequest(
+        "task-1",
+        1,
+        "policy-1",
+        resolved_policies(),
+    )
 
 
 def descriptor(
@@ -107,9 +163,10 @@ def evaluate(
             scenario_bundle_root=scenario,
             authoritative_guards=guards,
             invocation_plan=EvaluationInvocationPlan.sequential(guards),
-            phase_deadline_policy=policy,
+            policy_resolution_id="policy-1",
+            policies=resolved_policies(phase_deadline_policy=policy),
         )
-    )
+    ).result
 
 
 def test_pristine_guard_overlay_ignores_candidate_controlled_test_tampering(
@@ -185,15 +242,13 @@ def test_finalization_transport_has_readonly_candidate_and_no_network(tmp_path: 
         agent_image=PYTEST_IMAGE,
         evaluator_image=PYTEST_IMAGE,
         evaluator=PytestEvaluator(),
-    ).open_coding_task_environment(OpenCodingTaskEnvironmentRequest(candidate))
+    ).open_coding_task_environment(coding_task_request(candidate))
 
     with environment.agent_phase(
         OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
     ):
         pass
-    with environment.finalization_phase(
-        OpenFinalizationPhaseRequest("task-1", deadlines())
-    ) as transport:
+    with environment.finalization_phase(finalization_request()) as transport:
         write = transport.execute_agent_process(
             AgentProcessRequest(
                 ("python", "-c", "from pathlib import Path; Path('product.py').write_text('bad')")
@@ -215,6 +270,48 @@ def test_finalization_transport_has_readonly_candidate_and_no_network(tmp_path: 
     assert product.read_text(encoding="utf-8") == "answer = 42\n"
 
 
+def test_agent_can_read_but_cannot_modify_the_visible_guard_view(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    visible_guards = tmp_path / "visible-guards"
+    visible_guards.mkdir()
+    guard = visible_guards / "test_public.py"
+    guard.write_text("public guard\n", encoding="utf-8")
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(
+        coding_task_request(candidate, visible_guard_root=visible_guards)
+    )
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as transport:
+            read = transport.execute_agent_process(
+                AgentProcessRequest(
+                    ("python", "-c", "print(open('/visible-guards/test_public.py').read())")
+                )
+            )
+            write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('/visible-guards/test_public.py', 'w').write('changed')",
+                    )
+                )
+            )
+    finally:
+        environment.close()
+
+    assert read.exit_code == 0
+    assert "public guard" in read.stdout
+    assert write.exit_code != 0
+    assert guard.read_text(encoding="utf-8") == "public guard\n"
+
+
 def test_agent_phase_freezes_background_writers_before_snapshot(tmp_path: Path) -> None:
     candidate = tmp_path / "candidate"
     candidate.mkdir()
@@ -224,11 +321,13 @@ def test_agent_phase_freezes_background_writers_before_snapshot(tmp_path: Path) 
         agent_image=PYTEST_IMAGE,
         evaluator_image=PYTEST_IMAGE,
         evaluator=PytestEvaluator(),
-    ).open_coding_task_environment(OpenCodingTaskEnvironmentRequest(candidate))
+    ).open_coding_task_environment(
+        coding_task_request(candidate, attempt_policy=AttemptPolicy(2, 5))
+    )
 
     try:
         with environment.agent_phase(
-            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(2, 5), deadlines())
         ) as transport:
             spawned = transport.execute_agent_process(
                 AgentProcessRequest(
@@ -244,5 +343,156 @@ def test_agent_phase_freezes_background_writers_before_snapshot(tmp_path: Path) 
             transport.execute_agent_process(AgentProcessRequest(("python", "-V")))
         time.sleep(1.2)
         assert product.read_text(encoding="utf-8") == "answer = 42\n"
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-2", AttemptPolicy(2, 5), deadlines())
+        ):
+            time.sleep(1.2)
+            assert product.read_text(encoding="utf-8") == "answer = 42\n"
+    finally:
+        environment.close()
+
+
+def test_agent_deadline_is_one_monotonic_clock_across_transport_calls(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(
+        coding_task_request(candidate, attempt_policy=AttemptPolicy(2, 1))
+    )
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(2, 1), deadlines())
+            ) as lease:
+                first = lease.execute_agent_process(
+                    AgentProcessRequest(("python", "-c", "import time; time.sleep(.7)"))
+                )
+                assert first.exit_code == 0
+                lease.execute_agent_process(
+                    AgentProcessRequest(("python", "-c", "import time; time.sleep(.7)"))
+                )
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert lease.evidence.environment_quiescent is True
+    finally:
+        environment.close()
+
+
+def test_agent_deadline_watchdog_revokes_a_phase_that_never_uses_transport(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(
+        coding_task_request(candidate, attempt_policy=AttemptPolicy(1, 1))
+    )
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease:
+                time.sleep(1.1)
+                with pytest.raises(DockerExecutionError, match="revoking"):
+                    lease.execute_agent_process(AgentProcessRequest(("python", "-V")))
+
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert lease.evidence.environment_quiescent is True
+    finally:
+        environment.close()
+
+
+def test_agent_phase_seals_revoked_grant_with_an_independent_close_clock(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    policy = deadlines()
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(
+        coding_task_request(
+            candidate,
+            attempt_policy=AttemptPolicy(2, 5),
+            phase_deadline_policy=policy,
+        )
+    )
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(2, 5), policy)
+        ) as lease:
+            assert lease.execute_agent_process(AgentProcessRequest(("python", "-V"))).exit_code == 0
+
+        evidence = lease.evidence
+        assert evidence.attempt_id == "attempt-1"
+        assert evidence.grant_state is AttemptGrantState.REVOKED
+        assert evidence.evidence_segment_sealed is True
+        assert evidence.environment_quiescent is True
+        assert evidence.exit_reason is AgentPhaseExitReason.NORMAL
+        assert evidence.agent_deadline_monotonic == pytest.approx(
+            evidence.agent_started_monotonic + 5
+        )
+        assert evidence.close_deadline_monotonic == pytest.approx(
+            evidence.close_started_monotonic + policy.agent_phase_close_timeout_seconds
+        )
+        assert evidence.close_started_monotonic >= evidence.agent_ended_monotonic
+        assert evidence.close_deadline_monotonic != evidence.agent_deadline_monotonic
+    finally:
+        environment.close()
+
+
+class SyntheticParserError(RuntimeError):
+    pass
+
+
+@pytest.mark.parametrize("exit_path", ["parser_error", "transport_exception"])
+def test_agent_phase_exception_paths_seal_before_a_new_grant(
+    tmp_path: Path,
+    exit_path: str,
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(
+        coding_task_request(candidate, attempt_policy=AttemptPolicy(2, 5))
+    )
+
+    try:
+        expected_error = (
+            SyntheticParserError if exit_path == "parser_error" else DockerExecutionError
+        )
+        with pytest.raises(expected_error):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(2, 5), deadlines())
+            ) as first_lease:
+                if exit_path == "parser_error":
+                    raise SyntheticParserError("synthetic parser error")
+                first_lease.execute_agent_process(
+                    AgentProcessRequest(("python", "-V"), working_directory=PurePosixPath(".."))
+                )
+
+        assert first_lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
+        assert first_lease.evidence.grant_state is AttemptGrantState.REVOKED
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-2", AttemptPolicy(2, 5), deadlines())
+        ) as second_lease:
+            pass
+        assert second_lease.evidence.grant_id != first_lease.evidence.grant_id
     finally:
         environment.close()

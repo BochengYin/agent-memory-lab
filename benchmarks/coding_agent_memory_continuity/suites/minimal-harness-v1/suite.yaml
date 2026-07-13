@@ -1,8 +1,9 @@
 schema_version: 1
 benchmark_id: coding_agent_memory_continuity
 suite_id: minimal-harness-v1
-version: 1.0.0
+version: 1.1.0
 scoring_protocol_id: ordered-progress-v1
+feedback_policy: sanitized_failure_feedback
 attempt_policy:
   max_attempts_per_coding_task: 10
   agent_phase_timeout_seconds: 7200
@@ -10,11 +11,11 @@ phase_deadline_policy:
   agent_phase_close_timeout_seconds: 120
   memory_setup_timeout_seconds: 600
   evaluation_invocation_timeout_seconds: 300
-  evaluation_phase_timeout_seconds: 700
+  evaluation_phase_timeout_seconds: 1000
   evaluation_overhead_margin_seconds: 100
   finalization_timeout_seconds: 120
   memory_cleanup_timeout_seconds: 120
   environment_close_timeout_seconds: 60
 repository_scenarios:
   - scenario_id: minimal-harness-scenario
-    content_sha256: 0bfc5effa322e48e6adc7584c4fc8d911fb626aae692ccd19e50f2ae4b69a1c0
+    content_sha256: a13bebf43a55b5b3ed8c0907e5ef713260a3e578e0636be85d013c0663ddde5a

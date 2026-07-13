@@ -3,9 +3,25 @@
 from abc import ABC, abstractmethod
 
 from agent_memory_lab.models.agent import AgentProcessRequest, AgentProcessResult
+from agent_memory_lab.models.execution import AgentPhaseEvidence
+from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 
 
 class AgentProcessTransport(ABC):
     @abstractmethod
     def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
         """Execute one provider process through the active phase lease."""
+
+
+class AgentPhaseLease(AgentProcessTransport):
+    @property
+    @abstractmethod
+    def evidence(self) -> AgentPhaseEvidence:
+        """Return sealed grant/segment evidence after the lease exits successfully."""
+
+
+class FinalizationPhaseLease(AgentProcessTransport):
+    @property
+    @abstractmethod
+    def evidence(self) -> LifecyclePhaseEvidence:
+        """Return sealed finalization evidence after the lease exits."""

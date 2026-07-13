@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path, PurePosixPath
 
-from agent_memory_lab.interfaces.coding_agent import CodingAgent, CodingTaskSession
+from agent_memory_lab.interfaces.coding_agent import (
+    CodingAgent,
+    CodingAgentError,
+    CodingTaskSession,
+)
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
+    AgentPhaseErrorKind,
     AgentPhaseRequest,
     AgentPhaseResult,
     AgentPhaseTerminationReason,
@@ -18,7 +23,7 @@ from agent_memory_lab.models.agent import (
 )
 
 
-class ReferenceSolutionError(RuntimeError):
+class ReferenceSolutionError(CodingAgentError):
     pass
 
 
@@ -87,9 +92,13 @@ class _ReferenceSolutionSession(CodingTaskSession):
         self._applied = False
         self._summary: CodingTaskSessionSummary | None = None
         self.finalize_count = 0
-        self.agent_session_id = (
+        self._agent_session_id = (
             f"reference-solution:{request.benchmark_run_id}:{request.coding_task_id}"
         )
+
+    @property
+    def agent_session_id(self) -> str:
+        return self._agent_session_id
 
     def run_agent_phase(
         self, request: AgentPhaseRequest, transport: AgentProcessTransport
@@ -123,6 +132,11 @@ class _ReferenceSolutionSession(CodingTaskSession):
             termination_reason=termination,
             model_turn_count=0,
             tool_action_count=1 if performed_tool_action else 0,
+            error_kind=(
+                AgentPhaseErrorKind.TRANSPORT
+                if termination is AgentPhaseTerminationReason.ERROR
+                else None
+            ),
         )
 
     def finalize(

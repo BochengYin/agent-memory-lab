@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agent_memory_lab.manifest_validation import ManifestReader
 from agent_memory_lab.models.benchmark import BenchmarkSuite, RepositoryScenarioReference
+from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 
 
@@ -21,6 +22,7 @@ def load_benchmark_suite(manifest_path: Path) -> BenchmarkSuite:
     attempt = MANIFEST.required_mapping(manifest, "attempt_policy")
     phase = MANIFEST.required_mapping(manifest, "phase_deadline_policy")
     try:
+        feedback_policy = FeedbackPolicy(MANIFEST.required_string(manifest, "feedback_policy"))
         attempt_policy = AttemptPolicy(
             max_attempts_per_coding_task=MANIFEST.required_positive_int(
                 attempt, "max_attempts_per_coding_task"
@@ -56,6 +58,11 @@ def load_benchmark_suite(manifest_path: Path) -> BenchmarkSuite:
             ),
         )
     except ValueError as error:
+        if "is not a valid FeedbackPolicy" in str(error):
+            allowed = ", ".join(policy.value for policy in FeedbackPolicy)
+            raise BenchmarkSuiteValidationError(
+                f"feedback_policy must be one of: {allowed}"
+            ) from error
         raise BenchmarkSuiteValidationError(str(error)) from error
 
     raw_scenarios = MANIFEST.required_list(manifest, "repository_scenarios")
@@ -82,6 +89,7 @@ def load_benchmark_suite(manifest_path: Path) -> BenchmarkSuite:
         suite_id=MANIFEST.required_identifier(manifest, "suite_id"),
         version=MANIFEST.required_string(manifest, "version"),
         scoring_protocol_id=MANIFEST.required_identifier(manifest, "scoring_protocol_id"),
+        feedback_policy=feedback_policy,
         repository_scenarios=tuple(references),
         attempt_policy=attempt_policy,
         phase_deadline_policy=phase_deadline_policy,

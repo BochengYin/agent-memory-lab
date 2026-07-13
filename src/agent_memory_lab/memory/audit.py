@@ -24,11 +24,21 @@ from agent_memory_lab.models.outcomes import (
     FailedAt,
     FailedBetweenPositions,
     IncidentActor,
+    MechanismFailed,
+    MechanismFailurePhase,
     ProtocolActor,
+    ProtocolFailed,
+    TerminalCodingTaskFailureEvent,
     derive_effective_benchmark_run_outcome,
     derive_effective_coding_task_results,
 )
-from agent_memory_lab.models.run_records import PositionReached, PositionSealed, RunRecordEnvelope
+from agent_memory_lab.models.run_records import (
+    AttemptRecord,
+    PartialAttemptRecord,
+    PositionReached,
+    PositionSealed,
+    RunRecordEnvelope,
+)
 
 
 class MemoryAudit:
@@ -158,6 +168,15 @@ class MemoryAudit:
             effective_run_outcome = derive_effective_benchmark_run_outcome(
                 raw_run_outcome, incidents
             )
+            incident_outcome = effective_run_outcome.outcome
+            if not isinstance(incident_outcome, ProtocolFailed):
+                raise TypeError("FailedBetweenPositions must reduce to ProtocolFailed")
+            effective_results = derive_effective_coding_task_results(
+                raw_results,
+                earliest_affected_task_position=effective_run_outcome.task_position,
+                actor=incident_outcome.actor,
+                reason=incident_outcome.reason,
+            )
         else:
             raise TypeError(f"unsupported BenchmarkRunOutcome: {type(raw_run_outcome).__name__}")
         return MemoryAuditResult(
@@ -202,17 +221,28 @@ class MemoryAudit:
             return "recorded memory setup identity differs from the expected mechanism"
         sessions_by_position: dict[int, set[str]] = {}
         finalized_by_position: dict[int, str] = {}
+        finalization_failed_positions: set[int] = set()
         for envelope in records:
             if envelope.task_position is None:
                 continue
-            if isinstance(envelope.payload, AgentPhaseResult):
+            if isinstance(envelope.payload, (AttemptRecord, PartialAttemptRecord)):
+                sessions_by_position.setdefault(envelope.task_position, set()).add(
+                    envelope.payload.agent_result.agent_session_id
+                )
+            elif isinstance(envelope.payload, AgentPhaseResult):
                 sessions_by_position.setdefault(envelope.task_position, set()).add(
                     envelope.payload.agent_session_id
                 )
             elif isinstance(envelope.payload, FinalizationEvidence):
-                finalized_by_position[
-                    envelope.task_position
-                ] = envelope.payload.session_summary.agent_session_id
+                finalized_by_position[envelope.task_position] = (
+                    envelope.payload.session_summary.agent_session_id
+                )
+            elif (
+                isinstance(envelope.payload, TerminalCodingTaskFailureEvent)
+                and isinstance(envelope.payload.failure, MechanismFailed)
+                and envelope.payload.failure.phase is MechanismFailurePhase.FINALIZATION
+            ):
+                finalization_failed_positions.add(envelope.task_position)
         if any(len(session_ids) != 1 for session_ids in sessions_by_position.values()):
             return "Attempts within one CodingTask did not preserve one agent session"
         stable_sessions = {
@@ -221,9 +251,11 @@ class MemoryAudit:
         }
         if len(set(stable_sessions.values())) != len(stable_sessions):
             return "different CodingTasks reused an agent session"
-        if any(
-            finalized_by_position.get(position) != session_id
-            for position, session_id in stable_sessions.items()
-        ):
-            return "finalization session identity differs from Agent phase evidence"
+        for position, session_id in stable_sessions.items():
+            finalized_session_id = finalized_by_position.get(position)
+            if finalized_session_id is None:
+                if position not in finalization_failed_positions:
+                    return "finalization session identity differs from Agent phase evidence"
+            elif finalized_session_id != session_id:
+                return "finalization session identity differs from Agent phase evidence"
         return None

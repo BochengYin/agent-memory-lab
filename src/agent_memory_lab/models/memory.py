@@ -161,6 +161,11 @@ class AppliedMemorySetupRecord:
     coding_task_id: str
     entries: tuple[ContributionSetupRecordEntry, ...]
     setup_status: MemorySetupStatus
+    phase_evidence_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.phase_evidence_id, str) or not self.phase_evidence_id:
+            raise ValueError("phase_evidence_id must be a non-empty string")
 
     @property
     def cleanup_order(self) -> tuple[ContributionCleanupDescriptor, ...]:
@@ -174,10 +179,20 @@ class MemoryCleanupRecord:
     status: MemoryCleanupStatus
     removed_contribution_ids: tuple[str, ...]
     attribution: MemoryCleanupAttribution
+    phase_evidence_id: str
     reason: str | None = None
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.phase_evidence_id, str) or not self.phase_evidence_id:
+            raise ValueError("phase_evidence_id must be a non-empty string")
+
     @classmethod
-    def for_empty_setup(cls, setup: AppliedMemorySetupRecord) -> MemoryCleanupRecord:
+    def for_empty_setup(
+        cls,
+        setup: AppliedMemorySetupRecord,
+        *,
+        phase_evidence_id: str,
+    ) -> MemoryCleanupRecord:
         if setup.entries:
             raise ValueError("for_empty_setup only accepts a setup with no entries")
         if setup.setup_status is not MemorySetupStatus.COMPLETE:
@@ -188,6 +203,7 @@ class MemoryCleanupRecord:
             status=MemoryCleanupStatus.CLEANED,
             removed_contribution_ids=(),
             attribution=MemoryCleanupAttribution.HARNESS,
+            phase_evidence_id=phase_evidence_id,
         )
 
 

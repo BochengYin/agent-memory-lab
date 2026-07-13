@@ -1,6 +1,6 @@
 schema_version: 1
 scenario_id: minimal-harness-scenario
-version: 1.0.0
+version: 1.1.0
 source_revision: diagnostic-fixture-v1
 repository_source_path: public/repository
 code_state_policy: reset
@@ -28,3 +28,12 @@ authoritative_guards:
     role: target
     flaky_policy: stable
     expected_phase: attempt
+  - guard_id: hidden-api
+    visibility: hidden
+    source_path: private/hidden_tests/test_hidden_api.py
+    content_sha256: b86e204230ca9772631cb4d15408093e0b7e2c4c52c6f5552b5a1bf9f14c820f
+    evaluator_mount_path: /authoritative/hidden/test_hidden_api.py
+    selector: test_hidden_api.py::test_hidden_module_exposes_add
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots

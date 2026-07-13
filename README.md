@@ -5,10 +5,12 @@ mechanisms across ordered coding work. The frozen v8.1 protocol and implementati
 order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
-The current scaffold implements the credential-free feasibility checks, the Step 2
-contracts, and the Step 3 one-task diagnostic slice using ReferenceSolutionAgent,
-none memory, Docker, pytest, and offline MemoryAudit. It does not authorize or run
-paid models or formal BenchmarkRuns.
+The current implementation includes the credential-free feasibility checks, the
+Step 2 contracts, the Step 3 one-Attempt diagnostic slice, and the Step 4
+same-CodingTask continuation slice. The latter seals each Attempt as one record,
+projects sanitized PublicFeedback back into the same CodingTaskSession, uses a new
+revoked grant per Attempt, and reconstructs visible/hidden regression and recovery
+evidence offline. It does not authorize or run paid models or formal BenchmarkRuns.
 
 Run the local contract suite with:
 

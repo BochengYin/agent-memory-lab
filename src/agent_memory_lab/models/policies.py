@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from agent_memory_lab.models.feedback import FeedbackPolicy
+
 
 class PolicySource(str, Enum):
     SUITE_CANONICAL = "suite_canonical"
@@ -66,11 +68,25 @@ class PhaseDeadlinePolicy:
 class ResolvedPolicies:
     attempt_policy: AttemptPolicy
     phase_deadline_policy: PhaseDeadlinePolicy
+    feedback_policy: FeedbackPolicy
     suite_attempt_policy: AttemptPolicy
     suite_phase_deadline_policy: PhaseDeadlinePolicy
     source: PolicySource
     canonical: bool
     comparative: bool
+
+    def __post_init__(self) -> None:
+        if self.source is PolicySource.SUITE_CANONICAL:
+            if not self.canonical or not self.comparative:
+                raise ValueError("suite-owned canonical policies must be canonical and comparative")
+            if (
+                self.attempt_policy != self.suite_attempt_policy
+                or self.phase_deadline_policy != self.suite_phase_deadline_policy
+            ):
+                raise ValueError("canonical policies must equal suite-owned policies")
+            return
+        if self.canonical or self.comparative:
+            raise ValueError("explicit policy override must be noncanonical and noncomparative")
 
 
 def _require_positive(name: str, value: int) -> None:

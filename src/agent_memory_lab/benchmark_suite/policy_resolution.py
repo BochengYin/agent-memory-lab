@@ -19,6 +19,7 @@ def resolve_suite_policies(
     return ResolvedPolicies(
         attempt_policy=attempt_policy_override or suite.attempt_policy,
         phase_deadline_policy=phase_deadline_policy_override or suite.phase_deadline_policy,
+        feedback_policy=suite.feedback_policy,
         suite_attempt_policy=suite.attempt_policy,
         suite_phase_deadline_policy=suite.phase_deadline_policy,
         source=PolicySource.EXPLICIT_OVERRIDE if has_override else PolicySource.SUITE_CANONICAL,

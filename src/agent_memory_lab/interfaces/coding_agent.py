@@ -12,7 +12,24 @@ from agent_memory_lab.models.agent import (
 )
 
 
+class CodingAgentError(RuntimeError):
+    """A typed Agent implementation failure with a successfully closeable phase."""
+
+
+class AgentOutputParserError(CodingAgentError):
+    """Provider output could not be normalized into Agent events."""
+
+
+class AgentTransportError(CodingAgentError):
+    """The provider/session transport failed while the environment stayed healthy."""
+
+
 class CodingTaskSession(ABC):
+    @property
+    @abstractmethod
+    def agent_session_id(self) -> str:
+        """Return the stable logical id shared by every Attempt in this CodingTask."""
+
     @abstractmethod
     def run_agent_phase(
         self, request: AgentPhaseRequest, transport: AgentProcessTransport

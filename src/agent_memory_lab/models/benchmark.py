@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
 
+from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 
 
@@ -90,6 +91,7 @@ class BenchmarkSuite:
     suite_id: str
     version: str
     scoring_protocol_id: str
+    feedback_policy: FeedbackPolicy
     repository_scenarios: tuple[RepositoryScenarioReference, ...]
     attempt_policy: AttemptPolicy
     phase_deadline_policy: PhaseDeadlinePolicy
@@ -109,3 +111,4 @@ class MaterializedCodingTask:
     candidate_source: Path
     specification_file: Path
     visible_guard_files: tuple[Path, ...]
+    visible_guard_root: Path | None = None

@@ -1,0 +1,1348 @@
+from __future__ import annotations
+
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import agent_memory_lab.implementations.execution.docker as docker_module
+from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
+from agent_memory_lab.implementations.execution.docker import (
+    DockerExecutionEnvironment,
+    DockerExecutionError,
+)
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentPhaseDeadlineExceeded,
+    CodingTaskEnvironmentOpenError,
+    FinalizationDeadlineExceeded,
+)
+from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
+from agent_memory_lab.models.agent import AgentProcessRequest
+from agent_memory_lab.models.execution import (
+    AgentPhaseExitReason,
+    AttemptGrantState,
+    OpenAgentPhaseRequest,
+    OpenCodingTaskEnvironmentRequest,
+    OpenFinalizationPhaseRequest,
+)
+from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.lifecycle import (
+    DeadlinePolicyField,
+    LifecycleTerminationReason,
+)
+from agent_memory_lab.models.outcomes import IncidentActor
+from agent_memory_lab.models.policies import (
+    AttemptPolicy,
+    PhaseDeadlinePolicy,
+    PolicySource,
+    ResolvedPolicies,
+)
+from agent_memory_lab.models.run_records import (
+    EnvironmentCloseEvidence,
+    EnvironmentResourceDisposition,
+)
+
+
+def deadlines(*, close: int = 2) -> PhaseDeadlinePolicy:
+    return PhaseDeadlinePolicy(close, 2, 2, 4, 2, 2, 2, 2)
+
+
+def resolved_policies(
+    phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+    attempt_policy: AttemptPolicy | None = None,
+) -> ResolvedPolicies:
+    attempt_policy = attempt_policy or AttemptPolicy(1, 5)
+    phase_deadline_policy = phase_deadline_policy or deadlines()
+    return ResolvedPolicies(
+        attempt_policy,
+        phase_deadline_policy,
+        FeedbackPolicy.SANITIZED_FAILURE_FEEDBACK,
+        attempt_policy,
+        phase_deadline_policy,
+        PolicySource.SUITE_CANONICAL,
+        True,
+        True,
+    )
+
+
+def coding_task_request(
+    candidate: Path,
+    visible_guard_root: Path | None = None,
+    *,
+    phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+    attempt_policy: AttemptPolicy | None = None,
+) -> OpenCodingTaskEnvironmentRequest:
+    return OpenCodingTaskEnvironmentRequest(
+        candidate,
+        1,
+        "policy-1",
+        resolved_policies(phase_deadline_policy, attempt_policy),
+        visible_guard_root,
+    )
+
+
+def finalization_request(
+    phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+    attempt_policy: AttemptPolicy | None = None,
+) -> OpenFinalizationPhaseRequest:
+    return OpenFinalizationPhaseRequest(
+        "task-1",
+        1,
+        "policy-1",
+        resolved_policies(phase_deadline_policy, attempt_policy),
+    )
+
+
+class AgentControlPlaneRunner:
+    def __init__(self, clock: list[float]) -> None:
+        self.clock = clock
+        self.calls: list[tuple[str, ...]] = []
+        self.pause_seen = threading.Event()
+        self.agent_process_started = threading.Event()
+        self.release_agent_process = threading.Event()
+        self.block_agent_process = False
+        self.fail_operation: str | None = None
+        self.advance_after_operation: dict[str, float] = {}
+        self.on_stop = None
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        del timeout
+        self.calls.append(arguments)
+        operation = self._operation(arguments)
+        if operation == self.fail_operation:
+            raise OSError("docker daemon disappeared")
+        if operation == "agent-exec":
+            self.agent_process_started.set()
+            if self.block_agent_process:
+                assert self.release_agent_process.wait(2)
+            result = subprocess.CompletedProcess(arguments, 0, "agent output", "")
+        elif operation == "stop-agent-processes":
+            if self.on_stop is not None:
+                self.on_stop()
+            self.release_agent_process.set()
+            result = subprocess.CompletedProcess(arguments, 0, "", "")
+        elif operation == "create":
+            result = subprocess.CompletedProcess(arguments, 0, "agent-container\n", "")
+        elif operation == "pause":
+            self.pause_seen.set()
+            result = subprocess.CompletedProcess(arguments, 0, "", "")
+        else:
+            result = subprocess.CompletedProcess(arguments, 0, "", "")
+        self.clock[0] += self.advance_after_operation.get(operation, 0.0)
+        return result
+
+    @staticmethod
+    def _operation(arguments: tuple[str, ...]) -> str:
+        operation = arguments[1]
+        if operation != "exec":
+            return operation
+        if len(arguments) > 2 and arguments[2] == "--workdir":
+            return "agent-exec"
+        return "stop-agent-processes"
+
+
+def open_environment(
+    tmp_path: Path,
+    runner: AgentControlPlaneRunner,
+    *,
+    monotonic_clock=None,
+    phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+    attempt_policy: AttemptPolicy | None = None,
+):
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    return DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        monotonic_clock=monotonic_clock or (lambda: runner.clock[0]),
+    ).open_coding_task_environment(
+        coding_task_request(
+            candidate,
+            phase_deadline_policy=phase_deadline_policy,
+            attempt_policy=attempt_policy,
+        )
+    )
+
+
+def test_watchdog_closes_phase_when_body_never_uses_transport(tmp_path: Path) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    environment = open_environment(
+        tmp_path,
+        runner,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease:
+                clock[0] = 1.0
+                assert runner.pause_seen.wait(1.5)
+
+        evidence = lease.evidence
+        assert evidence.exit_reason is AgentPhaseExitReason.DEADLINE
+        assert evidence.grant_state is AttemptGrantState.REVOKED
+        assert evidence.environment_quiescent is True
+        assert evidence.active_request_count_at_seal == 0
+        assert evidence.close_deadline_monotonic == evidence.close_started_monotonic + 2
+    finally:
+        environment.close()
+
+
+def test_deadline_detected_before_yield_restores_quiescent_state(tmp_path: Path) -> None:
+    clock_values = iter((0.0, 1.0))
+
+    def clock() -> float:
+        return next(clock_values, 1.0)
+
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=clock,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    with pytest.raises(AgentPhaseDeadlineExceeded):
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+        ):
+            pytest.fail("an already-expired phase must not yield a transport")
+
+    environment.close()
+
+
+def test_agent_deadline_interrupts_a_stuck_local_adapter_body(tmp_path: Path) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+    started = time.monotonic()
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease:
+                threading.Event().wait(3)
+
+        assert time.monotonic() - started < 1.5
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+def test_agent_deadline_interrupt_cannot_be_swallowed_by_except_exception(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+    caught_inside_adapter = False
+    started = time.monotonic()
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ):
+                try:
+                    threading.Event().wait(3)
+                except Exception:  # pragma: no cover - the deadline must bypass this
+                    caught_inside_adapter = True
+
+        assert caught_inside_adapter is False
+        assert time.monotonic() - started < 1.5
+    finally:
+        environment.close()
+
+
+def test_watchdog_does_not_allow_a_new_grant_before_old_context_exits(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ):
+                try:
+                    threading.Event().wait(3)
+                except BaseException:
+                    assert runner.pause_seen.wait(1)
+                    with pytest.raises(DockerExecutionError, match="not quiescent"):
+                        with environment.agent_phase(
+                            OpenAgentPhaseRequest("attempt-2", AttemptPolicy(2, 5), deadlines())
+                        ):
+                            pass
+                    raise
+    finally:
+        environment.close()
+
+
+def test_deadline_during_active_transport_still_decrements_before_seal(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    runner.block_agent_process = True
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease:
+                lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
+
+        assert lease.evidence.active_request_count_at_seal == 0
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+def test_signal_setup_failure_restores_handler_and_closes_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    previous_handler = docker_module.signal.getsignal(docker_module.signal.SIGALRM)
+    real_setitimer = docker_module.signal.setitimer
+
+    def fail_timer_arm(which, seconds, interval=0.0):
+        if seconds > 0:
+            raise OSError("timer control plane failed")
+        return real_setitimer(which, seconds, interval)
+
+    monkeypatch.setattr(docker_module.signal, "setitimer", fail_timer_arm)
+
+    with pytest.raises(DockerExecutionError, match="signal control plane"):
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ):
+            pass
+
+    assert docker_module.signal.getsignal(docker_module.signal.SIGALRM) is previous_handler
+    environment.close()
+
+
+def test_agent_phase_fails_closed_when_deadline_signal_is_already_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    real_pthread_sigmask = docker_module.signal.pthread_sigmask
+
+    def report_blocked_deadline_signal(how, mask):
+        if how == docker_module.signal.SIG_BLOCK and not mask:
+            return {docker_module.signal.SIGALRM}
+        return real_pthread_sigmask(how, mask)
+
+    monkeypatch.setattr(
+        docker_module.signal,
+        "pthread_sigmask",
+        report_blocked_deadline_signal,
+    )
+
+    with pytest.raises(DockerExecutionError, match="already blocked"):
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ):
+            pass
+
+    environment.close()
+
+
+def test_signal_cleanup_restores_handler_after_deadline_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    previous_handler = docker_module.signal.getsignal(docker_module.signal.SIGALRM)
+    real_setitimer = docker_module.signal.setitimer
+    interrupted = False
+
+    def interrupt_during_disarm(which, seconds, interval=0.0):
+        nonlocal interrupted
+        result = real_setitimer(which, seconds, interval)
+        if seconds == 0 and not interrupted:
+            interrupted = True
+            raise docker_module._AgentPhaseDeadlineInterrupt(
+                "synthetic pending deadline during cleanup"
+            )
+        return result
+
+    monkeypatch.setattr(
+        docker_module.signal,
+        "setitimer",
+        interrupt_during_disarm,
+    )
+
+    try:
+        with pytest.raises(DockerExecutionError, match="reported before the resolved deadline"):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+            ):
+                pass
+
+        assert interrupted is True
+        assert docker_module.signal.getsignal(docker_module.signal.SIGALRM) is previous_handler
+    finally:
+        monkeypatch.setattr(docker_module.signal, "setitimer", real_setitimer)
+        docker_module.signal.signal(docker_module.signal.SIGALRM, previous_handler)
+        environment.close()
+
+
+def test_signal_cleanup_drains_pending_alarm_before_restoring_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    previous_handler = docker_module.signal.getsignal(docker_module.signal.SIGALRM)
+    pending = iter(({docker_module.signal.SIGALRM}, set()))
+    waited: list[set[signal.Signals]] = []
+
+    monkeypatch.setattr(docker_module.signal, "sigpending", lambda: next(pending))
+    monkeypatch.setattr(
+        docker_module.signal,
+        "sigwait",
+        lambda signals: waited.append(set(signals)) or docker_module.signal.SIGALRM,
+    )
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ):
+            pass
+
+        assert waited == [{docker_module.signal.SIGALRM}]
+        assert docker_module.signal.getsignal(docker_module.signal.SIGALRM) is previous_handler
+    finally:
+        docker_module.signal.signal(docker_module.signal.SIGALRM, previous_handler)
+        environment.close()
+
+
+def test_watchdog_start_failure_closes_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+
+    def fail_watchdog_start(self) -> None:
+        del self
+        raise RuntimeError("thread resources exhausted")
+
+    monkeypatch.setattr(docker_module.threading.Timer, "start", fail_watchdog_start)
+
+    with pytest.raises(DockerExecutionError, match="watchdog failed to start"):
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ):
+            pass
+
+    environment.close()
+
+
+def test_normal_agent_exit_cancels_watchdog_before_independent_close_clock(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    runner.advance_after_operation["stop-agent-processes"] = 0.6
+    environment = open_environment(
+        tmp_path,
+        runner,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+        ) as lease:
+            clock[0] = 0.9
+
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.NORMAL
+        assert lease.evidence.resolved_agent_phase_timeout_seconds == 1
+        assert lease.evidence.resolved_agent_phase_close_timeout_seconds == 2
+        assert lease.evidence.agent_ended_monotonic == 0.9
+        assert lease.evidence.close_ended_monotonic > lease.evidence.agent_deadline_monotonic
+        assert lease.evidence.close_ended_monotonic <= lease.evidence.close_deadline_monotonic
+    finally:
+        environment.close()
+
+
+def test_close_barrier_rejects_new_requests_then_drains_before_seal(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    runner.block_agent_process = True
+    environment = open_environment(tmp_path, runner)
+    worker_error: list[BaseException] = []
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as lease:
+            worker = threading.Thread(
+                target=lambda: _run_agent_request(lease, worker_error), daemon=True
+            )
+            worker.start()
+            assert runner.agent_process_started.wait(1)
+
+            def assert_rejected_while_revoking() -> None:
+                with pytest.raises(DockerExecutionError, match="revoking"):
+                    lease.execute_agent_process(AgentProcessRequest(("python", "late.py")))
+
+            runner.on_stop = assert_rejected_while_revoking
+
+        worker.join(1)
+        assert not worker.is_alive()
+        assert worker_error == []
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert lease.evidence.active_request_count_at_seal == 0
+        assert lease.evidence.transcript_segment_sealed is True
+        assert lease.evidence.usage_segment_sealed is True
+        assert len(lease.evidence.process_transcript) == 1
+        assert lease.evidence.model_usage.total_tokens == 0
+        assert lease.evidence.grant_state_transitions == (
+            AttemptGrantState.ACTIVE,
+            AttemptGrantState.REVOKING,
+            AttemptGrantState.REVOKED,
+        )
+    finally:
+        environment.close()
+
+
+def _run_agent_request(lease, errors: list[BaseException]) -> None:
+    try:
+        lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
+    except BaseException as error:  # pragma: no cover - asserted by the caller
+        errors.append(error)
+
+
+class BlockingRequestClock:
+    def __init__(self) -> None:
+        self.request_checked = threading.Event()
+        self.release_request = threading.Event()
+        self._blocked = False
+
+    def __call__(self) -> float:
+        if threading.current_thread() is not threading.main_thread() and not self._blocked:
+            self._blocked = True
+            self.request_checked.set()
+            assert self.release_request.wait(2)
+        return 0.0
+
+
+class LateLaunchingProcessRunner(AgentControlPlaneRunner):
+    def __init__(self) -> None:
+        super().__init__([0.0])
+        self.request_accepted = threading.Event()
+        self.allow_process_launch = threading.Event()
+        self.background_process_alive = False
+        self.stop_observations: list[bool] = []
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        operation = self._operation(arguments)
+        if operation == "agent-exec":
+            self.calls.append(arguments)
+            self.request_accepted.set()
+            assert self.allow_process_launch.wait(2)
+            self.background_process_alive = True
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+        if operation == "stop-agent-processes":
+            self.calls.append(arguments)
+            self.stop_observations.append(self.background_process_alive)
+            self.background_process_alive = False
+            self.allow_process_launch.set()
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+        return super().__call__(arguments, timeout)
+
+
+def test_revoke_cannot_finish_between_request_acceptance_and_active_count_increment(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    clock = BlockingRequestClock()
+    environment = open_environment(tmp_path, runner, monotonic_clock=clock)
+    phase = environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    )
+    lease = phase.__enter__()
+    request_errors: list[BaseException] = []
+    request = threading.Thread(
+        target=lambda: _run_agent_request(lease, request_errors), daemon=True
+    )
+    request.start()
+    assert clock.request_checked.wait(1)
+    assert not runner.pause_seen.wait(0.05)
+    release = threading.Timer(0.05, clock.release_request.set)
+    release.start()
+    phase.__exit__(None, None, None)
+    release.join()
+    request.join(1)
+
+    assert not request.is_alive()
+    assert request_errors == []
+    operations = [runner._operation(call) for call in runner.calls]
+    assert operations.index("agent-exec") < operations.index("stop-agent-processes")
+    assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    environment.close()
+
+
+def test_close_barrier_sweeps_processes_again_after_inflight_requests_drain(
+    tmp_path: Path,
+) -> None:
+    runner = LateLaunchingProcessRunner()
+    environment = open_environment(tmp_path, runner)
+    errors: list[BaseException] = []
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as lease:
+            request = threading.Thread(
+                target=lambda: _run_agent_request(lease, errors), daemon=True
+            )
+            request.start()
+            assert runner.request_accepted.wait(1)
+
+        request.join(1)
+        assert not request.is_alive()
+        assert errors == []
+        assert runner.stop_observations == [False, True]
+        assert runner.background_process_alive is False
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+def test_transport_runner_oserror_is_typed_and_phase_still_seals(tmp_path: Path) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    runner.fail_operation = "agent-exec"
+    environment = open_environment(tmp_path, runner)
+
+    try:
+        with pytest.raises(DockerExecutionError, match="transport control plane"):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+            ) as lease:
+                lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
+
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+@pytest.mark.parametrize("operation", ["stop-agent-processes", "pause"])
+def test_runner_oserror_during_barrier_force_closes(tmp_path: Path, operation: str) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    runner.fail_operation = operation
+    environment = open_environment(tmp_path, runner)
+
+    with pytest.raises(DockerExecutionError, match="close barrier"):
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ):
+            pass
+
+    assert any(call[1:3] == ("rm", "-f") for call in runner.calls)
+    environment.close()
+
+
+def test_pause_completion_after_close_deadline_force_closes_without_sealing(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    runner.advance_after_operation["pause"] = 2.01
+    environment = open_environment(tmp_path, runner)
+
+    with pytest.raises(DockerExecutionError, match="close barrier timed out"):
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as lease:
+            pass
+
+    with pytest.raises(DockerExecutionError, match="unavailable before lease seal"):
+        _ = lease.evidence
+    environment.close()
+
+
+def test_finalization_deadline_interrupts_a_stuck_local_finalize_body(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    finalization_deadlines = PhaseDeadlinePolicy(2, 2, 2, 4, 2, 1, 2, 2)
+    attempt_policy = AttemptPolicy(1, 2)
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        phase_deadline_policy=finalization_deadlines,
+        attempt_policy=attempt_policy,
+    )
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", attempt_policy, finalization_deadlines)
+    ):
+        pass
+    started = time.monotonic()
+
+    try:
+        with pytest.raises(FinalizationDeadlineExceeded) as raised:
+            with environment.finalization_phase(
+                finalization_request(finalization_deadlines, attempt_policy)
+            ) as lease:
+                threading.Event().wait(3)
+
+        assert time.monotonic() - started < 1.5
+        assert lease.evidence.termination_reason is LifecycleTerminationReason.DEADLINE
+        assert lease.evidence.attribution is IncidentActor.MECHANISM
+        assert raised.value.lifecycle_evidence == (lease.evidence,)
+    finally:
+        environment.close()
+
+
+def test_early_public_finalization_deadline_cannot_forge_mechanism_attribution(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with pytest.raises(
+            DockerExecutionError, match="reported before the resolved deadline"
+        ) as raised:
+            with environment.finalization_phase(finalization_request()) as lease:
+                raise FinalizationDeadlineExceeded("adapter-forged timeout")
+        assert lease.evidence.termination_reason is LifecycleTerminationReason.ERROR
+        assert lease.evidence.attribution is IncidentActor.INFRASTRUCTURE
+        assert raised.value.lifecycle_evidence == (lease.evidence,)
+    finally:
+        environment.close()
+
+
+def test_finalization_lease_and_environment_close_seal_idempotent_evidence(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    with environment.finalization_phase(finalization_request()) as lease:
+        assert isinstance(lease, FinalizationPhaseLease)
+        with pytest.raises(DockerExecutionError, match="unavailable before lease seal"):
+            _ = lease.evidence
+
+    assert lease.evidence.policy_field is DeadlinePolicyField.FINALIZATION
+    assert lease.evidence.termination_reason is LifecycleTerminationReason.COMPLETED
+    assert lease.evidence.attribution is None
+    assert lease.evidence.phase_instance_id == "task-1:policy-1:finalization"
+
+    first_close = environment.close()
+    second_close = environment.close()
+    assert second_close is first_close
+    assert first_close.close_evidence.environment_closed is True
+    assert first_close.phase_evidence.policy_field is DeadlinePolicyField.ENVIRONMENT_CLOSE
+    assert first_close.phase_evidence.termination_reason is LifecycleTerminationReason.COMPLETED
+    assert first_close.phase_evidence.attribution is None
+
+
+def test_finalization_body_error_is_mechanism_attributed_and_sealed(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with pytest.raises(RuntimeError, match="finalize failed"):
+            with environment.finalization_phase(finalization_request()) as lease:
+                raise RuntimeError("finalize failed")
+        assert lease.evidence.termination_reason is LifecycleTerminationReason.ERROR
+        assert lease.evidence.attribution is IncidentActor.MECHANISM
+    finally:
+        environment.close()
+
+
+class CloseFailureRunner(AgentControlPlaneRunner):
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if self._operation(arguments) == "rm":
+            self.calls.append(arguments)
+            return subprocess.CompletedProcess(arguments, 1, "", "remove failed")
+        return super().__call__(arguments, timeout)
+
+
+def test_environment_close_error_carries_and_caches_its_real_interval(
+    tmp_path: Path,
+) -> None:
+    runner = CloseFailureRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+
+    with pytest.raises(DockerExecutionError, match="destruction was not proven") as raised:
+        environment.close()
+
+    assert len(raised.value.lifecycle_evidence) == 1
+    phase = raised.value.lifecycle_evidence[0]
+    assert phase.policy_field is DeadlinePolicyField.ENVIRONMENT_CLOSE
+    assert phase.termination_reason is LifecycleTerminationReason.ERROR
+    assert phase.attribution is IncidentActor.INFRASTRUCTURE
+    cached = environment.close()
+    assert cached.phase_evidence is phase
+    assert cached.close_evidence.evidence_integrity is False
+    assert environment.close() is cached
+
+
+class CreateTimeoutRunner:
+    def __init__(self, *, cleanup_succeeds: bool = True) -> None:
+        self.calls: list[tuple[tuple[str, ...], float | None]] = []
+        self.cleanup_succeeds = cleanup_succeeds
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append((arguments, timeout))
+        if arguments[1] == "create":
+            raise subprocess.TimeoutExpired(arguments, timeout)
+        if arguments[1:3] == ("rm", "-f"):
+            return subprocess.CompletedProcess(
+                arguments,
+                0 if self.cleanup_succeeds else 1,
+                "",
+                "" if self.cleanup_succeeds else "container still exists",
+            )
+        raise AssertionError(f"unexpected command: {arguments}")
+
+
+def test_create_timeout_uses_a_stable_identity_for_bounded_cleanup(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    runner = CreateTimeoutRunner()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="failed to create") as raised:
+        execution_environment.open_coding_task_environment(coding_task_request(candidate))
+
+    create = runner.calls[0][0]
+    name = create[create.index("--name") + 1]
+    assert name.startswith("agent-memory-lab-")
+    assert "--label" in create
+    assert runner.calls[1][0] == ("docker", "rm", "-f", name)
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTROYED
+    assert raised.value.close_result is not None
+    assert raised.value.close_result.close_evidence.environment_closed is True
+    with pytest.raises(ValueError, match="resource disposition must agree"):
+        CodingTaskEnvironmentOpenError(
+            "mismatched disposition",
+            resource_disposition=EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN,
+            close_result=raised.value.close_result,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value"),
+    (
+        ("environment_closed", 1),
+        ("credential_state_destroyed", 1),
+        ("evidence_integrity", 1),
+    ),
+)
+def test_environment_close_evidence_requires_exact_booleans(
+    field_name: str,
+    invalid_value: object,
+) -> None:
+    fields: dict[str, object] = {
+        "task_position": 1,
+        "environment_closed": True,
+        "credential_state_destroyed": True,
+        "evidence_integrity": True,
+        "phase_evidence_id": "close:evidence",
+    }
+    fields[field_name] = invalid_value
+
+    with pytest.raises(ValueError, match=f"{field_name} must be a bool"):
+        EnvironmentCloseEvidence(**fields)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("invalid_position", (True, 1.0))
+def test_environment_close_evidence_requires_an_integer_position(
+    invalid_position: object,
+) -> None:
+    with pytest.raises(ValueError, match="task_position must be positive"):
+        EnvironmentCloseEvidence(
+            invalid_position,  # type: ignore[arg-type]
+            True,
+            True,
+            True,
+            "close:evidence",
+        )
+
+
+@pytest.mark.parametrize(
+    ("environment_closed", "credential_state_destroyed", "evidence_integrity"),
+    ((False, False, True), (True, True, False)),
+)
+def test_unproven_destruction_keeps_resource_state_separate_from_evidence_integrity(
+    environment_closed: bool,
+    credential_state_destroyed: bool,
+    evidence_integrity: bool,
+) -> None:
+    evidence = EnvironmentCloseEvidence(
+        1,
+        environment_closed,
+        credential_state_destroyed,
+        evidence_integrity,
+        "close:evidence",
+        EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN,
+    )
+
+    assert evidence.resource_disposition is EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+
+
+def test_complete_trustworthy_cleanup_requires_destroyed_disposition() -> None:
+    with pytest.raises(ValueError, match="must use destroyed disposition"):
+        EnvironmentCloseEvidence(
+            1,
+            True,
+            True,
+            True,
+            "close:evidence",
+            EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN,
+        )
+
+
+def test_create_cleanup_failure_is_reported_as_unproven_evidence(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    runner = CreateTimeoutRunner(cleanup_succeeds=False)
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="failed to prove cleanup") as raised:
+        execution_environment.open_coding_task_environment(coding_task_request(candidate))
+
+    assert raised.value.evidence_integrity is False
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+    assert raised.value.close_result is not None
+    assert raised.value.close_result.close_evidence.environment_closed is False
+    assert len(raised.value.lifecycle_evidence) == 1
+    close_phase = raised.value.lifecycle_evidence[0]
+    assert close_phase.policy_field is DeadlinePolicyField.ENVIRONMENT_CLOSE
+    assert close_phase.termination_reason is LifecycleTerminationReason.ERROR
+    assert close_phase.attribution is IncidentActor.INFRASTRUCTURE
+
+
+class UncertainAbsentCreateRunner(CreateTimeoutRunner):
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if arguments[1] == "create":
+            self.calls.append((arguments, timeout))
+            raise subprocess.TimeoutExpired(arguments, timeout)
+        if arguments[1:3] == ("rm", "-f"):
+            self.calls.append((arguments, timeout))
+            return subprocess.CompletedProcess(
+                arguments,
+                1,
+                "",
+                f"Error response from daemon: No such container: {arguments[-1]}",
+            )
+        raise AssertionError(f"unexpected command: {arguments}")
+
+
+def test_create_timeout_cannot_treat_one_absence_check_as_converged(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    runner = UncertainAbsentCreateRunner()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="failed to prove cleanup") as raised:
+        execution_environment.open_coding_task_environment(coding_task_request(candidate))
+
+    assert raised.value.evidence_integrity is False
+
+
+def test_invalid_candidate_reports_that_no_environment_resource_was_created(
+    tmp_path: Path,
+) -> None:
+    missing_candidate = tmp_path / "missing"
+    runner = AgentControlPlaneRunner([0.0])
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError) as raised:
+        execution_environment.open_coding_task_environment(coding_task_request(missing_candidate))
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert raised.value.close_result is None
+    assert raised.value.lifecycle_evidence == ()
+    persisted = raised.value.to_environment_close_evidence(task_position=1)
+    assert persisted.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert persisted.phase_evidence_id is None
+    assert runner.calls == []
+
+
+class MissingImageRunner:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        del timeout
+        self.calls.append(arguments)
+        if arguments[1] == "create":
+            return subprocess.CompletedProcess(arguments, 1, "", "No such image: agent-image")
+        if arguments[1:3] == ("rm", "-f"):
+            return subprocess.CompletedProcess(
+                arguments,
+                1,
+                "",
+                f"Error response from daemon: No such container: {arguments[-1]}",
+            )
+        raise AssertionError(f"unexpected command: {arguments}")
+
+
+def test_failed_create_treats_no_such_container_as_proven_absent(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    runner = MissingImageRunner()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="No such image") as raised:
+        execution_environment.open_coding_task_environment(coding_task_request(candidate))
+
+    assert raised.value.evidence_integrity is True
+    assert [arguments[1] for arguments in runner.calls] == ["create", "rm"]
+
+
+class FinalizationCreateDeadlineRunner(AgentControlPlaneRunner):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__(clock)
+        self.create_count = 0
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        result = super().__call__(arguments, timeout)
+        if self._operation(arguments) == "create":
+            self.create_count += 1
+            if self.create_count == 2:
+                self.clock[0] = 2.1
+        return result
+
+
+def test_phase_deadline_after_create_cleans_up_before_start(tmp_path: Path) -> None:
+    clock = [0.0]
+    runner = FinalizationCreateDeadlineRunner(clock)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with pytest.raises(DockerExecutionError, match="phase deadline expired"):
+            with environment.finalization_phase(finalization_request()):
+                pass
+
+        creates = [call for call in runner.calls if runner._operation(call) == "create"]
+        finalization_name = creates[1][creates[1].index("--name") + 1]
+        assert ("docker", "rm", "-f", finalization_name) in runner.calls
+    finally:
+        environment.close()
+
+
+class UncertainFinalizationCreateRunner(AgentControlPlaneRunner):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__(clock)
+        self.create_count = 0
+        self.unresolved_name: str | None = None
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        operation = self._operation(arguments)
+        if operation == "create":
+            self.create_count += 1
+            if self.create_count == 2:
+                self.calls.append(arguments)
+                self.unresolved_name = arguments[arguments.index("--name") + 1]
+                raise subprocess.TimeoutExpired(arguments, timeout)
+        if operation == "rm" and arguments[-1] == self.unresolved_name:
+            self.calls.append(arguments)
+            return subprocess.CompletedProcess(
+                arguments,
+                1,
+                "",
+                f"Error response from daemon: No such container: {arguments[-1]}",
+            )
+        return super().__call__(arguments, timeout)
+
+
+def test_unproven_finalization_create_is_not_forgotten_by_environment_close(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = UncertainFinalizationCreateRunner(clock)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    with pytest.raises(DockerExecutionError, match="failed to prove cleanup") as create_error:
+        with environment.finalization_phase(finalization_request()):
+            pass
+    assert create_error.value.evidence_integrity is False
+
+    with pytest.raises(DockerExecutionError, match="destruction was not proven") as close_error:
+        environment.close()
+    assert close_error.value.evidence_integrity is False
+
+
+class RemovalTimeoutRunner(AgentControlPlaneRunner):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__(clock)
+        self.removal_timeouts: list[float] = []
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if self._operation(arguments) == "rm":
+            assert timeout is not None
+            self.calls.append(arguments)
+            self.removal_timeouts.append(timeout)
+            self.clock[0] += timeout
+            raise subprocess.TimeoutExpired(arguments, timeout)
+        return super().__call__(arguments, timeout)
+
+
+def test_timed_out_finalization_does_not_reset_environment_close_deadline(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = RemovalTimeoutRunner(clock)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    with pytest.raises(
+        DockerExecutionError, match="failed to terminate timed-out finalization container"
+    ):
+        with environment.finalization_phase(finalization_request()):
+            clock[0] = 2.0
+
+    assert clock[0] == 4.0
+    assert runner.removal_timeouts == [2.0]
+    close_result = environment.close()
+    assert close_result.close_evidence.evidence_integrity is False
+    assert environment.close() is close_result
+
+
+class TimedOutFinalizationWithActiveRequestRunner(AgentControlPlaneRunner):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__(clock)
+        self.removal_count = 0
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        result = super().__call__(arguments, timeout)
+        if self._operation(arguments) == "rm":
+            self.removal_count += 1
+            if self.removal_count == 1:
+                self.clock[0] = 4.0
+        return result
+
+
+def test_timed_out_finalization_cannot_claim_quiescence_with_an_active_request(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = TimedOutFinalizationWithActiveRequestRunner(clock)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+    runner.release_agent_process.clear()
+    runner.block_agent_process = True
+    worker_errors: list[BaseException] = []
+
+    with pytest.raises(DockerExecutionError, match="active finalization requests"):
+        with environment.finalization_phase(finalization_request()) as transport:
+            worker = threading.Thread(
+                target=lambda: _run_agent_request(transport, worker_errors),
+                daemon=True,
+            )
+            worker.start()
+            assert runner.agent_process_started.wait(1)
+            clock[0] = 2.0
+
+    assert worker.is_alive()
+    runner.release_agent_process.set()
+    worker.join(1)
+    assert not worker.is_alive()
+    close_result = environment.close()
+    assert close_result.close_evidence.evidence_integrity is False
+    assert environment.close() is close_result
+
+
+class BoundaryControlPlaneFailureRunner(AgentControlPlaneRunner):
+    def __init__(self, clock: list[float], boundary: float) -> None:
+        super().__init__(clock)
+        self.boundary = boundary
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if self._operation(arguments) == "agent-exec":
+            del timeout
+            self.calls.append(arguments)
+            self.clock[0] = self.boundary
+            raise OSError("docker daemon disappeared at the phase boundary")
+        return super().__call__(arguments, timeout)
+
+
+def test_agent_deadline_does_not_hide_control_plane_failure(tmp_path: Path) -> None:
+    clock = [0.0]
+    runner = BoundaryControlPlaneFailureRunner(clock, boundary=5.0)
+    environment = open_environment(tmp_path, runner)
+
+    try:
+        with pytest.raises(DockerExecutionError, match="transport control plane"):
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+            ) as lease:
+                lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
+
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+def test_finalization_deadline_does_not_hide_control_plane_failure(tmp_path: Path) -> None:
+    clock = [0.0]
+    runner = BoundaryControlPlaneFailureRunner(clock, boundary=2.0)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with pytest.raises(DockerExecutionError, match="transport control plane"):
+            with environment.finalization_phase(finalization_request()) as transport:
+                transport.execute_agent_process(AgentProcessRequest(("python", "finalize.py")))
+    finally:
+        environment.close()
+
+
+class LateFinalizationRemovalRunner(AgentControlPlaneRunner):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__(clock)
+        self.removal_count = 0
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        result = super().__call__(arguments, timeout)
+        if self._operation(arguments) == "rm":
+            self.removal_count += 1
+            if self.removal_count == 1:
+                self.clock[0] += 0.2
+        return result
+
+
+def test_finalization_close_cannot_finish_after_its_whole_phase_deadline(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = LateFinalizationRemovalRunner(clock)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with pytest.raises(DockerExecutionError, match="finalization close exceeded deadline"):
+            with environment.finalization_phase(finalization_request()):
+                clock[0] = 1.9
+    finally:
+        environment.close()

@@ -10,17 +10,27 @@ from collections.abc import Callable
 from dataclasses import fields, is_dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from math import isclose
 from pathlib import Path, PurePath
 from typing import Any
 
-from agent_memory_lab.models.agent import AgentPhaseResult
 from agent_memory_lab.models.audit import MemoryAuditBoundaryEvidence, MemoryAuditVerdict
-from agent_memory_lab.models.evaluation import EvaluationExecutionResult, EvaluationPhase
+from agent_memory_lab.models.evaluation import (
+    EvaluationExecutionResult,
+    EvaluationPhase,
+    TestOutcome,
+)
 from agent_memory_lab.models.execution import FinalizationEvidence
+from agent_memory_lab.models.lifecycle import (
+    DeadlinePolicyField,
+    LifecyclePhaseEvidence,
+    LifecycleTerminationReason,
+)
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     MemoryCleanupRecord,
     MemoryCleanupStatus,
+    MemorySetupStatus,
 )
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
@@ -28,6 +38,7 @@ from agent_memory_lab.models.outcomes import (
     BenchmarkRunOutcome,
     CodingTaskResult,
     Completed,
+    Exhausted,
     FailedBetweenPositions,
     IncidentKind,
     NotReached,
@@ -38,7 +49,11 @@ from agent_memory_lab.models.outcomes import (
     reduce_terminal_coding_task_outcome,
 )
 from agent_memory_lab.models.run_records import (
+    AttemptRecord,
     EnvironmentCloseEvidence,
+    EnvironmentResourceDisposition,
+    PartialAttemptRecord,
+    PolicyResolutionRecord,
     PositionReached,
     PositionSealed,
     RunRecordEnvelope,
@@ -71,7 +86,11 @@ class CodingTaskPositionJournal:
         self._environment_close_evidence: EnvironmentCloseEvidence | None = None
         self._memory_setup_record: AppliedMemorySetupRecord | None = None
         self._evaluation_results: list[EvaluationExecutionResult] = []
+        self._attempt_records: list[AttemptRecord] = []
+        self._partial_attempt_record: PartialAttemptRecord | None = None
+        self._attempt_grant_ids: set[str] = set()
         self._finalization_evidence: FinalizationEvidence | None = None
+        self._incident_recorded = False
 
     @property
     def sealed(self) -> bool:
@@ -89,17 +108,37 @@ class CodingTaskPositionJournal:
             raise PositionJournalStateError(
                 "terminal failure must be sealed before MemoryCleanupRecord"
             )
+        if isinstance(failure, Exhausted):
+            self._validate_exhausted_failure(failure)
         event = self._recorder._append_terminal_failure(
             event_id=event_id, failure=failure, task_position=self.task_position
         )
         self._terminal_failure_events.append(event)
         return event
 
+    def record_lifecycle_phase(self, evidence: LifecyclePhaseEvidence) -> None:
+        """Append one sealed non-Agent phase interval before any referencing record."""
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError(
+                "lifecycle evidence cannot follow a raw outcome or RunAbort"
+            )
+        if evidence.task_position != self.task_position:
+            raise PositionJournalStateError(
+                "LifecyclePhaseEvidence position does not match journal"
+            )
+        self._recorder._record_lifecycle_phase(evidence)
+
     def record_evaluation(self, result: EvaluationExecutionResult) -> None:
         self._ensure_open()
         if self._terminal_recorded:
             raise PositionJournalStateError("evaluation cannot follow a terminal record")
+        self._ensure_accepts_new_work("evaluation")
         snapshot = result.snapshot
+        if snapshot.phase is EvaluationPhase.ATTEMPT:
+            raise PositionJournalStateError(
+                "Attempt evaluation must be sealed inside one AttemptRecord"
+            )
         if snapshot.task_position != self.task_position:
             raise PositionJournalStateError("EvaluationSnapshot position does not match journal")
         phases = [existing.snapshot.phase for existing in self._evaluation_results]
@@ -109,33 +148,186 @@ class CodingTaskPositionJournal:
             snapshot.phase is not EvaluationPhase.TASK_ENTRY
         ):
             raise PositionJournalStateError("TaskEntryEvaluation must follow PreSetupEvaluation")
-        if len(phases) >= 2 and snapshot.phase is not EvaluationPhase.ATTEMPT:
-            raise PositionJournalStateError("only Attempt snapshots may follow TaskEntryEvaluation")
+        if snapshot.phase is EvaluationPhase.TASK_ENTRY and self._memory_setup_record is None:
+            raise PositionJournalStateError("TaskEntryEvaluation requires AppliedMemorySetupRecord")
+        if len(phases) >= 2:
+            raise PositionJournalStateError(
+                "PreSetupEvaluation and TaskEntryEvaluation are already recorded"
+            )
+        lifecycle_evidence = self._recorder._validate_evaluation_lifecycle(
+            result,
+            task_position=self.task_position,
+        )
+        self._recorder._validate_snapshot_id(result.snapshot.snapshot_id)
         self._recorder._append(result, task_position=self.task_position)
+        self._recorder._consume_lifecycle_evidence(lifecycle_evidence)
+        self._recorder._record_snapshot_id(result.snapshot.snapshot_id)
         self._evaluation_results.append(result)
 
     def record_memory_setup(self, setup: AppliedMemorySetupRecord) -> None:
         self._ensure_open()
         if self._terminal_recorded:
             raise PositionJournalStateError("memory setup cannot follow a terminal record")
+        self._ensure_accepts_new_work("memory setup")
+        if [result.snapshot.phase for result in self._evaluation_results] != [
+            EvaluationPhase.PRE_SETUP
+        ]:
+            raise PositionJournalStateError(
+                "AppliedMemorySetupRecord must follow PreSetupEvaluation"
+            )
         if self._memory_setup_record is not None:
             raise PositionJournalStateError("position already has AppliedMemorySetupRecord")
+        lifecycle_evidence = self._recorder._validate_lifecycle_reference(
+            setup.phase_evidence_id,
+            expected_field=DeadlinePolicyField.MEMORY_SETUP,
+            task_position=self.task_position,
+        )
+        self._validate_setup_termination(setup, lifecycle_evidence)
         self._recorder._append(setup, task_position=self.task_position)
+        self._recorder._consume_lifecycle_evidence((lifecycle_evidence,))
         self._memory_setup_record = setup
 
-    def record_agent_phase(self, result: AgentPhaseResult) -> None:
+    def record_attempt(self, attempt: AttemptRecord) -> None:
         self._ensure_open()
         if self._terminal_recorded:
-            raise PositionJournalStateError("Agent phase cannot follow a terminal record")
-        self._recorder._append(result, task_position=self.task_position)
+            raise PositionJournalStateError("Attempt cannot follow a terminal record")
+        self._ensure_accepts_new_work("Attempt")
+        if self._partial_attempt_record is not None:
+            raise PositionJournalStateError("Attempt cannot follow a partial Attempt")
+        if self._finalization_evidence is not None:
+            raise PositionJournalStateError("Attempt cannot follow FinalizationEvidence")
+        if self._cleanup_record is not None:
+            raise PositionJournalStateError("Attempt cannot follow MemoryCleanupRecord")
+        if len(self._evaluation_results) != 2:
+            raise PositionJournalStateError(
+                "Attempt requires PreSetupEvaluation and TaskEntryEvaluation"
+            )
+        if attempt.task_position != self.task_position:
+            raise PositionJournalStateError("AttemptRecord position does not match journal")
+        self._recorder._validate_attempt_policy(attempt)
+        expected_number = len(self._attempt_records) + 1
+        if attempt.attempt_number != expected_number:
+            raise PositionJournalStateError(f"next Attempt number must be {expected_number}")
+        if not self._attempt_records:
+            if attempt.input_feedback_source_attempt_id is not None:
+                raise PositionJournalStateError("first Attempt cannot consume PublicFeedback")
+        else:
+            previous = self._attempt_records[-1]
+            if previous.published_feedback is None:
+                raise PositionJournalStateError(
+                    "a later Attempt requires feedback from the previous Attempt"
+                )
+            if attempt.input_feedback_source_attempt_id != previous.attempt_id:
+                raise PositionJournalStateError(
+                    "Attempt input must consume the previous Attempt's PublicFeedback"
+                )
+            if attempt.agent_result.agent_session_id != previous.agent_result.agent_session_id:
+                raise PositionJournalStateError(
+                    "Attempts in one CodingTask must preserve agent session id"
+                )
+        if attempt.phase_evidence.grant_id in self._attempt_grant_ids:
+            raise PositionJournalStateError("each Attempt requires a new AttemptGrant")
+        self._recorder._validate_attempt_identity(attempt)
+        lifecycle_evidence = self._recorder._validate_evaluation_lifecycle(
+            attempt.evaluation,
+            task_position=self.task_position,
+        )
+        self._recorder._validate_snapshot_id(attempt.evaluation.snapshot.snapshot_id)
+        self._recorder._append(attempt, task_position=self.task_position)
+        self._recorder._consume_lifecycle_evidence(lifecycle_evidence)
+        self._recorder._record_attempt_identity(attempt)
+        self._recorder._record_snapshot_id(attempt.evaluation.snapshot.snapshot_id)
+        self._attempt_records.append(attempt)
+        self._attempt_grant_ids.add(attempt.phase_evidence.grant_id)
+
+    def record_partial_attempt(self, attempt: PartialAttemptRecord) -> None:
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError("partial Attempt cannot follow a terminal record")
+        self._ensure_accepts_new_work("partial Attempt")
+        if self._partial_attempt_record is not None:
+            raise PositionJournalStateError("position already has a partial Attempt")
+        if self._finalization_evidence is not None:
+            raise PositionJournalStateError("partial Attempt cannot follow FinalizationEvidence")
+        if len(self._evaluation_results) != 2:
+            raise PositionJournalStateError(
+                "partial Attempt requires PreSetupEvaluation and TaskEntryEvaluation"
+            )
+        if attempt.task_position != self.task_position:
+            raise PositionJournalStateError("PartialAttemptRecord position does not match journal")
+        self._recorder._validate_attempt_policy(attempt)
+        expected_number = len(self._attempt_records) + 1
+        if attempt.attempt_number != expected_number:
+            raise PositionJournalStateError(
+                f"next partial Attempt number must be {expected_number}"
+            )
+        if not self._attempt_records:
+            if attempt.input_feedback_source_attempt_id is not None:
+                raise PositionJournalStateError(
+                    "first partial Attempt cannot consume PublicFeedback"
+                )
+        else:
+            previous = self._attempt_records[-1]
+            if previous.published_feedback is None:
+                raise PositionJournalStateError(
+                    "a later partial Attempt requires feedback from the previous Attempt"
+                )
+            if attempt.input_feedback_source_attempt_id != previous.attempt_id:
+                raise PositionJournalStateError(
+                    "partial Attempt input must consume the previous Attempt's PublicFeedback"
+                )
+            if attempt.agent_result.agent_session_id != previous.agent_result.agent_session_id:
+                raise PositionJournalStateError(
+                    "Attempts in one CodingTask must preserve agent session id"
+                )
+        if attempt.phase_evidence.grant_id in self._attempt_grant_ids:
+            raise PositionJournalStateError("each Attempt requires a new AttemptGrant")
+        self._recorder._validate_attempt_identity(attempt)
+        self._recorder._append(attempt, task_position=self.task_position)
+        self._recorder._record_attempt_identity(attempt)
+        self._partial_attempt_record = attempt
+        self._attempt_grant_ids.add(attempt.phase_evidence.grant_id)
 
     def record_finalization(self, evidence: FinalizationEvidence) -> None:
         self._ensure_open()
+        if self._cleanup_record is not None:
+            raise PositionJournalStateError(
+                "FinalizationEvidence cannot follow MemoryCleanupRecord"
+            )
+        if [result.snapshot.phase for result in self._evaluation_results] != [
+            EvaluationPhase.PRE_SETUP,
+            EvaluationPhase.TASK_ENTRY,
+        ]:
+            raise PositionJournalStateError("FinalizationEvidence requires TaskEntryEvaluation")
         if evidence.task_position != self.task_position:
             raise PositionJournalStateError("FinalizationEvidence position does not match journal")
+        if evidence.session_summary.coding_task_id != self._memory_setup_record.coding_task_id:
+            raise PositionJournalStateError(
+                "FinalizationEvidence coding task id does not match memory setup"
+            )
+        last_attempt = (
+            self._partial_attempt_record
+            if self._partial_attempt_record is not None
+            else (self._attempt_records[-1] if self._attempt_records else None)
+        )
+        if (
+            last_attempt is not None
+            and evidence.session_summary.agent_session_id
+            != last_attempt.agent_result.agent_session_id
+        ):
+            raise PositionJournalStateError(
+                "FinalizationEvidence agent session id does not match Attempts"
+            )
         if self._finalization_evidence is not None:
             raise PositionJournalStateError("position already has FinalizationEvidence")
+        lifecycle_evidence = self._recorder._validate_lifecycle_reference(
+            evidence.phase_evidence_id,
+            expected_field=DeadlinePolicyField.FINALIZATION,
+            task_position=self.task_position,
+        )
+        self._require_completed_phase("FinalizationEvidence", lifecycle_evidence)
         self._recorder._append(evidence, task_position=self.task_position)
+        self._recorder._consume_lifecycle_evidence((lifecycle_evidence,))
         self._finalization_evidence = evidence
 
     def record_memory_audit_evidence(self, evidence: MemoryAuditBoundaryEvidence) -> None:
@@ -155,6 +347,7 @@ class CodingTaskPositionJournal:
                 "only an environment-close infrastructure incident may follow cleanup"
             )
         self._recorder._append(incident, task_position=self.task_position)
+        self._incident_recorded = True
 
     def record_raw_outcome(self, result: CodingTaskResult) -> None:
         self._ensure_open()
@@ -183,9 +376,34 @@ class CodingTaskPositionJournal:
             raise PositionJournalStateError(
                 "MemoryCleanupRecord must be recorded before raw outcome or RunAbort"
             )
+        if (
+            self._finalization_evidence is None
+            and not self._terminal_failure_events
+            and not self._incident_recorded
+        ):
+            raise PositionJournalStateError(
+                "MemoryCleanupRecord requires FinalizationEvidence or terminal failure evidence"
+            )
         if self._cleanup_record is not None:
             raise PositionJournalStateError("position already has MemoryCleanupRecord")
+        if (
+            self._memory_setup_record is not None
+            and cleanup.coding_task_id != self._memory_setup_record.coding_task_id
+        ):
+            raise PositionJournalStateError(
+                "MemoryCleanupRecord coding task id does not match memory setup"
+            )
+        lifecycle_evidence = self._recorder._validate_lifecycle_reference(
+            cleanup.phase_evidence_id,
+            expected_field=DeadlinePolicyField.MEMORY_CLEANUP,
+            task_position=self.task_position,
+        )
+        if cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED:
+            self._require_failed_phase("failed MemoryCleanupRecord", lifecycle_evidence)
+        else:
+            self._require_completed_phase("successful MemoryCleanupRecord", lifecycle_evidence)
         self._recorder._append(cleanup, task_position=self.task_position)
+        self._recorder._consume_lifecycle_evidence((lifecycle_evidence,))
         self._cleanup_record = cleanup
 
     def record_environment_close(self, evidence: EnvironmentCloseEvidence) -> None:
@@ -194,13 +412,40 @@ class CodingTaskPositionJournal:
             raise PositionJournalStateError(
                 "environment-close evidence must be recorded before raw outcome or RunAbort"
             )
+        if self._cleanup_record is None:
+            raise PositionJournalStateError(
+                "environment-close evidence requires MemoryCleanupRecord"
+            )
         if evidence.task_position != self.task_position:
             raise PositionJournalStateError(
                 "EnvironmentCloseEvidence position does not match journal"
             )
         if self._environment_close_evidence is not None:
             raise PositionJournalStateError("position already has environment-close evidence")
+        if evidence.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED:
+            self._recorder._append(evidence, task_position=self.task_position)
+            self._environment_close_evidence = evidence
+            return
+        lifecycle_evidence = self._recorder._validate_lifecycle_reference(
+            evidence.phase_evidence_id,
+            expected_field=DeadlinePolicyField.ENVIRONMENT_CLOSE,
+            task_position=self.task_position,
+        )
+        close_succeeded = (
+            evidence.environment_closed
+            and evidence.credential_state_destroyed
+            and evidence.evidence_integrity
+        )
+        if close_succeeded:
+            self._require_completed_phase("successful EnvironmentCloseEvidence", lifecycle_evidence)
+        else:
+            self._require_failed_phase("failed EnvironmentCloseEvidence", lifecycle_evidence)
+            if lifecycle_evidence.attribution is not ProtocolActor.INFRASTRUCTURE:
+                raise PositionJournalStateError(
+                    "failed EnvironmentCloseEvidence must be infrastructure-attributed"
+                )
         self._recorder._append(evidence, task_position=self.task_position)
+        self._recorder._consume_lifecycle_evidence((lifecycle_evidence,))
         self._environment_close_evidence = evidence
 
     def record_run_abort(self, abort: RunAbort) -> None:
@@ -226,7 +471,26 @@ class CodingTaskPositionJournal:
         if self._terminal_recorded:
             raise PositionJournalStateError("position already has a raw outcome or RunAbort")
         self._ensure_terminal_evidence()
+        if isinstance(payload, CodingTaskResult):
+            first_passing_attempt = next(
+                (
+                    attempt.attempt_number
+                    for attempt in self._attempt_records
+                    if attempt.evaluation.passed
+                ),
+                None,
+            )
+            if isinstance(payload.outcome, Completed) and first_passing_attempt is None:
+                raise PositionJournalStateError("Completed requires a passing AttemptRecord")
+            if payload.first_green_attempt != first_passing_attempt:
+                raise PositionJournalStateError(
+                    "first_green_attempt must match the first passing Attempt"
+                )
         if isinstance(payload, CodingTaskResult) and isinstance(payload.outcome, Completed):
+            if self._finalization_evidence is None:
+                raise PositionJournalStateError(
+                    "Completed requires successful FinalizationEvidence"
+                )
             close = self._environment_close_evidence
             if (
                 self._cleanup_record.status is not MemoryCleanupStatus.CLEANED
@@ -245,6 +509,55 @@ class CodingTaskPositionJournal:
             raise PositionJournalStateError(
                 "raw outcome or RunAbort requires cleanup and environment-close evidence"
             )
+
+    def _ensure_accepts_new_work(self, action: str) -> None:
+        if self._terminal_failure_events:
+            raise PositionJournalStateError(f"{action} cannot follow a terminal failure event")
+
+    def _validate_exhausted_failure(self, failure: Exhausted) -> None:
+        resolution = self._recorder._policy_resolution_record
+        if resolution is None:
+            raise PositionJournalStateError("Exhausted requires resolved AttemptPolicy")
+        resolved_maximum = resolution.policies.attempt_policy.max_attempts_per_coding_task
+        if failure.max_attempts != resolved_maximum:
+            raise PositionJournalStateError(
+                "Exhausted max_attempts must match the resolved AttemptPolicy"
+            )
+        if self._partial_attempt_record is not None:
+            raise PositionJournalStateError("Exhausted cannot follow a partial Attempt")
+        if len(self._attempt_records) != resolved_maximum:
+            raise PositionJournalStateError(
+                "Exhausted requires exactly the resolved maximum AttemptRecords"
+            )
+        if any(attempt.evaluation.passed for attempt in self._attempt_records):
+            raise PositionJournalStateError(
+                "Exhausted requires every recorded Attempt to be non-passing"
+            )
+
+    @staticmethod
+    def _validate_setup_termination(
+        setup: AppliedMemorySetupRecord,
+        evidence: LifecyclePhaseEvidence,
+    ) -> None:
+        expected = {
+            MemorySetupStatus.COMPLETE: LifecycleTerminationReason.COMPLETED,
+            MemorySetupStatus.PARTIAL_FAILED: LifecycleTerminationReason.ERROR,
+            MemorySetupStatus.PARTIAL_TIMEOUT: LifecycleTerminationReason.DEADLINE,
+        }[setup.setup_status]
+        if evidence.termination_reason is not expected:
+            raise PositionJournalStateError(
+                "AppliedMemorySetupRecord status does not match lifecycle termination"
+            )
+
+    @staticmethod
+    def _require_completed_phase(label: str, evidence: LifecyclePhaseEvidence) -> None:
+        if evidence.termination_reason is not LifecycleTerminationReason.COMPLETED:
+            raise PositionJournalStateError(f"{label} requires completed lifecycle evidence")
+
+    @staticmethod
+    def _require_failed_phase(label: str, evidence: LifecyclePhaseEvidence) -> None:
+        if evidence.termination_reason is LifecycleTerminationReason.COMPLETED:
+            raise PositionJournalStateError(f"{label} requires failed lifecycle evidence")
 
     def _ensure_open(self) -> None:
         if self._sealed:
@@ -277,6 +590,13 @@ class RunRecorder:
         self._run_abort: RunAbort | None = None
         self._disposition: BenchmarkRunDisposition | None = None
         self._memory_audit_verdict: MemoryAuditVerdict | None = None
+        self._policy_resolution_record: PolicyResolutionRecord | None = None
+        self._lifecycle_evidence: dict[str, LifecyclePhaseEvidence] = {}
+        self._lifecycle_phase_instance_ids: set[str] = set()
+        self._consumed_lifecycle_evidence_ids: set[str] = set()
+        self._attempt_ids: set[str] = set()
+        self._agent_evidence_segment_ids: set[str] = set()
+        self._evaluation_snapshot_ids: set[str] = set()
 
     @property
     def envelopes(self) -> tuple[RunRecordEnvelope, ...]:
@@ -290,6 +610,14 @@ class RunRecorder:
         return task_position in self._journals
 
     def open_position(self, task_position: int) -> CodingTaskPositionJournal:
+        if self._raw_benchmark_run_outcome is not None or self._run_abort is not None:
+            raise PositionJournalStateError(
+                "a terminal BenchmarkRunOutcome or RunAbort prevents reaching another position"
+            )
+        if self._policy_resolution_record is None:
+            raise PositionJournalStateError(
+                "PolicyResolutionRecord must be recorded before PositionReached"
+            )
         expected_position = len(self._journals) + 1
         if task_position != expected_position:
             raise PositionJournalStateError(
@@ -303,6 +631,206 @@ class RunRecorder:
         self._append(PositionReached(task_position), task_position=task_position)
         self._journals[task_position] = journal
         return journal
+
+    def record_policy_resolution(self, record: PolicyResolutionRecord) -> None:
+        if self._journals:
+            raise PositionJournalStateError("PolicyResolutionRecord cannot follow PositionReached")
+        if self._policy_resolution_record is not None:
+            raise RunRecorderError("PolicyResolutionRecord is already recorded")
+        self._append(record, task_position=None)
+        self._policy_resolution_record = record
+
+    def _validate_attempt_policy(self, attempt: AttemptRecord | PartialAttemptRecord) -> None:
+        resolution = self._policy_resolution_record
+        if resolution is None:
+            raise PositionJournalStateError("Attempt requires a recorded PolicyResolutionRecord")
+        if attempt.policy_resolution_id != resolution.policy_resolution_id:
+            raise PositionJournalStateError(
+                "Attempt policy resolution does not match the run policy resolution"
+            )
+        attempt_policy = resolution.policies.attempt_policy
+        deadline_policy = resolution.policies.phase_deadline_policy
+        if attempt.attempt_number > attempt_policy.max_attempts_per_coding_task:
+            raise PositionJournalStateError(
+                "Attempt number exceeds resolved maximum of "
+                f"{attempt_policy.max_attempts_per_coding_task}"
+            )
+        if (
+            attempt.phase_evidence.resolved_agent_phase_timeout_seconds
+            != attempt_policy.agent_phase_timeout_seconds
+            or attempt.phase_evidence.resolved_agent_phase_close_timeout_seconds
+            != deadline_policy.agent_phase_close_timeout_seconds
+        ):
+            raise PositionJournalStateError(
+                "Attempt evidence does not match the resolved timeout policy"
+            )
+
+    def _record_lifecycle_phase(self, evidence: LifecyclePhaseEvidence) -> None:
+        with self._lock:
+            resolution = self._policy_resolution_record
+            if resolution is None:
+                raise PositionJournalStateError(
+                    "LifecyclePhaseEvidence requires a recorded policy resolution"
+                )
+            if evidence.policy_resolution_id != resolution.policy_resolution_id:
+                raise PositionJournalStateError(
+                    "LifecyclePhaseEvidence policy resolution does not match the run"
+                )
+            try:
+                evidence.validate_against(resolution.policies)
+            except ValueError as error:
+                raise PositionJournalStateError(str(error)) from error
+            if evidence.evidence_id in self._lifecycle_evidence:
+                raise PositionJournalStateError("LifecyclePhaseEvidence evidence id must be unique")
+            if evidence.phase_instance_id in self._lifecycle_phase_instance_ids:
+                raise PositionJournalStateError(
+                    "LifecyclePhaseEvidence phase instance id must be unique"
+                )
+            self._append_locked(evidence, task_position=evidence.task_position)
+            self._lifecycle_evidence[evidence.evidence_id] = evidence
+            self._lifecycle_phase_instance_ids.add(evidence.phase_instance_id)
+
+    def _validate_lifecycle_reference(
+        self,
+        evidence_id: str,
+        *,
+        expected_field: DeadlinePolicyField,
+        task_position: int,
+    ) -> LifecyclePhaseEvidence:
+        try:
+            evidence = self._lifecycle_evidence[evidence_id]
+        except KeyError as error:
+            raise PositionJournalStateError(
+                f"LifecyclePhaseEvidence {evidence_id!r} was not recorded before its domain record"
+            ) from error
+        if evidence_id in self._consumed_lifecycle_evidence_ids:
+            raise PositionJournalStateError(
+                f"LifecyclePhaseEvidence {evidence_id!r} was already consumed"
+            )
+        if evidence.task_position != task_position:
+            raise PositionJournalStateError(
+                "LifecyclePhaseEvidence position does not match its domain record"
+            )
+        if evidence.policy_field is not expected_field:
+            raise PositionJournalStateError(
+                "domain record requires " f"{expected_field.value} lifecycle evidence"
+            )
+        return evidence
+
+    def _validate_evaluation_lifecycle(
+        self,
+        result: EvaluationExecutionResult,
+        *,
+        task_position: int,
+    ) -> tuple[LifecyclePhaseEvidence, ...]:
+        parent = self._validate_lifecycle_reference(
+            result.phase_evidence_id,
+            expected_field=DeadlinePolicyField.EVALUATION_PHASE,
+            task_position=task_position,
+        )
+        children = tuple(
+            self._validate_lifecycle_reference(
+                evidence_id,
+                expected_field=DeadlinePolicyField.EVALUATION_INVOCATION,
+                task_position=task_position,
+            )
+            for evidence_id in result.invocation_evidence_ids
+        )
+        if result.phase_evidence_id in result.invocation_evidence_ids:
+            raise PositionJournalStateError(
+                "evaluation phase and invocation evidence ids must be distinct"
+            )
+        prior_ended = parent.started_monotonic
+        for child in children:
+            if child.parent_phase_instance_id != parent.phase_instance_id or not isclose(
+                child.parent_deadline_monotonic,
+                parent.deadline_monotonic,
+            ):
+                raise PositionJournalStateError(
+                    "evaluation invocation evidence does not reference its parent phase"
+                )
+            if (
+                child.started_monotonic < prior_ended
+                or child.ended_monotonic > parent.ended_monotonic
+            ):
+                raise PositionJournalStateError(
+                    "evaluation invocation evidence is not an ordered parent-bounded prefix"
+                )
+            prior_ended = child.ended_monotonic
+
+        details = result.private_result.details
+        if len(children) != len(details):
+            raise PositionJournalStateError(
+                "evaluation invocation evidence must match the started invocation prefix"
+            )
+        for child, observation in zip(
+            children,
+            result.snapshot.observations[: len(children)],
+            strict=True,
+        ):
+            if observation.outcome is TestOutcome.TIMEOUT:
+                if (
+                    child.termination_reason is not LifecycleTerminationReason.DEADLINE
+                    or child.attribution is not ProtocolActor.CANDIDATE
+                ):
+                    raise PositionJournalStateError(
+                        "candidate TIMEOUT requires candidate-attributed invocation deadline"
+                    )
+            elif observation.outcome is TestOutcome.NOT_RUN:
+                if (
+                    child.termination_reason is LifecycleTerminationReason.COMPLETED
+                    or child.attribution is not ProtocolActor.INFRASTRUCTURE
+                ):
+                    raise PositionJournalStateError(
+                        "started NOT_RUN invocation requires infrastructure failure evidence"
+                    )
+            elif child.termination_reason is not LifecycleTerminationReason.COMPLETED:
+                raise PositionJournalStateError(
+                    "completed evaluation observation requires completed invocation evidence"
+                )
+
+        if result.infrastructure_failure_reason is None:
+            if parent.termination_reason is not LifecycleTerminationReason.COMPLETED:
+                raise PositionJournalStateError(
+                    "successful evaluation result requires completed phase evidence"
+                )
+        elif (
+            parent.termination_reason is LifecycleTerminationReason.COMPLETED
+            or parent.attribution is not ProtocolActor.INFRASTRUCTURE
+        ):
+            raise PositionJournalStateError(
+                "infrastructure evaluation result requires failed infrastructure phase evidence"
+            )
+        return (*children, parent)
+
+    def _consume_lifecycle_evidence(
+        self,
+        evidence: tuple[LifecyclePhaseEvidence, ...],
+    ) -> None:
+        self._consumed_lifecycle_evidence_ids.update(item.evidence_id for item in evidence)
+
+    def _validate_attempt_identity(
+        self,
+        attempt: AttemptRecord | PartialAttemptRecord,
+    ) -> None:
+        if attempt.attempt_id in self._attempt_ids:
+            raise PositionJournalStateError("Attempt id must be unique within the run")
+        if attempt.phase_evidence.evidence_segment_id in self._agent_evidence_segment_ids:
+            raise PositionJournalStateError("Agent evidence segment id must be globally unique")
+
+    def _record_attempt_identity(
+        self,
+        attempt: AttemptRecord | PartialAttemptRecord,
+    ) -> None:
+        self._attempt_ids.add(attempt.attempt_id)
+        self._agent_evidence_segment_ids.add(attempt.phase_evidence.evidence_segment_id)
+
+    def _validate_snapshot_id(self, snapshot_id: str) -> None:
+        if snapshot_id in self._evaluation_snapshot_ids:
+            raise PositionJournalStateError("EvaluationSnapshot id must be globally unique")
+
+    def _record_snapshot_id(self, snapshot_id: str) -> None:
+        self._evaluation_snapshot_ids.add(snapshot_id)
 
     def record_benchmark_run_outcome(self, outcome: BenchmarkRunOutcome) -> None:
         if isinstance(outcome, FailedBetweenPositions):
@@ -367,6 +895,10 @@ class RunRecorder:
         if incident.earliest_affected_task_position is None or not incident.evidence_integrity:
             raise PositionJournalStateError(
                 "boundary protocol incident requires trustworthy earliest-position evidence"
+            )
+        if incident.earliest_affected_task_position > after_task_position:
+            raise PositionJournalStateError(
+                "boundary incident earliest affected position must be an already sealed position"
             )
         if self._raw_benchmark_run_outcome is not None or self._run_abort is not None:
             raise PositionJournalStateError("raw BenchmarkRunOutcome is already recorded")

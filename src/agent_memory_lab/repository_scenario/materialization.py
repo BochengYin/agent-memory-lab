@@ -90,6 +90,7 @@ def materialize_coding_task(
         candidate_source=candidate_source,
         specification_file=specification_file,
         visible_guard_files=tuple(visible_guard_files),
+        visible_guard_root=(visible_guard_root if visible_guard_root.exists() else None),
     )
 
 

@@ -43,12 +43,20 @@ def test_none_builds_one_immutable_empty_setup_plan_for_the_coding_task(tmp_path
         plan.coding_task_id = "changed"
 
     journal = AppliedMemorySetupJournal(tmp_path / "setup.jsonl", plan)
-    applied = journal.seal(MemorySetupStatus.COMPLETE)
-    cleanup = MemoryCleanupRecord.for_empty_setup(applied)
+    applied = journal.seal(
+        MemorySetupStatus.COMPLETE,
+        phase_evidence_id="task-1:setup:evidence",
+    )
+    cleanup = MemoryCleanupRecord.for_empty_setup(
+        applied,
+        phase_evidence_id="task-1:cleanup:evidence",
+    )
 
     assert applied.entries == ()
     assert applied.setup_status is MemorySetupStatus.COMPLETE
+    assert applied.phase_evidence_id == "task-1:setup:evidence"
     assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert cleanup.phase_evidence_id == "task-1:cleanup:evidence"
     assert cleanup.removed_contribution_ids == ()
     assert [
         json.loads(line)["event_type"]

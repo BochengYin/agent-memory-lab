@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
-from agent_memory_lab.benchmark_suite.validation import load_benchmark_suite
+from agent_memory_lab.benchmark_suite.validation import (
+    BenchmarkSuiteValidationError,
+    load_benchmark_suite,
+)
+from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.policies import AttemptPolicy, PolicySource
 
 
@@ -16,6 +21,7 @@ def write_suite_manifest(path: Path) -> Path:
         "suite_id": "core-v1",
         "version": "1.0.0",
         "scoring_protocol_id": "ordered-progress-v1",
+        "feedback_policy": "sanitized_failure_feedback",
         "attempt_policy": {
             "max_attempts_per_coding_task": 10,
             "agent_phase_timeout_seconds": 7200,
@@ -50,6 +56,17 @@ def test_benchmark_suite_owns_scenario_hashes_and_canonical_policies(tmp_path: P
     assert suite.attempt_policy.max_attempts_per_coding_task == 10
     assert suite.attempt_policy.agent_phase_timeout_seconds == 7200
     assert suite.phase_deadline_policy.agent_phase_close_timeout_seconds == 120
+    assert suite.feedback_policy is FeedbackPolicy.SANITIZED_FAILURE_FEEDBACK
+
+
+def test_benchmark_suite_rejects_non_canonical_feedback_policy(tmp_path: Path) -> None:
+    manifest_path = write_suite_manifest(tmp_path / "suite.yaml")
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["feedback_policy"] = "run_specific_private_details"
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(BenchmarkSuiteValidationError, match="feedback_policy must be one of"):
+        load_benchmark_suite(manifest_path)
 
 
 def test_policy_resolution_marks_every_explicit_override_non_comparative(tmp_path: Path) -> None:
@@ -69,3 +86,5 @@ def test_policy_resolution_marks_every_explicit_override_non_comparative(tmp_pat
     assert overridden.comparative is False
     assert overridden.attempt_policy.agent_phase_timeout_seconds == 1
     assert overridden.suite_attempt_policy == suite.attempt_policy
+    assert canonical.feedback_policy is FeedbackPolicy.SANITIZED_FAILURE_FEEDBACK
+    assert overridden.feedback_policy is suite.feedback_policy

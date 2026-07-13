@@ -8,6 +8,7 @@ import pytest
 
 from agent_memory_lab.memory.setup_journal import (
     AppliedMemorySetupJournal,
+    MemorySetupJournalError,
     MemorySetupJournalSealedError,
 )
 from agent_memory_lab.models.memory import (
@@ -76,7 +77,10 @@ def test_setup_journal_persists_prepare_before_apply_and_reverses_cleanup_order(
     ]
     journal.mark_applied("first", applied_content_sha256="1" * 64)
     journal.prepare(second_prepared)
-    record = journal.seal(MemorySetupStatus.PARTIAL_FAILED)
+    record = journal.seal(
+        MemorySetupStatus.PARTIAL_FAILED,
+        phase_evidence_id="task-1:setup:evidence",
+    )
 
     assert events_before_apply == ["SetupJournalOpened", "ContributionPrepared"]
     assert [descriptor.contribution_id for descriptor in record.cleanup_order] == [
@@ -85,5 +89,28 @@ def test_setup_journal_persists_prepare_before_apply_and_reverses_cleanup_order(
     ]
     assert record.entries[0].applied_content_sha256 == "1" * 64
     assert record.entries[1].applied_content_sha256 is None
+    assert record.phase_evidence_id == "task-1:setup:evidence"
+    sealed_event = json.loads(journal_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert sealed_event["payload"]["phase_evidence_id"] == "task-1:setup:evidence"
     with pytest.raises(MemorySetupJournalSealedError):
         journal.mark_applied("second", applied_content_sha256="2" * 64)
+
+
+def test_setup_journal_rejects_an_empty_phase_fk_before_sealing(tmp_path: Path) -> None:
+    plan = MemorySetupPlan(
+        mechanism_id="none",
+        coding_task_id="task-1",
+        contributions=(),
+        state_scopes=(),
+        required_agent_capabilities=frozenset(),
+        audit_policy=MemoryAuditPolicy.NO_EXTERNAL_STATE,
+    )
+    path = tmp_path / "setup.jsonl"
+    journal = AppliedMemorySetupJournal(path, plan)
+
+    with pytest.raises(MemorySetupJournalError, match="phase_evidence_id"):
+        journal.seal(MemorySetupStatus.COMPLETE, phase_evidence_id="")
+
+    assert [
+        json.loads(line)["event_type"] for line in path.read_text(encoding="utf-8").splitlines()
+    ] == ["SetupJournalOpened"]

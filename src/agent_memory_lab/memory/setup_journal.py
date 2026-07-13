@@ -107,8 +107,17 @@ class AppliedMemorySetupJournal:
             applied_content_sha256=applied_content_sha256,
         )
 
-    def seal(self, status: MemorySetupStatus) -> AppliedMemorySetupRecord:
+    def seal(
+        self,
+        status: MemorySetupStatus,
+        *,
+        phase_evidence_id: str,
+    ) -> AppliedMemorySetupRecord:
         self._ensure_open()
+        if not isinstance(phase_evidence_id, str) or not phase_evidence_id:
+            raise MemorySetupJournalError(
+                "phase_evidence_id must be a non-empty string before journal seal"
+            )
         if status is MemorySetupStatus.COMPLETE:
             if set(self._entry_indexes) != set(self._declared) or any(
                 entry.applied_sequence_number is None for entry in self._entries
@@ -116,13 +125,20 @@ class AppliedMemorySetupJournal:
                 raise MemorySetupJournalError(
                     "complete setup requires every declared contribution to be applied"
                 )
-        self._append("SetupJournalSealed", {"setup_status": status.value})
+        self._append(
+            "SetupJournalSealed",
+            {
+                "setup_status": status.value,
+                "phase_evidence_id": phase_evidence_id,
+            },
+        )
         self._sealed = True
         return AppliedMemorySetupRecord(
             mechanism_id=self.plan.mechanism_id,
             coding_task_id=self.plan.coding_task_id,
             entries=tuple(self._entries),
             setup_status=status,
+            phase_evidence_id=phase_evidence_id,
         )
 
     def _append(self, event_type: str, payload: dict[str, object]) -> int:
