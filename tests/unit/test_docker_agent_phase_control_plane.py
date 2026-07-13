@@ -4,7 +4,7 @@ import signal
 import subprocess
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -24,6 +24,7 @@ from agent_memory_lab.models.agent import AgentProcessRequest
 from agent_memory_lab.models.execution import (
     AgentPhaseExitReason,
     AttemptGrantState,
+    HarnessMemoryMountBinding,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -74,6 +75,7 @@ def coding_task_request(
     *,
     phase_deadline_policy: PhaseDeadlinePolicy | None = None,
     attempt_policy: AttemptPolicy | None = None,
+    memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
 ) -> OpenCodingTaskEnvironmentRequest:
     return OpenCodingTaskEnvironmentRequest(
         candidate,
@@ -81,6 +83,7 @@ def coding_task_request(
         "policy-1",
         resolved_policies(phase_deadline_policy, attempt_policy),
         visible_guard_root,
+        memory_mount_bindings,
     )
 
 
@@ -153,6 +156,7 @@ def open_environment(
     monotonic_clock=None,
     phase_deadline_policy: PhaseDeadlinePolicy | None = None,
     attempt_policy: AttemptPolicy | None = None,
+    memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
 ):
     candidate = tmp_path / "candidate"
     candidate.mkdir()
@@ -167,8 +171,175 @@ def open_environment(
             candidate,
             phase_deadline_policy=phase_deadline_policy,
             attempt_policy=attempt_policy,
+            memory_mount_bindings=memory_mount_bindings,
         )
     )
+
+
+def test_memory_mount_sources_are_validated_before_container_creation(tmp_path: Path) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    missing = tmp_path / "missing-state"
+    binding = HarnessMemoryMountBinding(
+        missing,
+        PurePosixPath(".agent-memory/state"),
+        True,
+    )
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="memory mount source") as raised:
+        execution_environment.open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert runner.calls == []
+
+
+def test_detach_memory_mount_bindings_releases_container_before_environment_close(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    state_root = tmp_path / "state"
+    state_root.mkdir()
+    environment = open_environment(
+        tmp_path,
+        runner,
+        memory_mount_bindings=(
+            HarnessMemoryMountBinding(
+                state_root,
+                PurePosixPath(".agent-memory/state"),
+                True,
+            ),
+        ),
+    )
+
+    environment.detach_memory_mount_bindings(deadline_monotonic=1.0)
+
+    remove_calls_after_detach = [
+        call for call in runner.calls if call[1:3] == ("rm", "-f")
+    ]
+    assert len(remove_calls_after_detach) == 1
+    close_result = environment.close()
+    assert close_result.close_evidence.environment_closed is True
+    assert close_result.close_evidence.credential_state_destroyed is True
+    assert len([call for call in runner.calls if call[1:3] == ("rm", "-f")]) == 2
+
+
+def test_memory_mount_source_cannot_inject_docker_mount_options(tmp_path: Path) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    unsafe_source = tmp_path / "state,readonly"
+    unsafe_source.mkdir()
+    binding = HarnessMemoryMountBinding(
+        unsafe_source,
+        PurePosixPath(".agent-memory/state"),
+        True,
+    )
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="memory mount source"):
+        execution_environment.open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert runner.calls == []
+
+
+def test_memory_mount_source_must_be_isolated_from_writable_candidate(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    unsafe_source = candidate / "source"
+    unsafe_source.mkdir(parents=True)
+    binding = HarnessMemoryMountBinding(
+        unsafe_source,
+        PurePosixPath(".agent-memory/readonly"),
+        False,
+    )
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="isolated"):
+        execution_environment.open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert runner.calls == []
+
+
+def test_initial_and_finalization_containers_reuse_resolved_memory_mounts(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    writable_state = tmp_path / "writable-state"
+    readonly_overlay = tmp_path / "readonly-overlay"
+    writable_state.mkdir()
+    readonly_overlay.mkdir()
+    bindings = (
+        HarnessMemoryMountBinding(
+            writable_state,
+            PurePosixPath(".agent-memory/state"),
+            True,
+        ),
+        HarnessMemoryMountBinding(
+            readonly_overlay,
+            PurePosixPath(".agent-memory/overlay"),
+            False,
+        ),
+    )
+    environment = open_environment(
+        tmp_path,
+        runner,
+        memory_mount_bindings=bindings,
+    )
+
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+    with environment.finalization_phase(finalization_request()):
+        pass
+
+    create_commands = [call for call in runner.calls if runner._operation(call) == "create"]
+    assert len(create_commands) == 2
+    writable_mount = (
+        f"type=bind,src={writable_state.resolve()}," "dst=/workspace/.agent-memory/state"
+    )
+    readonly_mount = (
+        f"type=bind,src={readonly_overlay.resolve()},"
+        "dst=/workspace/.agent-memory/overlay,readonly"
+    )
+    for create in create_commands:
+        assert writable_mount in create
+        assert readonly_mount in create
+        assert create[create.index("--tmpfs") + 1] == "/tmp:rw,noexec,nosuid,nodev,size=64m"
+        assert "/home/agent:rw,nosuid,nodev,size=64m" in create
+
+    initial_workspace_mount = next(
+        value for value in create_commands[0] if "dst=/workspace" in value
+    )
+    final_workspace_mount = next(value for value in create_commands[1] if "dst=/workspace" in value)
+    assert not initial_workspace_mount.endswith(",readonly")
+    assert final_workspace_mount.endswith(",readonly")
+    environment.close()
 
 
 def test_watchdog_closes_phase_when_body_never_uses_transport(tmp_path: Path) -> None:
@@ -787,6 +958,56 @@ def test_finalization_lease_and_environment_close_seal_idempotent_evidence(
     assert first_close.phase_evidence.policy_field is DeadlinePolicyField.ENVIRONMENT_CLOSE
     assert first_close.phase_evidence.termination_reason is LifecycleTerminationReason.COMPLETED
     assert first_close.phase_evidence.attribution is None
+
+
+def test_finalization_can_quiesce_before_observation_without_sealing_phase_evidence(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with environment.finalization_phase(finalization_request()) as lease:
+            lease.quiesce()
+            removal_count = sum(call[1:3] == ("rm", "-f") for call in runner.calls)
+            lease.quiesce()
+
+            assert sum(call[1:3] == ("rm", "-f") for call in runner.calls) == removal_count
+            with pytest.raises(DockerExecutionError, match="revoking and rejects"):
+                lease.execute_agent_process(AgentProcessRequest(("python", "late.py")))
+            with pytest.raises(DockerExecutionError, match="unavailable before lease seal"):
+                _ = lease.evidence
+
+        assert lease.evidence.termination_reason is LifecycleTerminationReason.COMPLETED
+    finally:
+        environment.close()
+
+
+def test_finalization_deadline_still_covers_observation_after_explicit_quiescence(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    environment = open_environment(tmp_path, runner)
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+
+    try:
+        with pytest.raises(FinalizationDeadlineExceeded):
+            with environment.finalization_phase(finalization_request()) as lease:
+                lease.quiesce()
+                clock[0] = 2.0
+
+        assert lease.evidence.termination_reason is LifecycleTerminationReason.DEADLINE
+        assert lease.evidence.attribution is IncidentActor.MECHANISM
+    finally:
+        environment.close()
 
 
 def test_finalization_body_error_is_mechanism_attributed_and_sealed(

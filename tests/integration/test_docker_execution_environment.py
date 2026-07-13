@@ -32,6 +32,7 @@ from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
     AgentPhaseExitReason,
     AttemptGrantState,
+    HarnessMemoryMountBinding,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -93,6 +94,7 @@ def coding_task_request(
     visible_guard_root: Path | None = None,
     attempt_policy: AttemptPolicy | None = None,
     phase_deadline_policy: PhaseDeadlinePolicy | None = None,
+    memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
 ) -> OpenCodingTaskEnvironmentRequest:
     return OpenCodingTaskEnvironmentRequest(
         candidate,
@@ -103,6 +105,7 @@ def coding_task_request(
             phase_deadline_policy=phase_deadline_policy,
         ),
         visible_guard_root,
+        memory_mount_bindings,
     )
 
 
@@ -268,6 +271,88 @@ def test_finalization_transport_has_readonly_candidate_and_no_network(tmp_path: 
     assert write.exit_code != 0
     assert network.exit_code != 0
     assert product.read_text(encoding="utf-8") == "answer = 42\n"
+
+
+def test_harness_memory_mount_permissions_survive_into_finalization(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    (candidate / ".agent-memory/state").mkdir(parents=True)
+    (candidate / ".agent-memory/overlay").mkdir()
+    writable_state = tmp_path / "run-state"
+    readonly_overlay = tmp_path / "task-overlay"
+    writable_state.mkdir()
+    readonly_overlay.mkdir()
+    (readonly_overlay / "index.txt").write_text("frozen\n", encoding="utf-8")
+    bindings = (
+        HarnessMemoryMountBinding(
+            writable_state,
+            PurePosixPath(".agent-memory/state"),
+            True,
+        ),
+        HarnessMemoryMountBinding(
+            readonly_overlay,
+            PurePosixPath(".agent-memory/overlay"),
+            False,
+        ),
+    )
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(coding_task_request(candidate, memory_mount_bindings=bindings))
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as transport:
+            state_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/state/agent.txt', 'w').write('agent')",
+                    )
+                )
+            )
+            overlay_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/overlay/index.txt', 'w').write('changed')",
+                    )
+                )
+            )
+
+        with environment.finalization_phase(finalization_request()) as transport:
+            finalization_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/state/final.txt', 'w').write('final')",
+                    )
+                )
+            )
+            finalization_overlay_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/overlay/index.txt', 'w').write('changed')",
+                    )
+                )
+            )
+    finally:
+        environment.close()
+
+    assert state_write.exit_code == 0
+    assert finalization_write.exit_code == 0
+    assert overlay_write.exit_code != 0
+    assert finalization_overlay_write.exit_code != 0
+    assert (writable_state / "agent.txt").read_text(encoding="utf-8") == "agent"
+    assert (writable_state / "final.txt").read_text(encoding="utf-8") == "final"
+    assert (readonly_overlay / "index.txt").read_text(encoding="utf-8") == "frozen\n"
 
 
 def test_agent_can_read_but_cannot_modify_the_visible_guard_view(tmp_path: Path) -> None:

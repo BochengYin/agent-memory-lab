@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from agent_memory_lab.models.benchmark import GuardVisibility
+from agent_memory_lab.models.benchmark import (
+    AuthoritativeGuardDescriptor,
+    GuardVisibility,
+)
+from agent_memory_lab.models.evaluation import EvaluationSnapshot
 
 
 class RegressionKind(str, Enum):
@@ -106,3 +110,191 @@ class RegressionTimeline:
             raise ValueError(
                 "open regression ids must be exactly the unrecovered NewAttemptRegressions"
             )
+
+
+@dataclass(frozen=True)
+class CodingTaskRegressionEvidence:
+    """One reached CodingTask's ordered snapshots and active guard contract.
+
+    A sealed position may have no snapshots when execution aborts before evaluation.
+    """
+
+    task_position: int
+    active_guards: tuple[AuthoritativeGuardDescriptor, ...]
+    snapshots: tuple[EvaluationSnapshot, ...]
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be positive")
+        guard_ids = [guard.guard_id for guard in self.active_guards]
+        if len(guard_ids) != len(set(guard_ids)):
+            raise ValueError("active guard ids must be unique within a CodingTask")
+        if any(snapshot.task_position != self.task_position for snapshot in self.snapshots):
+            raise ValueError("snapshot task_position must match its CodingTask evidence")
+        snapshot_ids = [snapshot.snapshot_id for snapshot in self.snapshots]
+        if len(snapshot_ids) != len(set(snapshot_ids)):
+            raise ValueError("snapshot ids must be unique within a CodingTask")
+
+
+class RegressionEpisodeClosureReason(str, Enum):
+    RESET_BOUNDARY = "reset_boundary"
+    GUARD_RETIRED = "guard_retired"
+
+
+@dataclass(frozen=True)
+class RegressionEpisode:
+    """A candidate-caused NewAttemptRegression tracked beyond one CodingTask."""
+
+    episode_id: str
+    opening_regression_id: str
+    guard_id: str
+    visibility: GuardVisibility
+    opened_in_task_position: int
+    opened_in_snapshot_id: str
+    opened_at_attempt: int
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "episode_id",
+            "opening_regression_id",
+            "guard_id",
+            "opened_in_snapshot_id",
+        ):
+            if not isinstance(getattr(self, field_name), str) or not getattr(self, field_name):
+                raise ValueError(f"{field_name} must be a non-empty string")
+        if not isinstance(self.visibility, GuardVisibility):
+            raise ValueError("visibility must be a GuardVisibility")
+        if (
+            isinstance(self.opened_in_task_position, bool)
+            or not isinstance(self.opened_in_task_position, int)
+            or self.opened_in_task_position <= 0
+        ):
+            raise ValueError("opened_in_task_position must be positive")
+        if (
+            isinstance(self.opened_at_attempt, bool)
+            or not isinstance(self.opened_at_attempt, int)
+            or self.opened_at_attempt <= 0
+        ):
+            raise ValueError("opened_at_attempt must be positive")
+
+
+@dataclass(frozen=True)
+class RegressionEpisodeRecovery:
+    episode_id: str
+    recovered_in_task_position: int
+    recovered_in_snapshot_id: str
+    recovered_at_attempt: int | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.episode_id, str) or not self.episode_id:
+            raise ValueError("episode_id must be a non-empty string")
+        if (
+            isinstance(self.recovered_in_task_position, bool)
+            or not isinstance(self.recovered_in_task_position, int)
+            or self.recovered_in_task_position <= 0
+        ):
+            raise ValueError("recovered_in_task_position must be positive")
+        if not isinstance(self.recovered_in_snapshot_id, str) or not self.recovered_in_snapshot_id:
+            raise ValueError("recovered_in_snapshot_id must be a non-empty string")
+        if self.recovered_at_attempt is not None and (
+            isinstance(self.recovered_at_attempt, bool)
+            or not isinstance(self.recovered_at_attempt, int)
+            or self.recovered_at_attempt <= 0
+        ):
+            raise ValueError("recovered_at_attempt must be positive when present")
+
+
+@dataclass(frozen=True)
+class RegressionEpisodeClosure:
+    episode_id: str
+    closed_at_task_position: int
+    reason: RegressionEpisodeClosureReason
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.episode_id, str) or not self.episode_id:
+            raise ValueError("episode_id must be a non-empty string")
+        if (
+            isinstance(self.closed_at_task_position, bool)
+            or not isinstance(self.closed_at_task_position, int)
+            or self.closed_at_task_position <= 0
+        ):
+            raise ValueError("closed_at_task_position must be positive")
+        if not isinstance(self.reason, RegressionEpisodeClosureReason):
+            raise ValueError("reason must be a RegressionEpisodeClosureReason")
+
+
+@dataclass(frozen=True)
+class RegressionCoverageGap:
+    guard_id: str
+    visibility: GuardVisibility
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.guard_id, str) or not self.guard_id:
+            raise ValueError("guard_id must be a non-empty string")
+        if not isinstance(self.visibility, GuardVisibility):
+            raise ValueError("visibility must be a GuardVisibility")
+
+
+@dataclass(frozen=True)
+class ScenarioRegressionLedger:
+    """Immutable run-level episode ledger derived only from recorded snapshots."""
+
+    episodes: tuple[RegressionEpisode, ...]
+    recoveries: tuple[RegressionEpisodeRecovery, ...]
+    closures: tuple[RegressionEpisodeClosure, ...]
+    open_episode_ids: frozenset[str]
+    recovery_unknown_episode_ids: frozenset[str]
+    coverage_incomplete_guards: tuple[RegressionCoverageGap, ...]
+
+    def __post_init__(self) -> None:
+        episode_ids = [episode.episode_id for episode in self.episodes]
+        if len(episode_ids) != len(set(episode_ids)):
+            raise ValueError("episode ids must be unique")
+        opening_ids = [episode.opening_regression_id for episode in self.episodes]
+        if len(opening_ids) != len(set(opening_ids)):
+            raise ValueError("opening regression ids must be unique")
+        episodes_by_id = {episode.episode_id: episode for episode in self.episodes}
+
+        recovery_ids = [recovery.episode_id for recovery in self.recoveries]
+        closure_ids = [closure.episode_id for closure in self.closures]
+        if len(recovery_ids) != len(set(recovery_ids)):
+            raise ValueError("an episode can recover only once")
+        if len(closure_ids) != len(set(closure_ids)):
+            raise ValueError("an episode can close only once")
+        referenced_ids = set(recovery_ids) | set(closure_ids) | set(self.open_episode_ids)
+        unknown_ids = referenced_ids.difference(episodes_by_id)
+        if unknown_ids:
+            raise ValueError("ledger state references an unknown episode")
+        terminal_sets = (set(recovery_ids), set(closure_ids), set(self.open_episode_ids))
+        if any(
+            left.intersection(right)
+            for index, left in enumerate(terminal_sets)
+            for right in terminal_sets[index + 1 :]
+        ):
+            raise ValueError("an episode cannot have more than one terminal state")
+        if referenced_ids != set(episodes_by_id):
+            raise ValueError("every episode must be recovered, closed, or open")
+        if not self.recovery_unknown_episode_ids.issubset(self.open_episode_ids):
+            raise ValueError("recovery-unknown episodes must remain open")
+
+        for recovery in self.recoveries:
+            episode = episodes_by_id[recovery.episode_id]
+            if recovery.recovered_in_task_position < episode.opened_in_task_position:
+                raise ValueError("recovery cannot precede its episode")
+            if recovery.recovered_in_task_position == episode.opened_in_task_position and (
+                recovery.recovered_at_attempt is None
+                or recovery.recovered_at_attempt <= episode.opened_at_attempt
+            ):
+                raise ValueError("same-task recovery must follow the opening Attempt")
+        for closure in self.closures:
+            episode = episodes_by_id[closure.episode_id]
+            if closure.closed_at_task_position <= episode.opened_in_task_position:
+                raise ValueError("episode closure must occur at a later CodingTask boundary")
+
+        coverage_guard_ids = [gap.guard_id for gap in self.coverage_incomplete_guards]
+        if len(coverage_guard_ids) != len(set(coverage_guard_ids)):
+            raise ValueError("coverage-incomplete guards must be unique")

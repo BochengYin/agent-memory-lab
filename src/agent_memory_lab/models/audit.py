@@ -25,6 +25,7 @@ class MemoryAuditStatus(str, Enum):
 class MemoryAuditEvidenceKind(str, Enum):
     SENSITIVE_MATERIAL_LEAK = "sensitive_material_leak"
     UNDECLARED_STATE_WRITE = "undeclared_state_write"
+    INVALID_STATE_CONTENT = "invalid_state_content"
     MANAGED_SURFACE_TAMPERING = "managed_surface_tampering"
     SESSION_ISOLATION_FAILURE = "session_isolation_failure"
     MECHANISM_IDENTITY_MISMATCH = "mechanism_identity_mismatch"

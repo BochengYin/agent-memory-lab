@@ -1,7 +1,7 @@
 schema_version: 1
 benchmark_id: coding_agent_memory_continuity
 suite_id: minimal-harness-v1
-version: 1.1.0
+version: 1.2.0
 scoring_protocol_id: ordered-progress-v1
 feedback_policy: sanitized_failure_feedback
 attempt_policy:
@@ -18,4 +18,4 @@ phase_deadline_policy:
   environment_close_timeout_seconds: 60
 repository_scenarios:
   - scenario_id: minimal-harness-scenario
-    content_sha256: a13bebf43a55b5b3ed8c0907e5ef713260a3e578e0636be85d013c0663ddde5a
+    content_sha256: 6f3a37bd163b9d63c1174144a485aecf19120a3736b6abf7cd1897747da915e7

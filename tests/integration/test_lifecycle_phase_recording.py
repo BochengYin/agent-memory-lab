@@ -715,7 +715,7 @@ def test_open_position_rejects_work_after_raw_outcome_or_run_abort(tmp_path: Pat
         aborted.open_position(1)
 
 
-def test_open_position_rejects_work_after_failed_between_positions(tmp_path: Path) -> None:
+def test_failed_between_positions_requires_a_completed_prior_position(tmp_path: Path) -> None:
     recorder = RunRecorder(tmp_path / "failed-between")
     recorder.record_policy_resolution(PolicyResolutionRecord(POLICY_ID, resolved_policies()))
     position = recorder.open_position(1)
@@ -733,21 +733,32 @@ def test_open_position_rejects_work_after_failed_between_positions(tmp_path: Pat
         )
     )
     position.seal()
-    recorder.record_failed_between_positions(
-        after_task_position=1,
-        before_task_position=2,
-        incident=BenchmarkRunIncident(
-            incident_id="boundary-divergence",
-            kind=IncidentKind.PROTOCOL,
-            reason="stale contribution",
-            actor=IncidentActor.MECHANISM,
-            earliest_affected_task_position=1,
-            evidence_integrity=True,
-        ),
-    )
+    with pytest.raises(PositionJournalStateError, match="completed prior position"):
+        recorder.record_failed_between_positions(
+            after_task_position=1,
+            before_task_position=2,
+            incident=BenchmarkRunIncident(
+                incident_id="boundary-divergence",
+                kind=IncidentKind.PROTOCOL,
+                reason="stale contribution",
+                actor=IncidentActor.MECHANISM,
+                earliest_affected_task_position=1,
+                evidence_integrity=True,
+            ),
+        )
 
-    with pytest.raises(PositionJournalStateError, match="terminal"):
-        recorder.open_position(2)
+    with pytest.raises(PositionJournalStateError, match="completed previous position"):
+        recorder.record_run_abort(
+            RunAbort(
+                phase=RunPhase.WORKSPACE_PREPARE,
+                target_task_position=2,
+                reached_task_position=None,
+                partial_state=RunPartialState.NOT_STARTED,
+                evidence_integrity=False,
+            )
+        )
+
+    assert recorder.position_reached(2) is False
 
 
 def test_failed_standalone_lifecycle_evidence_remains_append_only(tmp_path: Path) -> None:

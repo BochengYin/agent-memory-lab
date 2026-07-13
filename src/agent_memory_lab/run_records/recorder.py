@@ -32,6 +32,10 @@ from agent_memory_lab.models.memory import (
     MemoryCleanupStatus,
     MemorySetupStatus,
 )
+from agent_memory_lab.models.memory_observation import (
+    MemoryObservationEvidence,
+    MemoryObservationPoint,
+)
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
@@ -40,14 +44,18 @@ from agent_memory_lab.models.outcomes import (
     Completed,
     Exhausted,
     FailedBetweenPositions,
+    IncidentActor,
     IncidentKind,
     NotReached,
     ProtocolActor,
     RunAbort,
+    RunPartialState,
+    RunPhase,
     TerminalCodingTaskFailure,
     TerminalCodingTaskFailureEvent,
     reduce_terminal_coding_task_outcome,
 )
+from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
     EnvironmentCloseEvidence,
@@ -81,6 +89,7 @@ class CodingTaskPositionJournal:
         self.task_position = task_position
         self._sealed = False
         self._terminal_recorded = False
+        self._raw_coding_task_result: CodingTaskResult | None = None
         self._terminal_failure_events: list[TerminalCodingTaskFailureEvent] = []
         self._cleanup_record: MemoryCleanupRecord | None = None
         self._environment_close_evidence: EnvironmentCloseEvidence | None = None
@@ -90,11 +99,16 @@ class CodingTaskPositionJournal:
         self._partial_attempt_record: PartialAttemptRecord | None = None
         self._attempt_grant_ids: set[str] = set()
         self._finalization_evidence: FinalizationEvidence | None = None
-        self._incident_recorded = False
+        self._memory_observations: list[MemoryObservationEvidence] = []
+        self._incidents: list[BenchmarkRunIncident] = []
 
     @property
     def sealed(self) -> bool:
         return self._sealed
+
+    @property
+    def terminal_failure_events(self) -> tuple[TerminalCodingTaskFailureEvent, ...]:
+        return tuple(self._terminal_failure_events)
 
     def record_terminal_failure(
         self, event_id: str, failure: TerminalCodingTaskFailure
@@ -336,6 +350,90 @@ class CodingTaskPositionJournal:
             raise PositionJournalStateError("MemoryAudit evidence position does not match journal")
         self._recorder._append(evidence, task_position=self.task_position)
 
+    def record_memory_observation(self, evidence: MemoryObservationEvidence) -> None:
+        """Append a setup/finalization/cleanup observer snapshot in lifecycle order."""
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError(
+                "memory observation cannot follow a raw outcome or RunAbort"
+            )
+        if evidence.task_position != self.task_position:
+            raise PositionJournalStateError(
+                "MemoryObservationEvidence position does not match journal"
+            )
+        if any(
+            prior.observation_point is evidence.observation_point
+            for prior in self._memory_observations
+        ):
+            raise PositionJournalStateError(
+                f"{evidence.observation_point.value} memory observation is already recorded"
+            )
+
+        point = evidence.observation_point
+        if point is MemoryObservationPoint.AFTER_SETUP:
+            if self._memory_setup_record is None:
+                raise PositionJournalStateError(
+                    "after-setup observation requires AppliedMemorySetupRecord"
+                )
+            if len(self._evaluation_results) != 1:
+                raise PositionJournalStateError(
+                    "after-setup observation must be recorded before TaskEntryEvaluation"
+                )
+            if self._memory_observations:
+                raise PositionJournalStateError(
+                    "after-setup observation must be the first memory observation"
+                )
+        elif point is MemoryObservationPoint.AFTER_FINALIZATION:
+            if self._finalization_evidence is None:
+                raise PositionJournalStateError(
+                    "after-finalization observation requires FinalizationEvidence"
+                )
+            if self._cleanup_record is not None:
+                raise PositionJournalStateError(
+                    "after-finalization observation must precede MemoryCleanupRecord"
+                )
+            self._validate_memory_observation_predecessor(evidence)
+        else:
+            if self._cleanup_record is None:
+                raise PositionJournalStateError(
+                    "after-cleanup observation requires MemoryCleanupRecord"
+                )
+            if self._environment_close_evidence is not None:
+                raise PositionJournalStateError(
+                    "after-cleanup observation must precede environment-close evidence"
+                )
+            if self._finalization_evidence is not None and (
+                not self._memory_observations
+                or self._memory_observations[-1].observation_point
+                is not MemoryObservationPoint.AFTER_FINALIZATION
+            ):
+                raise PositionJournalStateError(
+                    "after-cleanup observation cannot skip after-finalization observation"
+                )
+            self._validate_memory_observation_predecessor(evidence)
+
+        self._recorder._append(evidence, task_position=self.task_position)
+        self._memory_observations.append(evidence)
+
+    def _validate_memory_observation_predecessor(
+        self,
+        evidence: MemoryObservationEvidence,
+    ) -> None:
+        if not self._memory_observations:
+            raise PositionJournalStateError(
+                "later memory observation requires after-setup observation"
+            )
+        previous = self._memory_observations[-1]
+        if evidence.compared_to is not previous.observation_point:
+            raise PositionJournalStateError(
+                "memory observation predecessor does not match the journal"
+            )
+        diff = evidence.diff_from_previous
+        if diff is None or diff.before != previous.snapshot:
+            raise PositionJournalStateError(
+                "memory observation diff does not use the previous snapshot"
+            )
+
     def record_incident(self, incident: BenchmarkRunIncident) -> None:
         self._ensure_open()
         if self._terminal_recorded:
@@ -347,7 +445,7 @@ class CodingTaskPositionJournal:
                 "only an environment-close infrastructure incident may follow cleanup"
             )
         self._recorder._append(incident, task_position=self.task_position)
-        self._incident_recorded = True
+        self._incidents.append(incident)
 
     def record_raw_outcome(self, result: CodingTaskResult) -> None:
         self._ensure_open()
@@ -379,7 +477,7 @@ class CodingTaskPositionJournal:
         if (
             self._finalization_evidence is None
             and not self._terminal_failure_events
-            and not self._incident_recorded
+            and not self._incidents
         ):
             raise PositionJournalStateError(
                 "MemoryCleanupRecord requires FinalizationEvidence or terminal failure evidence"
@@ -453,7 +551,11 @@ class CodingTaskPositionJournal:
         if abort.reached_task_position != self.task_position:
             raise PositionJournalStateError("reached RunAbort position does not match journal")
         self._ensure_terminal_evidence()
-        self._recorder._record_reached_run_abort(abort, task_position=self.task_position)
+        self._recorder._record_reached_run_abort(
+            abort,
+            task_position=self.task_position,
+            incidents=tuple(self._incidents),
+        )
         self._terminal_recorded = True
 
     def seal(self) -> None:
@@ -503,6 +605,8 @@ class CodingTaskPositionJournal:
                 )
         self._recorder._append(payload, task_position=self.task_position)
         self._terminal_recorded = True
+        if isinstance(payload, CodingTaskResult):
+            self._raw_coding_task_result = payload
 
     def _ensure_terminal_evidence(self) -> None:
         if self._cleanup_record is None or self._environment_close_evidence is None:
@@ -588,8 +692,10 @@ class RunRecorder:
         self._journals: dict[int, CodingTaskPositionJournal] = {}
         self._raw_benchmark_run_outcome: BenchmarkRunOutcome | None = None
         self._run_abort: RunAbort | None = None
+        self._required_abort_disposition: BenchmarkRunDisposition | None = None
         self._disposition: BenchmarkRunDisposition | None = None
         self._memory_audit_verdict: MemoryAuditVerdict | None = None
+        self._scenario_regression_ledger: ScenarioRegressionLedger | None = None
         self._policy_resolution_record: PolicyResolutionRecord | None = None
         self._lifecycle_evidence: dict[str, LifecyclePhaseEvidence] = {}
         self._lifecycle_phase_instance_ids: set[str] = set()
@@ -610,6 +716,10 @@ class RunRecorder:
         return task_position in self._journals
 
     def open_position(self, task_position: int) -> CodingTaskPositionJournal:
+        if self._scenario_regression_ledger is not None:
+            raise PositionJournalStateError(
+                "ScenarioRegressionLedger prevents reaching another position"
+            )
         if self._raw_benchmark_run_outcome is not None or self._run_abort is not None:
             raise PositionJournalStateError(
                 "a terminal BenchmarkRunOutcome or RunAbort prevents reaching another position"
@@ -847,10 +957,81 @@ class RunRecorder:
     def record_run_abort(self, abort: RunAbort) -> None:
         if abort.reached_task_position is not None:
             raise RunRecorderError("a reached RunAbort must be recorded in its position journal")
-        if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
-            raise RunRecorderError("run already has BenchmarkRunOutcome or RunAbort")
+        self._validate_unreached_abort_target(abort)
         self._append(abort, task_position=None)
         self._run_abort = abort
+
+    def record_unreached_abort(
+        self,
+        *,
+        incident: BenchmarkRunIncident,
+        abort: RunAbort,
+    ) -> None:
+        """Seal one position-targeted excluded incident before its unreached RunAbort."""
+
+        if abort.reached_task_position is not None:
+            raise PositionJournalStateError(
+                "record_unreached_abort requires reached_task_position=None"
+            )
+        if abort.target_task_position is None:
+            raise PositionJournalStateError(
+                "record_unreached_abort requires a target_task_position"
+            )
+        if abort.phase is not RunPhase.WORKSPACE_PREPARE:
+            raise PositionJournalStateError(
+                "an unreached position-targeted abort must use workspace_prepare"
+            )
+        if abort.partial_state not in {
+            RunPartialState.NOT_STARTED,
+            RunPartialState.WORKSPACE_PREPARED,
+        }:
+            raise PositionJournalStateError(
+                "an unreached position-targeted abort has invalid partial state"
+            )
+        self._validate_unreached_abort_target(abort)
+
+        required_disposition = self._excluded_incident_disposition(
+            incident,
+            abort_label="unreached RunAbort",
+        )
+        if incident.earliest_affected_task_position != abort.target_task_position:
+            raise PositionJournalStateError(
+                "incident earliest position must match the abort target"
+            )
+        if incident.evidence_integrity is not abort.evidence_integrity:
+            raise PositionJournalStateError("incident and RunAbort evidence integrity must agree")
+
+        self._append(incident, task_position=None)
+        self._append(abort, task_position=None)
+        self._run_abort = abort
+        self._required_abort_disposition = required_disposition
+
+    def _validate_unreached_abort_target(self, abort: RunAbort) -> None:
+        if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
+            raise RunRecorderError("run already has BenchmarkRunOutcome or RunAbort")
+        if abort.target_task_position is None and self._journals:
+            raise PositionJournalStateError(
+                "a RunAbort after PositionReached must target the reached position "
+                "and be recorded in its journal"
+            )
+        if abort.target_task_position is not None:
+            expected_position = len(self._journals) + 1
+            if abort.target_task_position != expected_position:
+                raise PositionJournalStateError(
+                    "an unreached RunAbort must target the next position " f"{expected_position}"
+                )
+            if self._journals and not self._journals[expected_position - 1].sealed:
+                raise PositionJournalStateError(
+                    "an unreached RunAbort requires the previous position to be sealed"
+                )
+            if self._journals:
+                previous = self._journals[expected_position - 1]
+                if previous._raw_coding_task_result is None or not isinstance(
+                    previous._raw_coding_task_result.outcome, Completed
+                ):
+                    raise PositionJournalStateError(
+                        "an unreached RunAbort requires a completed previous position"
+                    )
 
     def record_disposition(self, disposition: BenchmarkRunDisposition) -> None:
         if self._disposition is not None:
@@ -859,6 +1040,14 @@ class RunRecorder:
             raise RunRecorderError("disposition requires BenchmarkRunOutcome or RunAbort")
         if self._run_abort is not None and disposition is BenchmarkRunDisposition.SCORED:
             raise PositionJournalStateError("RunAbort requires an excluded disposition")
+        if (
+            self._required_abort_disposition is not None
+            and disposition is not self._required_abort_disposition
+        ):
+            raise PositionJournalStateError(
+                "RunAbort incident requires "
+                f"{self._required_abort_disposition.value} disposition"
+            )
         self._append(disposition, task_position=None)
         self._disposition = disposition
 
@@ -872,6 +1061,16 @@ class RunRecorder:
         self._append(verdict, task_position=None)
         self._memory_audit_verdict = verdict
 
+    def record_scenario_regression_ledger(self, ledger: ScenarioRegressionLedger) -> None:
+        if any(not journal.sealed for journal in self._journals.values()):
+            raise RunRecorderError(
+                "ScenarioRegressionLedger requires every reached position to be sealed"
+            )
+        if self._scenario_regression_ledger is not None:
+            raise RunRecorderError("ScenarioRegressionLedger is already recorded")
+        self._append(ledger, task_position=None)
+        self._scenario_regression_ledger = ledger
+
     def record_failed_between_positions(
         self,
         *,
@@ -882,6 +1081,10 @@ class RunRecorder:
         prior = self._journals.get(after_task_position)
         if prior is None or not prior.sealed:
             raise PositionJournalStateError("boundary failure requires a sealed prior position")
+        if prior._raw_coding_task_result is None or not isinstance(
+            prior._raw_coding_task_result.outcome, Completed
+        ):
+            raise PositionJournalStateError("boundary failure requires a completed prior position")
         if self.position_reached(before_task_position):
             raise PositionJournalStateError("boundary failure cannot reach the next position")
         if incident.kind is not IncidentKind.PROTOCOL or incident.actor not in {
@@ -932,11 +1135,74 @@ class RunRecorder:
             self._append_locked(event, task_position=task_position)
             return event
 
-    def _record_reached_run_abort(self, abort: RunAbort, *, task_position: int) -> None:
+    def _record_reached_run_abort(
+        self,
+        abort: RunAbort,
+        *,
+        task_position: int,
+        incidents: tuple[BenchmarkRunIncident, ...],
+    ) -> None:
         if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
             raise PositionJournalStateError("run already has BenchmarkRunOutcome or RunAbort")
+        excluded_incidents = tuple(
+            incident
+            for incident in incidents
+            if incident.kind is not IncidentKind.PROTOCOL
+        )
+        if not excluded_incidents:
+            raise PositionJournalStateError(
+                "reached RunAbort requires a recorded excluded incident"
+            )
+        matching_incidents = tuple(
+            incident
+            for incident in excluded_incidents
+            if incident.evidence_integrity is abort.evidence_integrity
+        )
+        if not matching_incidents:
+            raise PositionJournalStateError(
+                "excluded incident and reached RunAbort evidence integrity must agree"
+            )
+        required_dispositions = {
+            self._excluded_incident_disposition(
+                incident,
+                abort_label="reached RunAbort",
+            )
+            for incident in matching_incidents
+        }
+        if len(required_dispositions) != 1:
+            raise PositionJournalStateError(
+                "reached RunAbort has conflicting excluded incident dispositions"
+            )
+        required_disposition = required_dispositions.pop()
         self._append(abort, task_position=task_position)
         self._run_abort = abort
+        self._required_abort_disposition = required_disposition
+
+    @staticmethod
+    def _excluded_incident_disposition(
+        incident: BenchmarkRunIncident,
+        *,
+        abort_label: str,
+    ) -> BenchmarkRunDisposition:
+        disposition_by_kind = {
+            IncidentKind.INFRASTRUCTURE: BenchmarkRunDisposition.INFRASTRUCTURE_INVALID,
+            IncidentKind.BENCHMARK: BenchmarkRunDisposition.BENCHMARK_INVALID,
+            IncidentKind.CONTAMINATION: BenchmarkRunDisposition.EXPERIMENT_CONTAMINATED,
+        }
+        actor_by_kind = {
+            IncidentKind.INFRASTRUCTURE: IncidentActor.INFRASTRUCTURE,
+            IncidentKind.BENCHMARK: IncidentActor.BENCHMARK,
+            IncidentKind.CONTAMINATION: IncidentActor.EXPERIMENT,
+        }
+        required_disposition = disposition_by_kind.get(incident.kind)
+        if required_disposition is None:
+            raise PositionJournalStateError(
+                f"{abort_label} requires an excluded infrastructure, benchmark, "
+                "or contamination incident"
+            )
+        if incident.actor is not actor_by_kind[incident.kind]:
+            raise PositionJournalStateError("incident actor does not match its excluded kind")
+        return required_disposition
 
     def _append_locked(self, payload: RunRecordPayload, *, task_position: int | None) -> None:
         envelope = RunRecordEnvelope(
@@ -948,12 +1214,23 @@ class RunRecorder:
             payload=payload,
         )
         encoded = json.dumps(_envelope_json(envelope), sort_keys=True, separators=(",", ":"))
+        record_file_existed = self._record_file.exists()
         with self._record_file.open("a", encoding="utf-8") as stream:
             stream.write(encoded)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
+        if not record_file_existed:
+            _fsync_directory(self._record_file.parent)
         self._envelopes.append(envelope)
+
+
+def _fsync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _envelope_json(envelope: RunRecordEnvelope) -> dict[str, Any]:

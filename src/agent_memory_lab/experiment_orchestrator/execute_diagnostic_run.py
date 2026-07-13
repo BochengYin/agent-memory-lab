@@ -9,7 +9,7 @@ import shutil
 import stat
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NoReturn
 
@@ -43,7 +43,29 @@ from agent_memory_lab.interfaces.feedback_projector import (
 from agent_memory_lab.interfaces.memory_mechanism import MemoryMechanism
 from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
 from agent_memory_lab.memory.audit import MemoryAudit
-from agent_memory_lab.memory.setup_journal import AppliedMemorySetupJournal
+from agent_memory_lab.memory.filesystem_contributions import (
+    FilesystemContributionContext,
+    ResolvedWorkspaceBinding,
+    create_filesystem_memory_setup_manager,
+)
+from agent_memory_lab.memory.setup_manager import (
+    MemorySetupHarnessFailed,
+    MemorySetupManager,
+    MemorySetupMaterializationFailed,
+    MemorySetupTransactionFailed,
+)
+from agent_memory_lab.memory.state_observer import (
+    MemorySurfaceObservationError,
+    MemorySurfaceObserver,
+)
+from agent_memory_lab.memory.state_store import (
+    MemoryStateContentViolation,
+    MemoryStateStoreError,
+    RunMemoryStateStore,
+)
+from agent_memory_lab.metrics.regressions import (
+    derive_scenario_regression_ledger_from_run_records,
+)
 from agent_memory_lab.models.agent import (
     AgentPhaseErrorKind,
     AgentPhaseRequest,
@@ -53,8 +75,13 @@ from agent_memory_lab.models.agent import (
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
-from agent_memory_lab.models.audit import MemoryAuditResult
+from agent_memory_lab.models.audit import (
+    MemoryAuditBoundaryEvidence,
+    MemoryAuditEvidenceKind,
+    MemoryAuditResult,
+)
 from agent_memory_lab.models.benchmark import (
+    CodeStatePolicy,
     GuardVisibility,
     MaterializedCodingTask,
     RepositoryScenario,
@@ -71,6 +98,7 @@ from agent_memory_lab.models.evaluation import (
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     FinalizationEvidence,
+    HarnessMemoryMountBinding,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -87,8 +115,17 @@ from agent_memory_lab.models.memory import (
     MemoryCleanupRecord,
     MemoryCleanupStatus,
     MemorySetupContext,
+    MemorySetupPlan,
     MemorySetupStatus,
+    MemoryStateMount,
+    MemoryStateScope,
     MemoryStateView,
+    WorkspaceOverlay,
+)
+from agent_memory_lab.models.memory_observation import (
+    HarnessOwnedMemorySurface,
+    MemoryObservationEvidence,
+    MemoryObservationPoint,
 )
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
@@ -99,18 +136,22 @@ from agent_memory_lab.models.outcomes import (
     CompletedBenchmarkRun,
     Exhausted,
     FailedAt,
+    FailedBetweenPositions,
     IncidentActor,
     IncidentKind,
     MechanismFailed,
     MechanismFailurePhase,
+    NotReached,
     ProtocolFailed,
     RunAbort,
     RunPartialState,
     RunPhase,
     TerminalCodingTaskFailure,
     TerminalCodingTaskFailureEvent,
+    reduce_terminal_coding_task_outcome,
 )
 from agent_memory_lab.models.policies import ResolvedPolicies
+from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
     EnvironmentCloseEvidence,
@@ -118,7 +159,10 @@ from agent_memory_lab.models.run_records import (
     PartialAttemptRecord,
     PolicyResolutionRecord,
 )
-from agent_memory_lab.repository_scenario.materialization import materialize_coding_task
+from agent_memory_lab.repository_scenario.materialization import (
+    CodingTaskMaterializationError,
+    materialize_coding_task,
+)
 from agent_memory_lab.run_records.recorder import (
     CodingTaskPositionJournal,
     PositionJournalStateError,
@@ -130,11 +174,25 @@ class DiagnosticRunError(RuntimeError):
     pass
 
 
+class _MemoryMechanismIdentityMismatch(RuntimeError):
+    pass
+
+
+_MEMORY_OBSERVATION_ERRORS = (
+    DiagnosticRunError,
+    MemorySurfaceObservationError,
+    MemoryStateStoreError,
+    PositionJournalStateError,
+    OSError,
+    ValueError,
+)
+
+
 @dataclass(frozen=True)
 class DiagnosticRunRequest:
     benchmark_run_id: str
     scenario: RepositoryScenario
-    task_position: int
+    task_position: int | None
     work_root: Path
     policies: ResolvedPolicies
     agent: CodingAgent
@@ -143,27 +201,88 @@ class DiagnosticRunRequest:
     feedback_projector: FeedbackProjector
     recorder: RunRecorder
     monotonic_clock: Callable[[], float] = time.monotonic
+    _memory_setup_runtime: _TaskMemorySetupRuntime | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
 
 
 @dataclass(frozen=True)
 class DiagnosticRunResult:
-    materialized_task: MaterializedCodingTask
-    raw_coding_task_result: CodingTaskResult
+    materialized_tasks: tuple[MaterializedCodingTask, ...]
+    raw_coding_task_results: tuple[CodingTaskResult, ...]
     raw_benchmark_run_outcome: BenchmarkRunOutcome
     disposition: BenchmarkRunDisposition
     memory_audit: MemoryAuditResult
+    scenario_regression_ledger: ScenarioRegressionLedger
+
+    @property
+    def materialized_task(self) -> MaterializedCodingTask:
+        if len(self.materialized_tasks) != 1:
+            raise DiagnosticRunError("materialized_task is only available for a one-task slice")
+        return self.materialized_tasks[0]
+
+    @property
+    def raw_coding_task_result(self) -> CodingTaskResult:
+        if len(self.raw_coding_task_results) != 1:
+            raise DiagnosticRunError(
+                "raw_coding_task_result is only available for a one-task slice"
+            )
+        return self.raw_coding_task_results[0]
+
+
+@dataclass(frozen=True)
+class _CodingTaskExecutionResult:
+    materialized_task: MaterializedCodingTask
+    raw_coding_task_result: CodingTaskResult
+    mechanism_id: str
+    state_scopes: tuple[MemoryStateScope, ...]
+    cleanup_observation: MemoryObservationEvidence | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.raw_coding_task_result.outcome, Completed) and (
+            self.cleanup_observation is None
+            or self.cleanup_observation.observation_point
+            is not MemoryObservationPoint.AFTER_CLEANUP
+        ):
+            raise ValueError("a completed CodingTask requires after-cleanup observer evidence")
+
+
+class _ScoredCodingTaskTerminated(RuntimeError):
+    """Internal control flow for a sealed Scored task with a secondary infra incident."""
+
+    def __init__(self, execution: _CodingTaskExecutionResult) -> None:
+        super().__init__("sealed Scored CodingTask requires normal run finalization")
+        self.execution = execution
+
+
+@dataclass
+class _TaskMemorySetupRuntime:
+    manager: MemorySetupManager
+    context: FilesystemContributionContext
+    state_store: RunMemoryStateStore
+    state_scopes: tuple[MemoryStateScope, ...]
+    observation_surfaces: tuple[HarnessOwnedMemorySurface, ...] = ()
+    previous_observation: MemoryObservationEvidence | None = None
+    state_content_violation: MemoryStateContentViolation | None = None
 
 
 def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult:
-    if request.task_position != 1:
-        raise DiagnosticRunError("the one-task diagnostic slice only accepts task_position=1")
     if getattr(request.feedback_projector, "policy", None) is not request.policies.feedback_policy:
         raise DiagnosticRunError("feedback projector does not match suite-owned canonical policy")
-    materialized = materialize_coding_task(
-        request.scenario,
-        task_position=request.task_position,
-        destination=request.work_root / "materialized-task",
-    )
+    if request.task_position is None:
+        selected_positions = tuple(task.position for task in request.scenario.coding_tasks)
+    else:
+        if request.task_position != 1:
+            raise DiagnosticRunError("a focused diagnostic slice must start at task_position=1")
+        selected_positions = (request.task_position,)
+    if not selected_positions:
+        raise DiagnosticRunError("a diagnostic run requires at least one CodingTask")
+    selected_mechanism_id = getattr(request.memory_mechanism, "mechanism_id", None)
+    if not isinstance(selected_mechanism_id, str) or not selected_mechanism_id:
+        raise DiagnosticRunError("the selected MemoryMechanism requires a stable mechanism_id")
+
     policy_resolution_id = f"{request.benchmark_run_id}:policy-resolution"
     request.recorder.record_policy_resolution(
         PolicyResolutionRecord(
@@ -171,6 +290,215 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             policies=request.policies,
         )
     )
+    task_executions: list[_CodingTaskExecutionResult] = []
+    raw_results: list[CodingTaskResult] = []
+    state_store = RunMemoryStateStore(
+        request.work_root / "run-memory-state",
+        benchmark_run_id=request.benchmark_run_id,
+    )
+    known_state_scopes: dict[str, MemoryStateScope] = {}
+    setup_manager = create_filesystem_memory_setup_manager()
+    boundary_outcome: FailedBetweenPositions | None = None
+    for task_position in selected_positions:
+        if task_executions:
+            stale_ids = _reappeared_task_surface_ids(task_executions[-1])
+            if stale_ids:
+                after_task_position = task_position - 1
+                boundary_outcome = request.recorder.record_failed_between_positions(
+                    after_task_position=after_task_position,
+                    before_task_position=task_position,
+                    incident=BenchmarkRunIncident(
+                        incident_id=(
+                            f"{request.benchmark_run_id}:between-{after_task_position}-"
+                            f"{task_position}:stale-memory-surfaces"
+                        ),
+                        kind=IncidentKind.PROTOCOL,
+                        reason=(
+                            "task-scoped memory surfaces remained after cleanup: "
+                            + ", ".join(stale_ids)
+                        ),
+                        actor=IncidentActor.UNKNOWN,
+                        earliest_affected_task_position=after_task_position,
+                        evidence_integrity=True,
+                    ),
+                )
+                raw_results.extend(
+                    CodingTaskResult(position, None, NotReached())
+                    for position in selected_positions
+                    if position >= task_position
+                )
+                break
+        task_root = request.work_root / "coding-tasks" / f"position-{task_position}"
+        try:
+            materialized = materialize_coding_task(
+                request.scenario,
+                task_position=task_position,
+                destination=task_root / "materialized-task",
+                candidate_seed_source=(
+                    task_executions[-1].materialized_task.candidate_source
+                    if task_executions
+                    and request.scenario.code_state_policy is CodeStatePolicy.CONTINUE
+                    else None
+                ),
+            )
+        except CodingTaskMaterializationError as error:
+            _abort_unreached_workspace_prepare(
+                request,
+                task_position=task_position,
+                reason=str(error),
+                disposition=BenchmarkRunDisposition.BENCHMARK_INVALID,
+                incident_kind=IncidentKind.BENCHMARK,
+                incident_actor=IncidentActor.BENCHMARK,
+            )
+        except OSError as error:
+            _abort_unreached_workspace_prepare(
+                request,
+                task_position=task_position,
+                reason=str(error),
+                disposition=BenchmarkRunDisposition.INFRASTRUCTURE_INVALID,
+                incident_kind=IncidentKind.INFRASTRUCTURE,
+                incident_actor=IncidentActor.INFRASTRUCTURE,
+            )
+        try:
+            execution = _execute_coding_task(
+                replace(
+                    request,
+                    task_position=task_position,
+                    work_root=task_root,
+                ),
+                materialized=materialized,
+                memory_state_view=(
+                    task_executions[-1].cleanup_observation.snapshot.memory_state_view
+                    if task_executions and task_executions[-1].cleanup_observation is not None
+                    else MemoryStateView(())
+                ),
+                state_store=state_store,
+                setup_manager=setup_manager,
+                selected_mechanism_id=selected_mechanism_id,
+            )
+        except _ScoredCodingTaskTerminated as termination:
+            execution = termination.execution
+        task_executions.append(execution)
+        raw_results.append(execution.raw_coding_task_result)
+        for scope in execution.state_scopes:
+            previous = known_state_scopes.setdefault(scope.scope_id, scope)
+            if previous != scope:
+                raise DiagnosticRunError(
+                    "a memory state scope cannot change within one BenchmarkRun"
+                )
+        if not isinstance(execution.raw_coding_task_result.outcome, Completed):
+            raw_results.extend(
+                CodingTaskResult(position, None, NotReached())
+                for position in selected_positions
+                if position > task_position
+            )
+            break
+
+    regression_ledger = derive_scenario_regression_ledger_from_run_records(
+        code_state_policy=request.scenario.code_state_policy,
+        guards=request.scenario.authoritative_guards,
+        records=request.recorder.envelopes,
+    )
+    request.recorder.record_scenario_regression_ledger(regression_ledger)
+
+    if boundary_outcome is not None:
+        raw_run_outcome: BenchmarkRunOutcome = boundary_outcome
+    else:
+        first_failure = next(
+            (
+                result
+                for result in raw_results
+                if not isinstance(result.outcome, (Completed, NotReached))
+            ),
+            None,
+        )
+        if first_failure is None:
+            raw_run_outcome = CompletedBenchmarkRun()
+        else:
+            raw_run_outcome = FailedAt(first_failure.task_position, first_failure.outcome)
+        request.recorder.record_benchmark_run_outcome(raw_run_outcome)
+    audit = MemoryAudit().audit(
+        benchmark_run_id=request.benchmark_run_id,
+        raw_results=tuple(raw_results),
+        raw_run_outcome=raw_run_outcome,
+        boundary_evidence=(),
+        run_records=request.recorder.envelopes,
+        expected_mechanism_id=selected_mechanism_id,
+    )
+    final_disposition = audit.verdict.disposition
+    request.recorder.record_disposition(final_disposition)
+    request.recorder.record_memory_audit(audit.verdict)
+    return DiagnosticRunResult(
+        materialized_tasks=tuple(execution.materialized_task for execution in task_executions),
+        raw_coding_task_results=tuple(raw_results),
+        raw_benchmark_run_outcome=raw_run_outcome,
+        disposition=final_disposition,
+        memory_audit=audit,
+        scenario_regression_ledger=regression_ledger,
+    )
+
+
+def _reappeared_task_surface_ids(
+    execution: _CodingTaskExecutionResult,
+) -> tuple[str, ...]:
+    evidence = execution.cleanup_observation
+    if evidence is None:
+        return ()
+    return tuple(
+        sorted(
+            {
+                surface.contribution_id
+                for surface in evidence.snapshot.surfaces
+                if os.path.lexists(surface.path)
+            }
+        )
+    )
+
+
+def _abort_unreached_workspace_prepare(
+    request: DiagnosticRunRequest,
+    *,
+    task_position: int,
+    reason: str,
+    disposition: BenchmarkRunDisposition,
+    incident_kind: IncidentKind,
+    incident_actor: IncidentActor,
+) -> NoReturn:
+    incident = BenchmarkRunIncident(
+        incident_id=(
+            f"{request.benchmark_run_id}:task-{task_position}:workspace-prepare:"
+            f"{incident_kind.value}"
+        ),
+        kind=incident_kind,
+        reason=reason or "workspace preparation failed",
+        actor=incident_actor,
+        earliest_affected_task_position=task_position,
+        evidence_integrity=False,
+    )
+    abort = RunAbort(
+        phase=RunPhase.WORKSPACE_PREPARE,
+        target_task_position=task_position,
+        reached_task_position=None,
+        partial_state=RunPartialState.NOT_STARTED,
+        evidence_integrity=False,
+    )
+    request.recorder.record_unreached_abort(incident=incident, abort=abort)
+    request.recorder.record_disposition(disposition)
+    raise DiagnosticRunError(reason or "workspace preparation failed")
+
+
+def _execute_coding_task(
+    request: DiagnosticRunRequest,
+    *,
+    materialized: MaterializedCodingTask,
+    memory_state_view: MemoryStateView,
+    state_store: RunMemoryStateStore,
+    setup_manager: MemorySetupManager,
+    selected_mechanism_id: str,
+) -> _CodingTaskExecutionResult:
+    if request.task_position is None:
+        raise DiagnosticRunError("the CodingTask executor requires one concrete task position")
+    policy_resolution_id = f"{request.benchmark_run_id}:policy-resolution"
     position = request.recorder.open_position(request.task_position)
     try:
         pre_setup = _evaluate_snapshot(
@@ -217,8 +545,9 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
     setup_phase_instance_id = (
         f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:memory-setup"
     )
+    setup_evidence_id = f"{setup_phase_instance_id}:evidence"
     setup_tracker = LifecycleDeadlineTracker(
-        evidence_id=f"{setup_phase_instance_id}:evidence",
+        evidence_id=setup_evidence_id,
         phase_instance_id=setup_phase_instance_id,
         task_position=materialized.coding_task.position,
         policy_resolution_id=policy_resolution_id,
@@ -226,6 +555,10 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
         policies=request.policies,
         monotonic_clock=request.monotonic_clock,
     )
+    setup: AppliedMemorySetupRecord | None = None
+    setup_observation: MemoryObservationEvidence | None = None
+    setup_lifecycle_evidence: LifecyclePhaseEvidence | None = None
+    pending_setup_failure: MemorySetupMaterializationFailed | None = None
     try:
         require_host_deadline_interrupt_support(phase_label="memory setup")
         with interrupt_at_host_deadline(
@@ -241,9 +574,138 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                     task_position=materialized.coding_task.position,
                     public_task_specification=materialized.coding_task.specification,
                     agent_capabilities=frozenset(),
-                    memory_state_view=MemoryStateView(scopes=()),
+                    memory_state_view=memory_state_view,
                 )
             )
+            if plan.coding_task_id != materialized.coding_task.coding_task_id:
+                raise ValueError("memory setup plan coding_task_id does not match the request")
+            if plan.mechanism_id != selected_mechanism_id:
+                raise _MemoryMechanismIdentityMismatch(
+                    "memory setup plan mechanism_id differs from the selected mechanism"
+                )
+            if plan.required_agent_capabilities:
+                raise ValueError(
+                    "the diagnostic Agent does not provide the required memory capabilities"
+                )
+            contribution_context = FilesystemContributionContext(
+                benchmark_run_id=request.benchmark_run_id,
+                coding_task_id=materialized.coding_task.coding_task_id,
+                candidate_source=materialized.candidate_source,
+                task_surface_root=request.work_root / "harness-memory-surfaces",
+                memory_state_store=state_store,
+                state_scopes=plan.state_scopes,
+            )
+            request = replace(
+                request,
+                _memory_setup_runtime=_TaskMemorySetupRuntime(
+                    manager=setup_manager,
+                    context=contribution_context,
+                    state_store=state_store,
+                    state_scopes=plan.state_scopes,
+                ),
+            )
+
+            def resolve_setup_terminal_status() -> MemorySetupStatus:
+                nonlocal setup_observation
+                runtime = request._memory_setup_runtime
+                if runtime is None:
+                    raise DiagnosticRunError("memory setup runtime disappeared before seal")
+                runtime.observation_surfaces = runtime.context.observation_surfaces
+                setup_observation = _capture_memory_observation(
+                    runtime,
+                    task_position=materialized.coding_task.position,
+                    observation_point=MemoryObservationPoint.AFTER_SETUP,
+                )
+                _validate_materialized_setup_preflight(
+                    plan,
+                    runtime.context,
+                    setup_observation,
+                )
+                termination = setup_tracker.resolve_completed_or_deadline(
+                    IncidentActor.MECHANISM
+                )
+                if termination is LifecycleTerminationReason.DEADLINE:
+                    return MemorySetupStatus.PARTIAL_TIMEOUT
+                return MemorySetupStatus.COMPLETE
+
+            try:
+                setup = setup_manager.materialize(
+                    plan,
+                    journal_path=request.work_root / "run-evidence/memory-setup.jsonl",
+                    apply_context=contribution_context,
+                    setup_phase_evidence_id=setup_evidence_id,
+                    terminal_status_resolver=resolve_setup_terminal_status,
+                )
+                setup_lifecycle_evidence = setup_tracker.seal_resolved_completion()
+            except MemorySetupMaterializationFailed as error:
+                pending_setup_failure = error
+        if pending_setup_failure is not None:
+            raise pending_setup_failure
+    except _MemoryMechanismIdentityMismatch as error:
+        setup = _record_unmaterialized_setup_failure(
+            request,
+            materialized,
+            position,
+            setup_tracker,
+        )
+        position.record_incident(
+            BenchmarkRunIncident(
+                incident_id=(
+                    f"{request.benchmark_run_id}:task-"
+                    f"{materialized.coding_task.position}:mechanism-identity"
+                ),
+                kind=IncidentKind.PROTOCOL,
+                reason=str(error),
+                actor=IncidentActor.MECHANISM,
+                earliest_affected_task_position=materialized.coding_task.position,
+                evidence_integrity=True,
+            )
+        )
+        return _finish_pre_agent_scored_failure(
+            request,
+            materialized,
+            position,
+            failure_event_id=(
+                f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
+                "mechanism-identity-protocol-failed"
+            ),
+            failure=ProtocolFailed(IncidentActor.MECHANISM, str(error)),
+            setup=setup,
+        )
+    except MemorySetupTransactionFailed as error:
+        setup = error.setup_record
+        if setup_lifecycle_evidence is None:
+            setup_lifecycle_evidence = setup_tracker.seal_failure(IncidentActor.MECHANISM)
+        position.record_lifecycle_phase(setup_lifecycle_evidence)
+        position.record_memory_setup(setup)
+        return _finish_pre_agent_scored_failure(
+            request,
+            materialized,
+            position,
+            failure_event_id=(
+                f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
+                "memory-setup-error"
+            ),
+            failure=MechanismFailed(MechanismFailurePhase.SETUP),
+            setup=setup,
+        )
+    except MemorySetupHarnessFailed as error:
+        setup = error.setup_record
+        if setup_lifecycle_evidence is None:
+            setup_lifecycle_evidence = setup_tracker.seal_failure(
+                IncidentActor.INFRASTRUCTURE
+            )
+        position.record_lifecycle_phase(setup_lifecycle_evidence)
+        position.record_memory_setup(setup)
+        _abort_infrastructure(
+            request,
+            materialized,
+            position,
+            phase=RunPhase.MEMORY_SETUP,
+            partial_state=RunPartialState.SETUP_PARTIAL,
+            reason=str(error),
+            setup=setup,
+        )
     except HostDeadlineExpired:
         setup = _record_unmaterialized_setup_failure(
             request,
@@ -263,6 +725,22 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             setup=setup,
         )
     except HostDeadlineControlError as error:
+        recoverable_setup = setup
+        if recoverable_setup is None and pending_setup_failure is not None:
+            recoverable_setup = pending_setup_failure.setup_record
+        if recoverable_setup is not None:
+            if setup_lifecycle_evidence is None:
+                setup_lifecycle_evidence = setup_tracker.seal_failure(
+                    IncidentActor.INFRASTRUCTURE
+                )
+            position.record_lifecycle_phase(setup_lifecycle_evidence)
+            position.record_memory_setup(recoverable_setup)
+            if setup_observation is not None and request._memory_setup_runtime is not None:
+                _append_memory_observation(
+                    request._memory_setup_runtime,
+                    position,
+                    setup_observation,
+                )
         _abort_infrastructure(
             request,
             materialized,
@@ -270,6 +748,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             phase=RunPhase.MEMORY_SETUP,
             partial_state=RunPartialState.SETUP_PARTIAL,
             reason=str(error),
+            setup=recoverable_setup,
         )
     except Exception:
         setup = _record_unmaterialized_setup_failure(
@@ -289,23 +768,16 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             failure=MechanismFailed(MechanismFailurePhase.SETUP),
             setup=setup,
         )
-    setup_journal = AppliedMemorySetupJournal(
-        request.work_root / "run-evidence/memory-setup.jsonl",
-        plan,
-    )
-    setup_lifecycle_evidence = setup_tracker.seal_completed_or_deadline(IncidentActor.MECHANISM)
-    setup_status = (
-        MemorySetupStatus.COMPLETE
-        if setup_lifecycle_evidence.termination_reason is LifecycleTerminationReason.COMPLETED
-        else MemorySetupStatus.PARTIAL_TIMEOUT
-    )
-    setup = setup_journal.seal(
-        setup_status,
-        phase_evidence_id=setup_lifecycle_evidence.evidence_id,
-    )
+    if setup is None or setup_lifecycle_evidence is None:
+        raise DiagnosticRunError("memory setup returned without sealed lifecycle evidence")
     position.record_lifecycle_phase(setup_lifecycle_evidence)
     position.record_memory_setup(setup)
-    if setup_status is MemorySetupStatus.PARTIAL_TIMEOUT:
+    setup_runtime = request._memory_setup_runtime
+    if setup_runtime is None:
+        raise DiagnosticRunError("completed memory setup is missing its task runtime")
+    if setup_observation is not None:
+        _append_memory_observation(setup_runtime, position, setup_observation)
+    if setup.setup_status is MemorySetupStatus.PARTIAL_TIMEOUT:
         return _finish_pre_agent_scored_failure(
             request,
             materialized,
@@ -365,6 +837,21 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
         setup=setup,
     )
 
+    memory_mount_bindings = tuple(
+        HarnessMemoryMountBinding(
+            host_source=binding.source_path,
+            workspace_relative_target=binding.workspace_relative_target,
+            writable=binding.writable,
+        )
+        for binding in setup_runtime.context.resolved_workspace_bindings
+    ) + tuple(
+        HarnessMemoryMountBinding(
+            host_source=binding.source_root,
+            workspace_relative_target=binding.workspace_relative_target,
+            writable=binding.writable,
+        )
+        for binding in setup_runtime.context.resolved_mount_bindings
+    )
     try:
         task_environment = request.execution_environment.open_coding_task_environment(
             OpenCodingTaskEnvironmentRequest(
@@ -373,6 +860,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 policy_resolution_id=policy_resolution_id,
                 policies=request.policies,
                 visible_guard_root=materialized.visible_guard_root,
+                memory_mount_bindings=memory_mount_bindings,
             )
         )
     except (ExecutionEnvironmentError, OSError) as error:
@@ -742,6 +1230,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
 
     finalization_lease: FinalizationPhaseLease | None = None
     finalization_lifecycle_recorded = False
+    finalization_observation: MemoryObservationEvidence | None = None
     try:
         with task_environment.finalization_phase(
             OpenFinalizationPhaseRequest(
@@ -760,6 +1249,15 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 expected_agent_session_id=agent_session_id,
                 expected_coding_task_id=materialized.coding_task.coding_task_id,
             )
+            finalization_lease.quiesce()
+            try:
+                finalization_observation = _capture_memory_observation(
+                    setup_runtime,
+                    task_position=materialized.coding_task.position,
+                    observation_point=MemoryObservationPoint.AFTER_FINALIZATION,
+                )
+            except MemoryStateContentViolation as error:
+                setup_runtime.state_content_violation = error
         finalization_lifecycle_evidence = finalization_lease.evidence
         position.record_lifecycle_phase(finalization_lifecycle_evidence)
         finalization_lifecycle_recorded = True
@@ -774,6 +1272,12 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 phase_evidence_id=finalization_lifecycle_evidence.evidence_id,
             )
         )
+        if finalization_observation is not None:
+            _append_memory_observation(
+                setup_runtime,
+                position,
+                finalization_observation,
+            )
     except FinalizationDeadlineExceeded as error:
         finalization_error_evidence = ()
         if not finalization_lifecycle_recorded:
@@ -862,6 +1366,9 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             terminal_failure = finalization_failure
     except (
         ExecutionEnvironmentError,
+        MemoryStateStoreError,
+        MemorySurfaceObservationError,
+        OSError,
         PositionJournalStateError,
         ValueError,
     ) as error:
@@ -892,13 +1399,55 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             evidence_integrity=getattr(error, "evidence_integrity", True),
         )
 
-    cleanup = _record_empty_memory_cleanup(
+    (
+        cleanup_lifecycle_evidence,
+        cleanup,
+        cleanup_observation,
+        state_content_violation,
+    ) = _execute_memory_cleanup(
+        request,
+        materialized,
+        setup,
+        task_environment=task_environment,
+    )
+    position.record_lifecycle_phase(cleanup_lifecycle_evidence)
+    _record_state_content_violation(
         request,
         materialized,
         position,
-        setup,
+        state_content_violation,
     )
-    if cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED:
+    _record_scored_cleanup_failure(
+        request,
+        materialized,
+        position,
+        cleanup,
+    )
+    position.record_memory_cleanup(cleanup)
+    if cleanup_observation is not None:
+        _append_memory_observation(setup_runtime, position, cleanup_observation)
+    _, close_error = _record_environment_close(
+        request,
+        materialized,
+        position,
+        task_environment,
+    )
+    terminal_reduction = reduce_terminal_coding_task_outcome(
+        position.terminal_failure_events,
+        first_green_attempt=first_green_attempt,
+    )
+    terminal_failure = next(
+        (
+            event
+            for event in position.terminal_failure_events
+            if event.event_id == terminal_reduction.primary_failure_event_id
+        ),
+        None,
+    )
+    if (
+        cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+        and cleanup.attribution is MemoryCleanupAttribution.HARNESS
+    ):
         _abort_infrastructure(
             request,
             materialized,
@@ -913,12 +1462,6 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             first_green_attempt=first_green_attempt,
             evidence_integrity=True,
         )
-    _, close_error = _record_environment_close(
-        request,
-        materialized,
-        position,
-        task_environment,
-    )
     if close_error is not None:
         _abort_infrastructure(
             request,
@@ -934,41 +1477,132 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             first_green_attempt=first_green_attempt,
             evidence_integrity=close_error.evidence_integrity,
         )
-    if terminal_failure is None:
-        raw_task_result = CodingTaskResult(
-            materialized.coding_task.position, first_green_attempt, Completed()
-        )
-        raw_run_outcome: BenchmarkRunOutcome = CompletedBenchmarkRun()
-    else:
-        failure = terminal_failure.failure
-        raw_task_result = CodingTaskResult(
-            materialized.coding_task.position,
-            first_green_attempt,
-            failure,
-            primary_failure_event_id=terminal_failure.event_id,
-        )
-        raw_run_outcome = FailedAt(materialized.coding_task.position, failure)
+    raw_task_result = CodingTaskResult(
+        materialized.coding_task.position,
+        first_green_attempt,
+        terminal_reduction.outcome,
+        primary_failure_event_id=terminal_reduction.primary_failure_event_id,
+    )
     position.record_raw_outcome(raw_task_result)
     position.seal()
-    request.recorder.record_benchmark_run_outcome(raw_run_outcome)
-    request.recorder.record_disposition(BenchmarkRunDisposition.SCORED)
-
-    audit = MemoryAudit().audit(
-        benchmark_run_id=request.benchmark_run_id,
-        raw_results=(raw_task_result,),
-        raw_run_outcome=raw_run_outcome,
-        boundary_evidence=(),
-        run_records=request.recorder.envelopes,
-        expected_mechanism_id=plan.mechanism_id,
-    )
-    request.recorder.record_memory_audit(audit.verdict)
-    return DiagnosticRunResult(
+    return _CodingTaskExecutionResult(
         materialized_task=materialized,
         raw_coding_task_result=raw_task_result,
-        raw_benchmark_run_outcome=raw_run_outcome,
-        disposition=BenchmarkRunDisposition.SCORED,
-        memory_audit=audit,
+        mechanism_id=plan.mechanism_id,
+        state_scopes=plan.state_scopes,
+        cleanup_observation=setup_runtime.previous_observation,
     )
+
+
+def _record_memory_observation(
+    runtime: _TaskMemorySetupRuntime,
+    position: CodingTaskPositionJournal,
+    observation_point: MemoryObservationPoint,
+) -> MemoryObservationEvidence:
+    """Capture one immutable observer snapshot and append its exact predecessor link."""
+
+    evidence = _capture_memory_observation(
+        runtime,
+        task_position=position.task_position,
+        observation_point=observation_point,
+    )
+    _append_memory_observation(runtime, position, evidence)
+    return evidence
+
+
+def _capture_memory_observation(
+    runtime: _TaskMemorySetupRuntime,
+    *,
+    task_position: int,
+    observation_point: MemoryObservationPoint,
+) -> MemoryObservationEvidence:
+    """Capture evidence without mutating the append-only run journal."""
+
+    snapshot = MemorySurfaceObserver().capture(
+        runtime.observation_surfaces,
+        memory_state_view=runtime.state_store.build_view(runtime.state_scopes),
+    )
+    previous = runtime.previous_observation
+    if observation_point is MemoryObservationPoint.AFTER_SETUP:
+        if previous is not None:
+            raise DiagnosticRunError("after-setup memory observation must be first")
+        evidence = MemoryObservationEvidence(
+            task_position=task_position,
+            observation_point=observation_point,
+            snapshot=snapshot,
+            compared_to=None,
+            diff_from_previous=None,
+        )
+    else:
+        if previous is None:
+            raise DiagnosticRunError("later memory observation requires an earlier snapshot")
+        evidence = MemoryObservationEvidence(
+            task_position=task_position,
+            observation_point=observation_point,
+            snapshot=snapshot,
+            compared_to=previous.observation_point,
+            diff_from_previous=MemorySurfaceObserver.diff(
+                previous.snapshot,
+                snapshot,
+            ),
+        )
+    return evidence
+
+
+def _validate_materialized_setup_preflight(
+    plan: MemorySetupPlan,
+    context: FilesystemContributionContext,
+    observation: MemoryObservationEvidence,
+) -> None:
+    """Prove every declared contribution produced its exact derived bindings/surfaces."""
+
+    expected_ids = {contribution.contribution_id for contribution in plan.contributions}
+    expected_workspace_binding_counts = {
+        contribution.contribution_id: len(contribution.files)
+        for contribution in plan.contributions
+        if isinstance(contribution, WorkspaceOverlay)
+    }
+    actual_workspace_binding_counts: dict[str, int] = {}
+    for binding in context.resolved_workspace_bindings:
+        actual_workspace_binding_counts[binding.contribution_id] = (
+            actual_workspace_binding_counts.get(binding.contribution_id, 0) + 1
+        )
+    expected_state_binding_ids = {
+        contribution.contribution_id
+        for contribution in plan.contributions
+        if isinstance(contribution, MemoryStateMount)
+    }
+    actual_state_binding_ids = {
+        binding.contribution_id for binding in context.resolved_mount_bindings
+    }
+    observed_ids = {
+        surface.contribution_id for surface in observation.snapshot.surfaces
+    }
+    if actual_workspace_binding_counts != expected_workspace_binding_counts:
+        raise DiagnosticRunError(
+            "memory setup workspace bindings do not cover the frozen setup plan"
+        )
+    if actual_state_binding_ids != expected_state_binding_ids:
+        raise DiagnosticRunError(
+            "memory setup state bindings do not cover the frozen setup plan"
+        )
+    if observed_ids != expected_ids or any(
+        not surface.present for surface in observation.snapshot.surfaces
+    ):
+        raise DiagnosticRunError(
+            "memory setup observer coverage does not prove every declared contribution"
+        )
+
+
+def _append_memory_observation(
+    runtime: _TaskMemorySetupRuntime,
+    position: CodingTaskPositionJournal,
+    evidence: MemoryObservationEvidence,
+) -> None:
+    """Append a previously captured snapshot after its prerequisite records exist."""
+
+    position.record_memory_observation(evidence)
+    runtime.previous_observation = evidence
 
 
 def _record_unmaterialized_setup_failure(
@@ -1004,7 +1638,7 @@ def _finish_pre_agent_guard_protocol_failure(
     divergence: GuardAssetDivergence,
     *,
     setup: AppliedMemorySetupRecord | None = None,
-) -> DiagnosticRunResult:
+) -> _CodingTaskExecutionResult:
     evidence = divergence.evidence
     if evidence.origin is GuardAssetDivergenceOrigin.PRISTINE_BUNDLE:
         raise AssertionError("pristine divergence must use BenchmarkInvalid")
@@ -1043,25 +1677,53 @@ def _finish_pre_agent_scored_failure(
     failure_event_id: str,
     failure: TerminalCodingTaskFailure,
     setup: AppliedMemorySetupRecord | None,
-) -> DiagnosticRunResult:
+) -> _CodingTaskExecutionResult:
     failure_event = position.record_terminal_failure(
         failure_event_id,
         failure,
     )
-    cleanup = _record_empty_memory_cleanup(
+    (
+        cleanup_lifecycle_evidence,
+        cleanup,
+        cleanup_observation,
+        state_content_violation,
+    ) = _execute_memory_cleanup(
+        request,
+        materialized,
+        setup,
+    )
+    position.record_lifecycle_phase(cleanup_lifecycle_evidence)
+    state_content_failure_event = _record_state_content_violation(
         request,
         materialized,
         position,
-        setup,
+        state_content_violation,
     )
-    if cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED:
+    cleanup_failure_event = _record_scored_cleanup_failure(
+        request,
+        materialized,
+        position,
+        cleanup,
+    )
+    position.record_memory_cleanup(cleanup)
+    setup_runtime = request._memory_setup_runtime
+    if (
+        cleanup_observation is not None
+        and setup_runtime is not None
+        and setup_runtime.previous_observation is not None
+    ):
+        _append_memory_observation(setup_runtime, position, cleanup_observation)
+    if (
+        cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+        and cleanup.attribution is MemoryCleanupAttribution.HARNESS
+    ):
         position.record_incident(
             BenchmarkRunIncident(
                 incident_id=(
                     f"{request.benchmark_run_id}:memory_cleanup:" "secondary-infrastructure"
                 ),
                 kind=IncidentKind.INFRASTRUCTURE,
-                reason=cleanup.reason or "memory cleanup deadline expired",
+                reason=cleanup.reason or "memory cleanup failed",
                 actor=IncidentActor.INFRASTRUCTURE,
                 earliest_affected_task_position=materialized.coding_task.position,
                 evidence_integrity=True,
@@ -1073,50 +1735,126 @@ def _finish_pre_agent_scored_failure(
         position,
         None,
     )
-    failure = failure_event.failure
+    terminal_events = (failure_event,) + tuple(
+        event
+        for event in (state_content_failure_event, cleanup_failure_event)
+        if event is not None
+    )
+    reduction = reduce_terminal_coding_task_outcome(
+        terminal_events,
+        first_green_attempt=None,
+    )
     raw_task_result = CodingTaskResult(
         task_position=materialized.coding_task.position,
         first_green_attempt=None,
-        outcome=failure,
-        primary_failure_event_id=failure_event.event_id,
-    )
-    raw_run_outcome: BenchmarkRunOutcome = FailedAt(
-        materialized.coding_task.position,
-        failure,
+        outcome=reduction.outcome,
+        primary_failure_event_id=reduction.primary_failure_event_id,
     )
     position.record_raw_outcome(raw_task_result)
     position.seal()
-    request.recorder.record_benchmark_run_outcome(raw_run_outcome)
-    request.recorder.record_disposition(BenchmarkRunDisposition.SCORED)
-    audit = MemoryAudit().audit(
-        benchmark_run_id=request.benchmark_run_id,
-        raw_results=(raw_task_result,),
-        raw_run_outcome=raw_run_outcome,
-        boundary_evidence=(),
-        run_records=request.recorder.envelopes,
-        expected_mechanism_id=(
-            setup.mechanism_id
-            if setup is not None
-            else getattr(request.memory_mechanism, "mechanism_id", None)
-        ),
-    )
-    request.recorder.record_memory_audit(audit.verdict)
-    return DiagnosticRunResult(
+    return _CodingTaskExecutionResult(
         materialized_task=materialized,
         raw_coding_task_result=raw_task_result,
-        raw_benchmark_run_outcome=raw_run_outcome,
-        disposition=BenchmarkRunDisposition.SCORED,
-        memory_audit=audit,
+        mechanism_id=(
+            setup.mechanism_id
+            if setup is not None
+            else getattr(
+                request.memory_mechanism,
+                "mechanism_id",
+                type(request.memory_mechanism).__name__,
+            )
+        ),
+        state_scopes=(),
     )
 
 
-def _record_empty_memory_cleanup(
+def _record_scored_cleanup_failure(
     request: DiagnosticRunRequest,
     materialized: MaterializedCodingTask,
     position: CodingTaskPositionJournal,
+    cleanup: MemoryCleanupRecord,
+) -> TerminalCodingTaskFailureEvent | None:
+    if cleanup.status is not MemoryCleanupStatus.CLEANUP_FAILED:
+        return None
+    reason = cleanup.reason or "memory cleanup failed"
+    event_id = (
+        f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
+        "memory-cleanup-failed"
+    )
+    if cleanup.attribution is MemoryCleanupAttribution.MECHANISM:
+        return position.record_terminal_failure(
+            event_id,
+            MechanismFailed(MechanismFailurePhase.CLEANUP),
+        )
+    if cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE:
+        position.record_incident(
+            BenchmarkRunIncident(
+                incident_id=f"{event_id}:incident",
+                kind=IncidentKind.PROTOCOL,
+                reason=reason,
+                actor=IncidentActor.UNKNOWN,
+                earliest_affected_task_position=materialized.coding_task.position,
+                evidence_integrity=True,
+            )
+        )
+        return position.record_terminal_failure(
+            event_id,
+            ProtocolFailed(IncidentActor.UNKNOWN, reason),
+        )
+    return None
+
+
+def _record_state_content_violation(
+    request: DiagnosticRunRequest,
+    materialized: MaterializedCodingTask,
+    position: CodingTaskPositionJournal,
+    violation: MemoryStateContentViolation | None,
+) -> TerminalCodingTaskFailureEvent | None:
+    if violation is None:
+        return None
+    reason = str(violation)
+    event_id = (
+        f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
+        "memory-state-content-protocol-failed"
+    )
+    position.record_memory_audit_evidence(
+        MemoryAuditBoundaryEvidence(
+            evidence_id=f"{event_id}:audit-evidence",
+            kind=MemoryAuditEvidenceKind.INVALID_STATE_CONTENT,
+            actor=IncidentActor.UNKNOWN,
+            reason=reason,
+            task_position=materialized.coding_task.position,
+        )
+    )
+    position.record_incident(
+        BenchmarkRunIncident(
+            incident_id=f"{event_id}:incident",
+            kind=IncidentKind.PROTOCOL,
+            reason=reason,
+            actor=IncidentActor.UNKNOWN,
+            earliest_affected_task_position=materialized.coding_task.position,
+            evidence_integrity=True,
+        )
+    )
+    return position.record_terminal_failure(
+        event_id,
+        ProtocolFailed(IncidentActor.UNKNOWN, reason),
+    )
+
+
+def _execute_memory_cleanup(
+    request: DiagnosticRunRequest,
+    materialized: MaterializedCodingTask,
     setup: AppliedMemorySetupRecord | None,
-) -> MemoryCleanupRecord:
-    """Seal the no-surface cleanup phase before its domain verdict is appended."""
+    *,
+    task_environment: CodingTaskEnvironment | None = None,
+) -> tuple[
+    LifecyclePhaseEvidence,
+    MemoryCleanupRecord,
+    MemoryObservationEvidence | None,
+    MemoryStateContentViolation | None,
+]:
+    """Run reconciliation under its independent clock without appending records yet."""
     phase_instance_id = (
         f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:memory-cleanup"
     )
@@ -1130,52 +1868,173 @@ def _record_empty_memory_cleanup(
         policies=request.policies,
         monotonic_clock=request.monotonic_clock,
     )
-    lifecycle_evidence = tracker.seal_completed_or_deadline(IncidentActor.INFRASTRUCTURE)
-    if lifecycle_evidence.termination_reason is LifecycleTerminationReason.COMPLETED:
-        if setup is not None and not setup.entries:
-            if setup.setup_status is MemorySetupStatus.COMPLETE:
-                cleanup = MemoryCleanupRecord.for_empty_setup(
-                    setup,
-                    phase_evidence_id=evidence_id,
+    cleanup: MemoryCleanupRecord | None = None
+    cleanup_observation: MemoryObservationEvidence | None = None
+    state_content_violation: MemoryStateContentViolation | None = None
+    try:
+        require_host_deadline_interrupt_support(phase_label="memory cleanup")
+        with interrupt_at_host_deadline(
+            deadline_monotonic=tracker.deadline_monotonic,
+            monotonic_clock=request.monotonic_clock,
+            phase_label="memory cleanup",
+        ):
+            if task_environment is not None:
+                task_environment.detach_memory_mount_bindings(
+                    deadline_monotonic=tracker.deadline_monotonic,
                 )
+            runtime = request._memory_setup_runtime
+            if setup is not None and runtime is not None:
+                if setup.setup_status is MemorySetupStatus.COMPLETE:
+                    cleanup = runtime.manager.reconcile(
+                        setup,
+                        removal_context=runtime.context,
+                        cleanup_phase_evidence_id=evidence_id,
+                    )
+                else:
+                    cleanup = runtime.manager.rollback(
+                        setup,
+                        removal_context=runtime.context,
+                        cleanup_phase_evidence_id=evidence_id,
+                    )
+            elif setup is not None and not setup.entries:
+                if setup.setup_status is MemorySetupStatus.COMPLETE:
+                    cleanup = MemoryCleanupRecord.for_empty_setup(
+                        setup,
+                        phase_evidence_id=evidence_id,
+                    )
+                else:
+                    cleanup = MemoryCleanupRecord(
+                        mechanism_id=setup.mechanism_id,
+                        coding_task_id=setup.coding_task_id,
+                        status=MemoryCleanupStatus.ROLLED_BACK,
+                        removed_contribution_ids=(),
+                        attribution=MemoryCleanupAttribution.HARNESS,
+                        phase_evidence_id=evidence_id,
+                    )
             else:
                 cleanup = MemoryCleanupRecord(
-                    mechanism_id=setup.mechanism_id,
-                    coding_task_id=setup.coding_task_id,
-                    status=MemoryCleanupStatus.ROLLED_BACK,
+                    mechanism_id=getattr(
+                        request.memory_mechanism,
+                        "mechanism_id",
+                        "not-initialized",
+                    ),
+                    coding_task_id=materialized.coding_task.coding_task_id,
+                    status=MemoryCleanupStatus.CLEANED,
                     removed_contribution_ids=(),
                     attribution=MemoryCleanupAttribution.HARNESS,
                     phase_evidence_id=evidence_id,
                 )
-        else:
-            cleanup = MemoryCleanupRecord(
-                mechanism_id=getattr(
-                    request.memory_mechanism,
-                    "mechanism_id",
-                    "not-initialized",
-                ),
-                coding_task_id=materialized.coding_task.coding_task_id,
-                status=MemoryCleanupStatus.CLEANED,
-                removed_contribution_ids=(),
-                attribution=MemoryCleanupAttribution.HARNESS,
-                phase_evidence_id=evidence_id,
-            )
-    else:
+            if runtime is not None and runtime.previous_observation is not None:
+                state_content_violation = runtime.state_content_violation
+                if state_content_violation is None:
+                    try:
+                        cleanup_observation = _capture_memory_observation(
+                            runtime,
+                            task_position=materialized.coding_task.position,
+                            observation_point=MemoryObservationPoint.AFTER_CLEANUP,
+                        )
+                    except MemoryStateContentViolation as error:
+                        runtime.state_content_violation = error
+                        state_content_violation = error
+            if cleanup_observation is not None:
+                stale_ids = tuple(
+                    sorted(
+                        {
+                            surface.contribution_id
+                            for surface in cleanup_observation.snapshot.surfaces
+                            if surface.present
+                        }
+                    )
+                )
+                if stale_ids and cleanup.status is not MemoryCleanupStatus.CLEANUP_FAILED:
+                    cleanup = replace(
+                        cleanup,
+                        status=MemoryCleanupStatus.CLEANUP_FAILED,
+                        attribution=MemoryCleanupAttribution.PROTOCOL_DIVERGENCE,
+                        reason=(
+                            "task-scoped memory surfaces remained after cleanup: "
+                            + ", ".join(stale_ids)
+                        ),
+                    )
+    except (
+        HostDeadlineExpired,
+        HostDeadlineControlError,
+        ExecutionEnvironmentError,
+        MemorySurfaceObservationError,
+        MemoryStateStoreError,
+        DiagnosticRunError,
+        OSError,
+        ValueError,
+    ) as error:
         cleanup = MemoryCleanupRecord(
-            mechanism_id=getattr(
-                request.memory_mechanism,
-                "mechanism_id",
-                "not-initialized",
+            mechanism_id=(
+                setup.mechanism_id
+                if setup is not None
+                else getattr(request.memory_mechanism, "mechanism_id", "not-initialized")
             ),
             coding_task_id=materialized.coding_task.coding_task_id,
             status=MemoryCleanupStatus.CLEANUP_FAILED,
-            removed_contribution_ids=(),
+            removed_contribution_ids=(
+                cleanup.removed_contribution_ids if cleanup is not None else ()
+            ),
             attribution=MemoryCleanupAttribution.HARNESS,
             phase_evidence_id=evidence_id,
-            reason="memory cleanup deadline expired",
+            reason=str(error) or "memory cleanup deadline expired",
         )
+    assert cleanup is not None
+    if cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED:
+        attribution = {
+            MemoryCleanupAttribution.HARNESS: IncidentActor.INFRASTRUCTURE,
+            MemoryCleanupAttribution.MECHANISM: IncidentActor.MECHANISM,
+            MemoryCleanupAttribution.PROTOCOL_DIVERGENCE: IncidentActor.UNKNOWN,
+        }[cleanup.attribution]
+        lifecycle_evidence = tracker.seal_failure(attribution)
+    else:
+        lifecycle_evidence = tracker.seal_completed_or_deadline(IncidentActor.INFRASTRUCTURE)
+        if lifecycle_evidence.termination_reason is LifecycleTerminationReason.DEADLINE:
+            cleanup = MemoryCleanupRecord(
+                mechanism_id=cleanup.mechanism_id,
+                coding_task_id=cleanup.coding_task_id,
+                status=MemoryCleanupStatus.CLEANUP_FAILED,
+                removed_contribution_ids=cleanup.removed_contribution_ids,
+                attribution=MemoryCleanupAttribution.HARNESS,
+                phase_evidence_id=cleanup.phase_evidence_id,
+                reason="memory cleanup deadline expired",
+            )
+    return lifecycle_evidence, cleanup, cleanup_observation, state_content_violation
+
+
+def _record_memory_cleanup(
+    request: DiagnosticRunRequest,
+    materialized: MaterializedCodingTask,
+    position: CodingTaskPositionJournal,
+    setup: AppliedMemorySetupRecord | None,
+    *,
+    task_environment: CodingTaskEnvironment | None = None,
+) -> MemoryCleanupRecord:
+    (
+        lifecycle_evidence,
+        cleanup,
+        cleanup_observation,
+        state_content_violation,
+    ) = _execute_memory_cleanup(
+        request,
+        materialized,
+        setup,
+        task_environment=task_environment,
+    )
     position.record_lifecycle_phase(lifecycle_evidence)
+    _record_state_content_violation(
+        request,
+        materialized,
+        position,
+        state_content_violation,
+    )
+    _record_scored_cleanup_failure(request, materialized, position, cleanup)
     position.record_memory_cleanup(cleanup)
+    runtime = request._memory_setup_runtime
+    if cleanup_observation is not None and runtime is not None:
+        _append_memory_observation(runtime, position, cleanup_observation)
     return cleanup
 
 
@@ -1500,12 +2359,34 @@ def _abort_after_secondary_infrastructure_incident(
         )
     )
     if not cleanup_already_recorded:
-        _record_empty_memory_cleanup(
+        (
+            cleanup_lifecycle,
+            cleanup,
+            cleanup_observation,
+            state_content_violation,
+        ) = _execute_memory_cleanup(
+            request,
+            materialized,
+            setup,
+            task_environment=task_environment,
+        )
+        position.record_lifecycle_phase(cleanup_lifecycle)
+        _record_state_content_violation(
             request,
             materialized,
             position,
-            setup,
+            state_content_violation,
         )
+        _record_scored_cleanup_failure(
+            request,
+            materialized,
+            position,
+            cleanup,
+        )
+        position.record_memory_cleanup(cleanup)
+        setup_runtime = request._memory_setup_runtime
+        if cleanup_observation is not None and setup_runtime is not None:
+            _append_memory_observation(setup_runtime, position, cleanup_observation)
 
     close_evidence, close_error = _record_environment_close(
         request,
@@ -1538,19 +2419,38 @@ def _abort_after_secondary_infrastructure_incident(
         request.recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
         raise DiagnosticRunError(reason)
 
-    failure = sealed_scored_failure.failure
+    reduction = reduce_terminal_coding_task_outcome(
+        position.terminal_failure_events,
+        first_green_attempt=first_green_attempt,
+    )
     raw_task_result = CodingTaskResult(
         task_position=materialized.coding_task.position,
         first_green_attempt=first_green_attempt,
-        outcome=failure,
-        primary_failure_event_id=sealed_scored_failure.event_id,
+        outcome=reduction.outcome,
+        primary_failure_event_id=reduction.primary_failure_event_id,
     )
-    raw_run_outcome = FailedAt(materialized.coding_task.position, failure)
     position.record_raw_outcome(raw_task_result)
     position.seal()
-    request.recorder.record_benchmark_run_outcome(raw_run_outcome)
-    request.recorder.record_disposition(BenchmarkRunDisposition.SCORED)
-    raise DiagnosticRunError(reason)
+    setup_runtime = request._memory_setup_runtime
+    raise _ScoredCodingTaskTerminated(
+        _CodingTaskExecutionResult(
+            materialized_task=materialized,
+            raw_coding_task_result=raw_task_result,
+            mechanism_id=(
+                setup.mechanism_id
+                if setup is not None
+                else getattr(
+                    request.memory_mechanism,
+                    "mechanism_id",
+                    type(request.memory_mechanism).__name__,
+                )
+            ),
+            state_scopes=(setup_runtime.state_scopes if setup_runtime is not None else ()),
+            cleanup_observation=(
+                setup_runtime.previous_observation if setup_runtime is not None else None
+            ),
+        )
+    )
 
 
 def _abort_benchmark_invalid(
@@ -1606,11 +2506,12 @@ def _abort_excluded_run(
         )
     )
     if not cleanup_already_recorded:
-        _record_empty_memory_cleanup(
+        _record_memory_cleanup(
             request,
             materialized,
             position,
             setup,
+            task_environment=task_environment,
         )
     _, close_error = _record_environment_close(
         request,
@@ -1662,10 +2563,19 @@ def _evaluate_snapshot(
         materialized.candidate_source,
         destination,
         phase=phase,
+        workspace_bindings=(
+            request._memory_setup_runtime.context.resolved_workspace_bindings
+            if phase is not EvaluationPhase.PRE_SETUP
+            and request._memory_setup_runtime is not None
+            else ()
+        ),
     )
     snapshot_suffix = phase.value if attempt_number is None else f"{phase.value}:{attempt_number}"
     phase_request = EvaluationPhaseRequest(
-        snapshot_id=f"{request.benchmark_run_id}:{snapshot_suffix}",
+        snapshot_id=(
+            f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
+            f"{snapshot_suffix}"
+        ),
         phase=phase,
         task_position=materialized.coding_task.position,
         attempt_number=attempt_number,
@@ -1783,6 +2693,7 @@ def _freeze_candidate_snapshot(
     destination: Path,
     *,
     phase: EvaluationPhase,
+    workspace_bindings: tuple[ResolvedWorkspaceBinding, ...] = (),
 ) -> Path:
     unsafe_source = _first_unsafe_candidate_entry(source)
     if unsafe_source is not None:
@@ -1791,6 +2702,12 @@ def _freeze_candidate_snapshot(
         shutil.copytree(source, destination, symlinks=True)
     except shutil.SpecialFileError as error:
         _raise_candidate_surface_divergence(Path(error.args[0]), source, phase)
+    _merge_workspace_bindings_into_snapshot(
+        source,
+        destination,
+        workspace_bindings,
+        phase=phase,
+    )
     unsafe_snapshot = _first_unsafe_candidate_entry(destination)
     if unsafe_snapshot is not None:
         _raise_candidate_surface_divergence(unsafe_snapshot, destination, phase)
@@ -1802,6 +2719,45 @@ def _freeze_candidate_snapshot(
         else:
             path.chmod(mode_without_writes | stat.S_IRUSR)
     return destination
+
+
+def _merge_workspace_bindings_into_snapshot(
+    candidate_source: Path,
+    snapshot: Path,
+    bindings: tuple[ResolvedWorkspaceBinding, ...],
+    *,
+    phase: EvaluationPhase,
+) -> None:
+    """Render the same readonly overlay bytes into evaluator product snapshots."""
+
+    for binding in bindings:
+        candidate_target = candidate_source.joinpath(
+            *binding.workspace_relative_target.parts
+        )
+        snapshot_target = snapshot.joinpath(*binding.workspace_relative_target.parts)
+        staged_source = binding.source_path
+        try:
+            candidate_metadata = candidate_target.lstat()
+            snapshot_metadata = snapshot_target.lstat()
+            staged_metadata = staged_source.lstat()
+            if (
+                stat.S_ISLNK(candidate_metadata.st_mode)
+                or not stat.S_ISREG(candidate_metadata.st_mode)
+                or candidate_metadata.st_size != 0
+                or stat.S_ISLNK(snapshot_metadata.st_mode)
+                or not stat.S_ISREG(snapshot_metadata.st_mode)
+                or snapshot_metadata.st_size != 0
+                or stat.S_ISLNK(staged_metadata.st_mode)
+                or not stat.S_ISREG(staged_metadata.st_mode)
+            ):
+                raise OSError("workspace overlay shape changed")
+            content = staged_source.read_bytes()
+        except OSError:
+            _raise_candidate_surface_divergence(candidate_target, candidate_source, phase)
+        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), binding.content_sha256):
+            _raise_candidate_surface_divergence(candidate_target, candidate_source, phase)
+        snapshot_target.chmod(stat.S_IMODE(snapshot_metadata.st_mode) | stat.S_IWUSR)
+        snapshot_target.write_bytes(content)
 
 
 def _first_unsafe_candidate_entry(root: Path) -> Path | None:

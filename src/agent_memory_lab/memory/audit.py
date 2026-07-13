@@ -11,7 +11,16 @@ from agent_memory_lab.models.audit import (
     MemoryAuditVerdict,
 )
 from agent_memory_lab.models.execution import FinalizationEvidence
+from agent_memory_lab.models.lifecycle import (
+    DeadlinePolicyField,
+    LifecyclePhaseEvidence,
+    LifecycleTerminationReason,
+)
 from agent_memory_lab.models.memory import AppliedMemorySetupRecord
+from agent_memory_lab.models.memory_observation import (
+    MemoryObservationEvidence,
+    MemoryObservationPoint,
+)
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
@@ -55,9 +64,18 @@ class MemoryAudit:
     ) -> MemoryAuditResult:
         if not benchmark_run_id:
             raise ValueError("benchmark_run_id must not be empty")
-        record_problem = self._record_problem(
-            run_records, expected_mechanism_id=expected_mechanism_id
-        )
+        incidents_by_id = dict(incidents or {})
+        for envelope in run_records:
+            payload = envelope.payload
+            if not isinstance(payload, BenchmarkRunIncident):
+                continue
+            existing = incidents_by_id.get(payload.incident_id)
+            if existing is not None and existing != payload:
+                raise ValueError(
+                    f"conflicting BenchmarkRunIncident id: {payload.incident_id}"
+                )
+            incidents_by_id[payload.incident_id] = payload
+        record_problem = self._record_problem(run_records)
         if record_problem is not None:
             verdict = MemoryAuditVerdict(
                 benchmark_run_id,
@@ -68,14 +86,20 @@ class MemoryAudit:
                 record_problem,
             )
             return self._without_protocol_reduction(
-                verdict, raw_results, raw_run_outcome, incidents or {}
+                verdict, raw_results, raw_run_outcome, incidents_by_id
             )
         recorded_boundary_evidence = tuple(
             envelope.payload
             for envelope in run_records
             if isinstance(envelope.payload, MemoryAuditBoundaryEvidence)
         )
-        all_boundary_evidence = boundary_evidence + recorded_boundary_evidence
+        derived_boundary_evidence = self._derive_boundary_evidence(
+            run_records,
+            expected_mechanism_id=expected_mechanism_id,
+        )
+        all_boundary_evidence = (
+            boundary_evidence + recorded_boundary_evidence + derived_boundary_evidence
+        )
         if not all_boundary_evidence:
             verdict = MemoryAuditVerdict(
                 benchmark_run_id,
@@ -86,15 +110,20 @@ class MemoryAudit:
                 None,
             )
             return self._without_protocol_reduction(
-                verdict, raw_results, raw_run_outcome, incidents or {}
+                verdict, raw_results, raw_run_outcome, incidents_by_id
             )
 
-        primary = min(
-            all_boundary_evidence,
-            key=lambda evidence: evidence.task_position or 1,
+        contamination_evidence = tuple(
+            evidence
+            for evidence in all_boundary_evidence
+            if evidence.kind is MemoryAuditEvidenceKind.CROSS_RUN_CONTAMINATION
         )
-        earliest = primary.task_position or 1
-        if primary.kind is MemoryAuditEvidenceKind.CROSS_RUN_CONTAMINATION:
+        if contamination_evidence:
+            primary = min(
+                contamination_evidence,
+                key=lambda evidence: evidence.task_position or 1,
+            )
+            earliest = primary.task_position or 1
             verdict = MemoryAuditVerdict(
                 benchmark_run_id,
                 MemoryAuditStatus.CONTAMINATED,
@@ -104,8 +133,13 @@ class MemoryAudit:
                 primary.reason,
             )
             return self._without_protocol_reduction(
-                verdict, raw_results, raw_run_outcome, incidents or {}
+                verdict, raw_results, raw_run_outcome, incidents_by_id
             )
+        primary = min(
+            all_boundary_evidence,
+            key=lambda evidence: evidence.task_position or 1,
+        )
+        earliest = primary.task_position or 1
         if primary.actor not in {
             IncidentActor.CANDIDATE,
             IncidentActor.MECHANISM,
@@ -120,7 +154,7 @@ class MemoryAudit:
                 primary.reason,
             )
             return self._without_protocol_reduction(
-                verdict, raw_results, raw_run_outcome, incidents or {}
+                verdict, raw_results, raw_run_outcome, incidents_by_id
             )
         verdict = MemoryAuditVerdict(
             benchmark_run_id,
@@ -190,8 +224,6 @@ class MemoryAudit:
     def _record_problem(
         self,
         records: tuple[RunRecordEnvelope, ...],
-        *,
-        expected_mechanism_id: str | None,
     ) -> str | None:
         if not records:
             return None
@@ -210,15 +242,6 @@ class MemoryAudit:
         sequence_numbers = [envelope.sequence_number for envelope in records]
         if sequence_numbers != list(range(1, len(records) + 1)):
             return "run records are not a consecutive append-only sequence"
-        setup_records = [
-            envelope.payload
-            for envelope in records
-            if isinstance(envelope.payload, AppliedMemorySetupRecord)
-        ]
-        if expected_mechanism_id is not None and any(
-            setup.mechanism_id != expected_mechanism_id for setup in setup_records
-        ):
-            return "recorded memory setup identity differs from the expected mechanism"
         sessions_by_position: dict[int, set[str]] = {}
         finalized_by_position: dict[int, str] = {}
         finalization_failed_positions: set[int] = set()
@@ -234,13 +257,20 @@ class MemoryAudit:
                     envelope.payload.agent_session_id
                 )
             elif isinstance(envelope.payload, FinalizationEvidence):
-                finalized_by_position[envelope.task_position] = (
-                    envelope.payload.session_summary.agent_session_id
-                )
+                finalized_by_position[
+                    envelope.task_position
+                ] = envelope.payload.session_summary.agent_session_id
             elif (
                 isinstance(envelope.payload, TerminalCodingTaskFailureEvent)
                 and isinstance(envelope.payload.failure, MechanismFailed)
                 and envelope.payload.failure.phase is MechanismFailurePhase.FINALIZATION
+            ):
+                finalization_failed_positions.add(envelope.task_position)
+            elif (
+                isinstance(envelope.payload, LifecyclePhaseEvidence)
+                and envelope.payload.policy_field is DeadlinePolicyField.FINALIZATION
+                and envelope.payload.termination_reason
+                is not LifecycleTerminationReason.COMPLETED
             ):
                 finalization_failed_positions.add(envelope.task_position)
         if any(len(session_ids) != 1 for session_ids in sessions_by_position.values()):
@@ -259,3 +289,53 @@ class MemoryAudit:
             elif finalized_session_id != session_id:
                 return "finalization session identity differs from Agent phase evidence"
         return None
+
+    def _derive_boundary_evidence(
+        self,
+        records: tuple[RunRecordEnvelope, ...],
+        *,
+        expected_mechanism_id: str | None,
+    ) -> tuple[MemoryAuditBoundaryEvidence, ...]:
+        evidence: list[MemoryAuditBoundaryEvidence] = []
+        for envelope in records:
+            payload = envelope.payload
+            if (
+                isinstance(payload, AppliedMemorySetupRecord)
+                and expected_mechanism_id is not None
+                and payload.mechanism_id != expected_mechanism_id
+            ):
+                evidence.append(
+                    MemoryAuditBoundaryEvidence(
+                        evidence_id=f"{envelope.record_id}:mechanism-identity-mismatch",
+                        kind=MemoryAuditEvidenceKind.MECHANISM_IDENTITY_MISMATCH,
+                        actor=IncidentActor.MECHANISM,
+                        reason=(
+                            f"recorded memory setup identity {payload.mechanism_id!r} "
+                            f"differs from trusted mechanism {expected_mechanism_id!r}"
+                        ),
+                        task_position=envelope.task_position,
+                    )
+                )
+            if not (
+                isinstance(payload, MemoryObservationEvidence)
+                and payload.observation_point is MemoryObservationPoint.AFTER_CLEANUP
+            ):
+                continue
+            for surface_index, surface in enumerate(payload.snapshot.surfaces):
+                if not surface.present:
+                    continue
+                evidence.append(
+                    MemoryAuditBoundaryEvidence(
+                        evidence_id=(
+                            f"{envelope.record_id}:stale-managed-surface:{surface_index}"
+                        ),
+                        kind=MemoryAuditEvidenceKind.MANAGED_SURFACE_TAMPERING,
+                        actor=IncidentActor.UNKNOWN,
+                        reason=(
+                            f"managed memory surface {surface.contribution_id!r} "
+                            "remained after cleanup"
+                        ),
+                        task_position=payload.task_position,
+                    )
+                )
+        return tuple(evidence)

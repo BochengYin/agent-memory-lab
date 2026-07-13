@@ -78,6 +78,11 @@ class LifecycleDeadlineTracker:
                 raise ValueError("only evaluation invocation can have a parent phase deadline")
             self._deadline_monotonic = own_deadline
         self._sealed = False
+        self._resolved_completion: tuple[
+            float,
+            LifecycleTerminationReason,
+            IncidentActor | None,
+        ] | None = None
 
     @property
     def started_monotonic(self) -> float:
@@ -106,6 +111,7 @@ class LifecycleDeadlineTracker:
         """Seal an error or deadline from one authoritative end-time clock read."""
 
         self._ensure_open()
+        self._resolved_completion = None
         ended_monotonic = self._read_clock()
         termination_reason = (
             LifecycleTerminationReason.DEADLINE
@@ -133,6 +139,39 @@ class LifecycleDeadlineTracker:
             LifecycleTerminationReason.COMPLETED,
             None,
         )
+
+    def resolve_completed_or_deadline(
+        self,
+        deadline_attribution: IncidentActor,
+    ) -> LifecycleTerminationReason:
+        """Reserve one authoritative end read until its durable record is sealed."""
+
+        self._ensure_open()
+        if self._resolved_completion is not None:
+            raise RuntimeError("lifecycle completion is already resolved")
+        ended_monotonic = self._read_clock()
+        if ended_monotonic >= self._deadline_monotonic:
+            termination_reason = LifecycleTerminationReason.DEADLINE
+            attribution: IncidentActor | None = deadline_attribution
+        else:
+            termination_reason = LifecycleTerminationReason.COMPLETED
+            attribution = None
+        self._resolved_completion = (
+            ended_monotonic,
+            termination_reason,
+            attribution,
+        )
+        return termination_reason
+
+    def seal_resolved_completion(self) -> LifecyclePhaseEvidence:
+        """Commit the exact completion/deadline read reserved before durable sealing."""
+
+        self._ensure_open()
+        if self._resolved_completion is None:
+            raise RuntimeError("lifecycle completion has not been resolved")
+        ended_monotonic, termination_reason, attribution = self._resolved_completion
+        self._resolved_completion = None
+        return self._seal_at(ended_monotonic, termination_reason, attribution)
 
     def _seal_at(
         self,

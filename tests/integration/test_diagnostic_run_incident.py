@@ -7,10 +7,12 @@ import pytest
 
 from agent_memory_lab.benchmark_suite.expansion import expand_benchmark_suite
 from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
+from agent_memory_lab.execution.host_deadline import HostDeadlineControlError
 from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
     DiagnosticRunError,
     DiagnosticRunRequest,
     execute_diagnostic_run,
+    interrupt_at_host_deadline,
 )
 from agent_memory_lab.feedback.sanitized_failure_feedback import (
     SanitizedFailureFeedbackProjector,
@@ -24,6 +26,7 @@ from agent_memory_lab.interfaces.execution_environment import (
     ExecutionEnvironmentError,
 )
 from agent_memory_lab.interfaces.transport import AgentPhaseLease, FinalizationPhaseLease
+from agent_memory_lab.memory.setup_journal import AppliedMemorySetupJournal
 from agent_memory_lab.models.agent import (
     AgentPhaseResult,
     AgentProcessRequest,
@@ -69,17 +72,23 @@ from agent_memory_lab.models.memory import (
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
+    CodingTaskResult,
     IncidentActor,
     IncidentKind,
     MechanismFailed,
     MechanismFailurePhase,
     RunAbort,
+    RunPhase,
 )
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 from agent_memory_lab.models.run_records import (
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
+    PositionReached,
     PositionSealed,
+)
+from agent_memory_lab.repository_scenario.materialization import (
+    CodingTaskMaterializationError,
 )
 from agent_memory_lab.run_records.recorder import RunRecorder
 
@@ -406,6 +415,7 @@ class SuccessfulFinalizationLease(FinalizationPhaseLease):
     def __init__(self, request: OpenFinalizationPhaseRequest) -> None:
         self.request = request
         self._evidence: LifecyclePhaseEvidence | None = None
+        self.quiesced = False
 
     def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
         del request
@@ -416,6 +426,9 @@ class SuccessfulFinalizationLease(FinalizationPhaseLease):
         if self._evidence is None:
             raise ExecutionEnvironmentError("finalization evidence is not sealed")
         return self._evidence
+
+    def quiesce(self) -> None:
+        self.quiesced = True
 
     def seal(self) -> None:
         phase_instance_id = f"{self.request.coding_task_id}:finalization"
@@ -446,6 +459,7 @@ class CloseFailingTaskEnvironment(CodingTaskEnvironment):
         try:
             yield lease
         finally:
+            lease.quiesce()
             lease.seal()
 
     def close(self) -> EnvironmentCloseResult:
@@ -547,7 +561,7 @@ def test_setup_deadline_is_scored_mechanism_failure_and_seals_position(
 ) -> None:
     scenario, policies = diagnostic_inputs()
     recorder = RunRecorder(tmp_path / "records")
-    clock = iter((0.0, 2.0, 2.0, 2.0, 2.0)).__next__
+    clock = iter((0.0, 2.0, 2.0, 2.0, 2.0, 2.0)).__next__
 
     result = execute_diagnostic_run(
         DiagnosticRunRequest(
@@ -590,6 +604,162 @@ def test_setup_deadline_is_scored_mechanism_failure_and_seals_position(
     assert recorder.envelopes[-2].payload is BenchmarkRunDisposition.SCORED
 
 
+def test_setup_journal_control_plane_failure_is_infrastructure_invalid_and_rolls_back(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+    run_evidence_path = tmp_path / "work/coding-tasks/position-1/run-evidence"
+    run_evidence_path.parent.mkdir(parents=True)
+    run_evidence_path.write_text("blocks journal directory creation", encoding="utf-8")
+
+    with pytest.raises(DiagnosticRunError):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "run-setup-journal-control-failure",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                NoOpenAfterSetupDeadlineEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    setup = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, AppliedMemorySetupRecord)
+    )
+    cleanup = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryCleanupRecord)
+    )
+    assert setup.setup_status is MemorySetupStatus.PARTIAL_FAILED
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+    assert not any(
+        isinstance(envelope.payload, CodingTaskResult) for envelope in recorder.envelopes
+    )
+    assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_setup_context_exit_failure_retains_setup_for_bounded_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+
+    @contextmanager
+    def fail_when_setup_context_exits(**kwargs):
+        if kwargs["phase_label"] == "memory setup":
+            yield
+            raise HostDeadlineControlError("synthetic setup context exit failure")
+        with interrupt_at_host_deadline(**kwargs):
+            yield
+
+    monkeypatch.setattr(
+        "agent_memory_lab.experiment_orchestrator.execute_diagnostic_run."
+        "interrupt_at_host_deadline",
+        fail_when_setup_context_exits,
+    )
+
+    with pytest.raises(DiagnosticRunError, match="setup context exit failure"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "run-setup-context-exit-failure",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                NoOpenAfterSetupDeadlineEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    setups = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, AppliedMemorySetupRecord)
+    ]
+    cleanups = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryCleanupRecord)
+    ]
+    assert len(setups) == 1
+    assert setups[0].setup_status is MemorySetupStatus.COMPLETE
+    assert len(cleanups) == 1
+    assert cleanups[0].status is MemoryCleanupStatus.CLEANED
+    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+    assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
+
+
+def test_setup_terminal_journal_failure_abandons_reserved_completion_and_rolls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+    original_seal = AppliedMemorySetupJournal.seal
+    complete_seal_attempted = False
+
+    def fail_complete_seal_once(self, status, *, phase_evidence_id):
+        nonlocal complete_seal_attempted
+        if status is MemorySetupStatus.COMPLETE and not complete_seal_attempted:
+            complete_seal_attempted = True
+            raise OSError("synthetic terminal journal seal failure")
+        return original_seal(
+            self,
+            status,
+            phase_evidence_id=phase_evidence_id,
+        )
+
+    monkeypatch.setattr(AppliedMemorySetupJournal, "seal", fail_complete_seal_once)
+
+    with pytest.raises(DiagnosticRunError, match="terminal journal seal failure"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "run-terminal-journal-seal-failure",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                NoOpenAfterSetupDeadlineEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    setup = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, AppliedMemorySetupRecord)
+    )
+    setup_lifecycle = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, LifecyclePhaseEvidence)
+        and envelope.payload.policy_field is DeadlinePolicyField.MEMORY_SETUP
+    )
+    assert complete_seal_attempted is True
+    assert setup.setup_status is MemorySetupStatus.PARTIAL_FAILED
+    assert setup_lifecycle.termination_reason is LifecycleTerminationReason.ERROR
+    assert setup_lifecycle.attribution is IncidentActor.INFRASTRUCTURE
+    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+
+
 def test_blocked_setup_is_interrupted_at_its_real_deadline(tmp_path: Path) -> None:
     scenario, policies = diagnostic_inputs()
     policies = replace(
@@ -629,7 +799,7 @@ def test_setup_failure_keeps_scored_outcome_and_records_secondary_cleanup_timeou
 ) -> None:
     scenario, policies = diagnostic_inputs()
     recorder = RunRecorder(tmp_path / "records")
-    clock = iter((0.0, 2.0, 2.0, 10.0, 12.0)).__next__
+    clock = iter((0.0, 2.0, 2.0, 10.0, 12.0, 12.0)).__next__
 
     result = execute_diagnostic_run(
         DiagnosticRunRequest(
@@ -665,7 +835,7 @@ def test_cleanup_deadline_is_typed_infrastructure_failure_and_seals_position(
 ) -> None:
     scenario, policies = diagnostic_inputs()
     recorder = RunRecorder(tmp_path / "records")
-    clock = iter((0.0, 0.0, 0.0, 10.0, 12.0)).__next__
+    clock = iter((0.0, 0.0, 0.0, 10.0, 12.0, 12.0)).__next__
 
     with pytest.raises(DiagnosticRunError, match="memory cleanup deadline expired"):
         execute_diagnostic_run(
@@ -855,7 +1025,7 @@ def test_environment_open_failure_records_one_typed_close_verdict_and_seals(
     scenario, policies = diagnostic_inputs()
     recorder = RunRecorder(tmp_path / "records")
     clock = (
-        iter((0.0, 0.0, 0.0, 10.0, 10.0, 20.0, 23.0)).__next__
+        iter((0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 20.0, 23.0)).__next__
         if failure_mode == "ordinary-deadline"
         else lambda: 0.0
     )
@@ -983,6 +1153,93 @@ def test_untyped_environment_close_failure_is_fail_closed_and_seals(
     assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
     assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
     assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_workspace_materialization_failure_aborts_before_position_reached(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+
+    def fail_materialization(*args, **kwargs):
+        del args, kwargs
+        raise CodingTaskMaterializationError("synthetic reset schema failure")
+
+    monkeypatch.setattr(
+        "agent_memory_lab.experiment_orchestrator.execute_diagnostic_run."
+        "materialize_coding_task",
+        fail_materialization,
+    )
+
+    with pytest.raises(DiagnosticRunError, match="synthetic reset schema failure"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "workspace-prepare-failure",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                FailingEvaluationEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    assert recorder.reached_positions == ()
+    assert not any(isinstance(envelope.payload, PositionReached) for envelope in recorder.envelopes)
+    incident, abort, disposition = [envelope.payload for envelope in recorder.envelopes[-3:]]
+    assert isinstance(incident, BenchmarkRunIncident)
+    assert incident.kind is IncidentKind.BENCHMARK
+    assert isinstance(abort, RunAbort)
+    assert abort.phase is RunPhase.WORKSPACE_PREPARE
+    assert abort.target_task_position == 1
+    assert abort.reached_task_position is None
+    assert disposition is BenchmarkRunDisposition.BENCHMARK_INVALID
+
+
+def test_workspace_materialization_io_failure_is_infrastructure_not_benchmark_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+
+    def fail_materialization(*args, **kwargs):
+        del args, kwargs
+        raise OSError("synthetic candidate seed copy failure")
+
+    monkeypatch.setattr(
+        "agent_memory_lab.experiment_orchestrator.execute_diagnostic_run."
+        "materialize_coding_task",
+        fail_materialization,
+    )
+
+    with pytest.raises(DiagnosticRunError, match="candidate seed copy failure"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "workspace-prepare-io-failure",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                FailingEvaluationEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    incident, abort, disposition = [envelope.payload for envelope in recorder.envelopes[-3:]]
+    assert isinstance(incident, BenchmarkRunIncident)
+    assert incident.kind is IncidentKind.INFRASTRUCTURE
+    assert isinstance(abort, RunAbort)
+    assert abort.phase is RunPhase.WORKSPACE_PREPARE
+    assert abort.reached_task_position is None
+    assert disposition is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 
 
 def diagnostic_inputs():

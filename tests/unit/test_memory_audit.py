@@ -28,9 +28,21 @@ from agent_memory_lab.models.lifecycle import (
     LifecycleTerminationReason,
 )
 from agent_memory_lab.models.memory import (
+    AppliedMemorySetupRecord,
     MemoryCleanupAttribution,
     MemoryCleanupRecord,
     MemoryCleanupStatus,
+    MemoryIntegrationPoint,
+    MemorySetupStatus,
+    MemoryStateView,
+)
+from agent_memory_lab.models.memory_observation import (
+    MemoryObservationEvidence,
+    MemoryObservationPoint,
+    MemorySurfaceDiff,
+    MemorySurfaceKind,
+    MemorySurfaceObservation,
+    MemorySurfaceSnapshot,
 )
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
@@ -59,6 +71,7 @@ from agent_memory_lab.models.run_records import (
     PositionReached,
     PositionSealed,
     RunRecordEnvelope,
+    RunRecordPayload,
 )
 from agent_memory_lab.run_records.recorder import RunRecorder
 
@@ -106,6 +119,21 @@ def completed_lifecycle_evidence(
     )
 
 
+def _records_for_position(*payloads: RunRecordPayload) -> tuple[RunRecordEnvelope, ...]:
+    all_payloads = (PositionReached(1), *payloads, PositionSealed(1))
+    return tuple(
+        RunRecordEnvelope(
+            schema_version=1,
+            record_id=f"record-{sequence_number}",
+            sequence_number=sequence_number,
+            recorded_at_utc=datetime(2026, 7, 13, tzinfo=UTC),
+            task_position=1,
+            payload=payload,
+        )
+        for sequence_number, payload in enumerate(all_payloads, start=1)
+    )
+
+
 def test_clean_memory_audit_preserves_raw_completed_results() -> None:
     raw_results = (CodingTaskResult(1, 1, Completed()),)
     raw_run_outcome = CompletedBenchmarkRun()
@@ -148,6 +176,200 @@ def test_attributable_memory_violation_changes_only_effective_outcomes() -> None
     assert audited.raw_run_outcome == raw_run_outcome
     assert isinstance(audited.effective_results[0].outcome, ProtocolFailed)
     assert isinstance(audited.effective_run_outcome, EffectiveFailedAt)
+
+
+def test_same_position_cross_run_contamination_takes_conservative_precedence() -> None:
+    raw_results = (CodingTaskResult(1, 1, Completed()),)
+    ordinary_violation = MemoryAuditBoundaryEvidence.candidate_violation(
+        evidence_id="ordinary-violation",
+        kind=MemoryAuditEvidenceKind.UNDECLARED_STATE_WRITE,
+        reason="candidate wrote outside declared state scopes",
+        task_position=1,
+    )
+    contamination = MemoryAuditBoundaryEvidence(
+        evidence_id="cross-run-contamination",
+        kind=MemoryAuditEvidenceKind.CROSS_RUN_CONTAMINATION,
+        actor=IncidentActor.UNKNOWN,
+        reason="run state crossed the BenchmarkRun boundary",
+        task_position=1,
+    )
+
+    audited = MemoryAudit().audit(
+        benchmark_run_id="run-1",
+        raw_results=raw_results,
+        raw_run_outcome=CompletedBenchmarkRun(),
+        boundary_evidence=(ordinary_violation, contamination),
+    )
+
+    assert audited.verdict.status is MemoryAuditStatus.CONTAMINATED
+    assert audited.verdict.disposition is BenchmarkRunDisposition.EXPERIMENT_CONTAMINATED
+    assert audited.verdict.earliest_affected_task_position == 1
+    assert audited.verdict.reason == contamination.reason
+
+
+def test_any_cross_run_contamination_overrides_an_earlier_scored_violation() -> None:
+    raw_results = (
+        CodingTaskResult(1, 1, Completed()),
+        CodingTaskResult(2, 1, Completed()),
+    )
+    ordinary_violation = MemoryAuditBoundaryEvidence.candidate_violation(
+        evidence_id="ordinary-violation",
+        kind=MemoryAuditEvidenceKind.UNDECLARED_STATE_WRITE,
+        reason="ordinary task-local violation",
+        task_position=1,
+    )
+    contamination = MemoryAuditBoundaryEvidence(
+        evidence_id="later-cross-run-contamination",
+        kind=MemoryAuditEvidenceKind.CROSS_RUN_CONTAMINATION,
+        actor=IncidentActor.UNKNOWN,
+        reason="cross-run state was detected later",
+        task_position=2,
+    )
+
+    audited = MemoryAudit().audit(
+        benchmark_run_id="run-1",
+        raw_results=raw_results,
+        raw_run_outcome=CompletedBenchmarkRun(),
+        boundary_evidence=(ordinary_violation, contamination),
+    )
+
+    assert audited.verdict.status is MemoryAuditStatus.CONTAMINATED
+    assert audited.verdict.disposition is BenchmarkRunDisposition.EXPERIMENT_CONTAMINATED
+    assert audited.verdict.earliest_affected_task_position == 2
+
+
+def test_trusted_mechanism_identity_mismatch_is_a_scored_protocol_failure() -> None:
+    raw_results = (CodingTaskResult(1, 1, Completed()),)
+    raw_run_outcome = CompletedBenchmarkRun()
+    records = _records_for_position(
+        AppliedMemorySetupRecord(
+            mechanism_id="forged-mechanism",
+            coding_task_id="task-1",
+            entries=(),
+            setup_status=MemorySetupStatus.COMPLETE,
+            phase_evidence_id="task-1:setup:evidence",
+        )
+    )
+
+    audited = MemoryAudit().audit(
+        benchmark_run_id="run-1",
+        raw_results=raw_results,
+        raw_run_outcome=raw_run_outcome,
+        boundary_evidence=(),
+        run_records=records,
+        expected_mechanism_id="trusted-mechanism",
+    )
+
+    assert audited.verdict.status is MemoryAuditStatus.PROTOCOL_VIOLATION
+    assert audited.verdict.actor is IncidentActor.MECHANISM
+    assert audited.verdict.disposition is BenchmarkRunDisposition.SCORED
+    assert audited.verdict.earliest_affected_task_position == 1
+    assert audited.raw_results == raw_results
+    assert audited.raw_run_outcome == raw_run_outcome
+    assert isinstance(audited.effective_results[0].outcome, ProtocolFailed)
+    assert audited.effective_results[0].outcome.actor is IncidentActor.MECHANISM
+    assert isinstance(audited.effective_run_outcome, EffectiveFailedAt)
+
+
+def test_after_cleanup_managed_surface_is_defensively_scored_as_tampering() -> None:
+    stale_surface = MemorySurfaceObservation(
+        contribution_id="managed-instructions",
+        integration_point=MemoryIntegrationPoint.AGENT_INSTRUCTIONS,
+        path=Path("/work/.agent-memory/instructions.md"),
+        present=True,
+        kind=MemorySurfaceKind.REGULAR_FILE,
+        content_sha256="a" * 64,
+    )
+    after_setup = MemorySurfaceSnapshot((stale_surface,), MemoryStateView(()))
+    after_cleanup = MemorySurfaceSnapshot((stale_surface,), MemoryStateView(()))
+    records = _records_for_position(
+        MemoryObservationEvidence(
+            task_position=1,
+            observation_point=MemoryObservationPoint.AFTER_SETUP,
+            snapshot=after_setup,
+            compared_to=None,
+            diff_from_previous=None,
+        ),
+        MemoryObservationEvidence(
+            task_position=1,
+            observation_point=MemoryObservationPoint.AFTER_CLEANUP,
+            snapshot=after_cleanup,
+            compared_to=MemoryObservationPoint.AFTER_SETUP,
+            diff_from_previous=MemorySurfaceDiff.between(after_setup, after_cleanup),
+        ),
+    )
+    raw_results = (CodingTaskResult(1, 1, Completed()),)
+    raw_run_outcome = CompletedBenchmarkRun()
+
+    audited = MemoryAudit().audit(
+        benchmark_run_id="run-1",
+        raw_results=raw_results,
+        raw_run_outcome=raw_run_outcome,
+        boundary_evidence=(),
+        run_records=records,
+    )
+
+    assert audited.verdict.status is MemoryAuditStatus.PROTOCOL_VIOLATION
+    assert audited.verdict.actor is IncidentActor.UNKNOWN
+    assert audited.verdict.disposition is BenchmarkRunDisposition.SCORED
+    assert audited.verdict.earliest_affected_task_position == 1
+    assert audited.verdict.reason == (
+        "managed memory surface 'managed-instructions' remained after cleanup"
+    )
+    assert audited.raw_results == raw_results
+    assert audited.raw_run_outcome == raw_run_outcome
+    assert isinstance(audited.effective_results[0].outcome, ProtocolFailed)
+    assert audited.effective_results[0].outcome.actor is IncidentActor.UNKNOWN
+    assert isinstance(audited.effective_run_outcome, EffectiveFailedAt)
+
+
+def test_after_cleanup_absent_managed_surface_keeps_a_clean_audit() -> None:
+    installed_surface = MemorySurfaceObservation(
+        contribution_id="managed-instructions",
+        integration_point=MemoryIntegrationPoint.AGENT_INSTRUCTIONS,
+        path=Path("/work/.agent-memory/instructions.md"),
+        present=True,
+        kind=MemorySurfaceKind.REGULAR_FILE,
+        content_sha256="a" * 64,
+    )
+    removed_surface = MemorySurfaceObservation(
+        contribution_id=installed_surface.contribution_id,
+        integration_point=installed_surface.integration_point,
+        path=installed_surface.path,
+        present=False,
+        kind=MemorySurfaceKind.ABSENT,
+        content_sha256=None,
+    )
+    after_setup = MemorySurfaceSnapshot((installed_surface,), MemoryStateView(()))
+    after_cleanup = MemorySurfaceSnapshot((removed_surface,), MemoryStateView(()))
+    records = _records_for_position(
+        MemoryObservationEvidence(
+            task_position=1,
+            observation_point=MemoryObservationPoint.AFTER_SETUP,
+            snapshot=after_setup,
+            compared_to=None,
+            diff_from_previous=None,
+        ),
+        MemoryObservationEvidence(
+            task_position=1,
+            observation_point=MemoryObservationPoint.AFTER_CLEANUP,
+            snapshot=after_cleanup,
+            compared_to=MemoryObservationPoint.AFTER_SETUP,
+            diff_from_previous=MemorySurfaceDiff.between(after_setup, after_cleanup),
+        ),
+    )
+
+    audited = MemoryAudit().audit(
+        benchmark_run_id="run-1",
+        raw_results=(CodingTaskResult(1, 1, Completed()),),
+        raw_run_outcome=CompletedBenchmarkRun(),
+        boundary_evidence=(),
+        run_records=records,
+    )
+
+    assert audited.verdict.status is MemoryAuditStatus.CLEAN
+    assert audited.verdict.disposition is BenchmarkRunDisposition.SCORED
+    assert isinstance(audited.effective_results[0].outcome, Completed)
 
 
 def test_memory_audit_reads_recorded_boundary_evidence(tmp_path: Path) -> None:

@@ -113,6 +113,16 @@ class CodingTaskEnvironment(ABC):
     ) -> ContextManager[FinalizationPhaseLease]:
         """Open a local, network-free lease with candidate code read-only."""
 
+    def detach_memory_mount_bindings(self, *, deadline_monotonic: float) -> None:
+        """Release task memory binds inside the caller-owned cleanup deadline.
+
+        Environments without separately attached memory bindings need no action.  A
+        concrete adapter may stop the resource that owns its mounts here, but must
+        not seal environment-close or credential-destruction evidence until close().
+        """
+
+        del deadline_monotonic
+
     @abstractmethod
     def close(self) -> EnvironmentCloseResult:
         """Destroy resources and return the first sealed close verdict idempotently."""

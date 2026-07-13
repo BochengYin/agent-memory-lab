@@ -20,7 +20,11 @@ class CodingTaskMaterializationError(ValueError):
 
 
 def materialize_coding_task(
-    scenario: RepositoryScenario, *, task_position: int, destination: Path
+    scenario: RepositoryScenario,
+    *,
+    task_position: int,
+    destination: Path,
+    candidate_seed_source: Path | None = None,
 ) -> MaterializedCodingTask:
     if task_position <= 0:
         raise CodingTaskMaterializationError(f"unknown CodingTask position: {task_position}")
@@ -63,7 +67,16 @@ def materialize_coding_task(
     root.parent.mkdir(parents=True, exist_ok=True)
     root.mkdir()
     candidate_source = root / "candidate"
-    shutil.copytree(repository_source, candidate_source)
+    seed_source = repository_source if candidate_seed_source is None else candidate_seed_source
+    if seed_source.is_symlink() or not seed_source.is_dir():
+        raise CodingTaskMaterializationError("candidate seed must be a real directory")
+    for path in seed_source.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise CodingTaskMaterializationError(
+                "candidate seed cannot contain symlinks or special files: "
+                f"{path.relative_to(seed_source)}"
+            )
+    shutil.copytree(seed_source, candidate_source)
     _make_candidate_writable(candidate_source)
 
     specification_directory = root / "coding_task"

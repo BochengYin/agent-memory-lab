@@ -31,6 +31,7 @@ from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     MemoryCleanupRecord,
 )
+from agent_memory_lab.models.memory_observation import MemoryObservationEvidence
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
@@ -42,6 +43,7 @@ from agent_memory_lab.models.outcomes import (
     TerminalCodingTaskFailureEvent,
 )
 from agent_memory_lab.models.policies import ResolvedPolicies
+from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 
 
 @dataclass(frozen=True)
@@ -230,12 +232,14 @@ RunRecordPayload: TypeAlias = (
     | MemoryAuditBoundaryEvidence
     | MemoryAuditVerdict
     | MemoryCleanupRecord
+    | MemoryObservationEvidence
     | LifecyclePhaseEvidence
     | EnvironmentCloseEvidence
     | CompletedBenchmarkRun
     | FailedAt
     | FailedBetweenPositions
     | BenchmarkRunDisposition
+    | ScenarioRegressionLedger
 )
 
 

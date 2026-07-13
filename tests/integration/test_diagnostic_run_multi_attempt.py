@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -15,6 +17,9 @@ from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
 )
 from agent_memory_lab.feedback.sanitized_failure_feedback import SanitizedFailureFeedbackProjector
 from agent_memory_lab.implementations.agents.reference_solution import ReferenceSolutionAgent
+from agent_memory_lab.implementations.memory_mechanisms.synthetic_setup import (
+    SyntheticSetupMechanism,
+)
 from agent_memory_lab.interfaces.coding_agent import (
     AgentOutputParserError,
     AgentTransportError,
@@ -39,6 +44,15 @@ from agent_memory_lab.interfaces.transport import (
     AgentProcessTransport,
     FinalizationPhaseLease,
 )
+from agent_memory_lab.memory.filesystem_contributions import (
+    MemoryStateMountApplier,
+    WorkspaceOverlayApplier,
+)
+from agent_memory_lab.memory.setup_manager import (
+    MemoryContributionRemovalError,
+    RemovedContribution,
+)
+from agent_memory_lab.memory.state_observer import MemorySurfaceObserver
 from agent_memory_lab.models.agent import (
     AgentPhaseErrorKind,
     AgentPhaseRequest,
@@ -50,7 +64,13 @@ from agent_memory_lab.models.agent import (
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
-from agent_memory_lab.models.benchmark import GuardVisibility
+from agent_memory_lab.models.audit import (
+    MemoryAuditBoundaryEvidence,
+    MemoryAuditEvidenceKind,
+    MemoryAuditStatus,
+    MemoryAuditVerdict,
+)
+from agent_memory_lab.models.benchmark import CodeStatePolicy, GuardVisibility
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
     EvaluationExecutionResult,
@@ -84,28 +104,43 @@ from agent_memory_lab.models.lifecycle_execution import (
     EnvironmentCloseResult,
     EvaluationPhaseExecution,
 )
-from agent_memory_lab.models.memory import MemoryAuditPolicy, MemorySetupContext, MemorySetupPlan
+from agent_memory_lab.models.memory import (
+    MemoryAuditPolicy,
+    MemoryCleanupAttribution,
+    MemoryCleanupRecord,
+    MemoryCleanupStatus,
+    MemorySetupContext,
+    MemorySetupPlan,
+)
+from agent_memory_lab.models.memory_observation import (
+    MemoryObservationEvidence,
+    MemoryObservationPoint,
+)
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
     CodingTaskResult,
     Completed,
+    CompletedBenchmarkRun,
     Exhausted,
     FailedAt,
     IncidentActor,
     IncidentKind,
     MechanismFailed,
     MechanismFailurePhase,
+    NotReached,
     ProtocolFailed,
     RunAbort,
     TerminalCodingTaskFailureEvent,
 )
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
+from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
     EnvironmentCloseEvidence,
     PartialAttemptRecord,
     PolicyResolutionRecord,
+    PositionReached,
     PositionSealed,
 )
 from agent_memory_lab.run_records.recorder import RunRecorder
@@ -269,10 +304,18 @@ def evaluation_execution(
 
 
 class FakeFinalizationLease(FinalizationPhaseLease):
-    def __init__(self, request: OpenFinalizationPhaseRequest, ordinal: int) -> None:
+    def __init__(
+        self,
+        request: OpenFinalizationPhaseRequest,
+        ordinal: int,
+        *,
+        on_quiesce: Callable[[], None] | None = None,
+    ) -> None:
         self.request = request
         self.ordinal = ordinal
         self._evidence: LifecyclePhaseEvidence | None = None
+        self._on_quiesce = on_quiesce
+        self.quiesced = False
 
     def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
         del request
@@ -283,6 +326,13 @@ class FakeFinalizationLease(FinalizationPhaseLease):
         if self._evidence is None:
             raise ExecutionEnvironmentError("finalization evidence is not sealed")
         return self._evidence
+
+    def quiesce(self) -> None:
+        if self.quiesced:
+            return
+        if self._on_quiesce is not None:
+            self._on_quiesce()
+        self.quiesced = True
 
     def seal(
         self,
@@ -384,9 +434,11 @@ class FakeCodingTaskEnvironment(CodingTaskEnvironment):
         try:
             yield lease
         except BaseException:
+            lease.quiesce()
             lease.seal(LifecycleTerminationReason.ERROR, IncidentActor.INFRASTRUCTURE)
             raise
         else:
+            lease.quiesce()
             lease.seal(LifecycleTerminationReason.COMPLETED, None)
 
     def close(self) -> EnvironmentCloseResult:
@@ -437,6 +489,142 @@ class SequencedEvaluationEnvironment(ExecutionEnvironment):
         return evaluation_execution(request, passed=passed)
 
 
+class SnapshotOverlayEvaluationEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self) -> None:
+        super().__init__(passing_attempt=1)
+        self.overlay_content_by_phase: dict[EvaluationPhase, str | None] = {}
+
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
+        overlay = request.candidate_snapshot / ".agent-memory/setup/task-position.txt"
+        self.overlay_content_by_phase[request.phase] = (
+            overlay.read_text(encoding="utf-8") if overlay.exists() else None
+        )
+        return super().run_evaluation_phase(request)
+
+
+class MarkerTaskEnvironment(FakeCodingTaskEnvironment):
+    @contextmanager
+    def agent_phase(self, request: OpenAgentPhaseRequest):
+        assert self.open_request is not None
+        if self.open_request.task_position == 1:
+            (self.open_request.candidate_source / "continue-marker.txt").write_text(
+                "created in task 1\n",
+                encoding="utf-8",
+            )
+        lease = FakeLease(request, self.open_request.task_position)
+        self.leases.append(lease)
+        exit_reason = AgentPhaseExitReason.NORMAL
+        try:
+            yield lease
+        except AgentPhaseDeadlineExceeded:
+            exit_reason = AgentPhaseExitReason.DEADLINE
+            raise
+        except BaseException:
+            exit_reason = AgentPhaseExitReason.EXCEPTION
+            raise
+        finally:
+            lease.seal(exit_reason)
+
+
+class ContinueTrackingEnvironment(ExecutionEnvironment):
+    def __init__(self) -> None:
+        self.task_environments: list[MarkerTaskEnvironment] = []
+        self.task_two_pre_setup_marker: str | None = None
+
+    def open_coding_task_environment(
+        self, request: OpenCodingTaskEnvironmentRequest
+    ) -> CodingTaskEnvironment:
+        environment = MarkerTaskEnvironment()
+        environment.bind_open_request(request)
+        self.task_environments.append(environment)
+        return environment
+
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
+        if request.task_position == 2 and request.phase is EvaluationPhase.PRE_SETUP:
+            marker = request.candidate_snapshot / "continue-marker.txt"
+            self.task_two_pre_setup_marker = (
+                marker.read_text(encoding="utf-8") if marker.exists() else None
+            )
+        return evaluation_execution(request, passed=True)
+
+
+class SpecialStateTaskEnvironment(FakeCodingTaskEnvironment):
+    @contextmanager
+    def agent_phase(self, request: OpenAgentPhaseRequest):
+        assert self.open_request is not None
+        writable_state = next(
+            binding
+            for binding in self.open_request.memory_mount_bindings
+            if binding.writable
+        )
+        os.mkfifo(writable_state.host_source / "candidate-created-fifo")
+        with super().agent_phase(request) as lease:
+            yield lease
+
+
+class SpecialStateEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self) -> None:
+        super().__init__(passing_attempt=1)
+        self.task_environment = SpecialStateTaskEnvironment()
+
+
+class FinalizationQuiescenceTaskEnvironment(FakeCodingTaskEnvironment):
+    def __init__(self) -> None:
+        super().__init__()
+        self.finalization_context_exited = False
+        self.active_finalization_lease: FakeFinalizationLease | None = None
+
+    @contextmanager
+    def finalization_phase(self, request: OpenFinalizationPhaseRequest):
+        self.finalization_count += 1
+        assert self.open_request is not None
+
+        def flush_stopped_finalization_process() -> None:
+            assert self.open_request is not None
+            writable_state = next(
+                binding
+                for binding in self.open_request.memory_mount_bindings
+                if binding.writable
+            )
+            (writable_state.host_source / "finalization-flush.txt").write_text(
+                "flushed while the finalization lease became quiescent\n",
+                encoding="utf-8",
+            )
+
+        lease = FakeFinalizationLease(
+            request,
+            self.finalization_count,
+            on_quiesce=flush_stopped_finalization_process,
+        )
+        self.active_finalization_lease = lease
+        try:
+            yield lease
+        except BaseException:
+            lease.quiesce()
+            lease.seal(LifecycleTerminationReason.ERROR, IncidentActor.INFRASTRUCTURE)
+            raise
+        else:
+            lease.quiesce()
+            lease.seal(LifecycleTerminationReason.COMPLETED, None)
+        finally:
+            self.finalization_context_exited = True
+
+
+class FinalizationQuiescenceEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self) -> None:
+        super().__init__(passing_attempt=1)
+        self.task_environment = FinalizationQuiescenceTaskEnvironment()
+
+
+class FreshSessionAgent(CodingAgent):
+    def start_coding_task_session(
+        self, request: StartCodingTaskSessionRequest
+    ) -> CodingTaskSession:
+        session = RecordingSession()
+        session._agent_session_id = f"session-{request.task_position}"
+        return session
+
+
 class CountingMemoryMechanism(MemoryMechanism):
     mechanism_id = "counting-none"
 
@@ -453,6 +641,14 @@ class CountingMemoryMechanism(MemoryMechanism):
             required_agent_capabilities=frozenset(),
             audit_policy=MemoryAuditPolicy.NO_EXTERNAL_STATE,
         )
+
+
+class ForgedIdentityMemoryMechanism(CountingMemoryMechanism):
+    mechanism_id = "trusted-mechanism"
+
+    def build_coding_task_setup(self, context: MemorySetupContext) -> MemorySetupPlan:
+        plan = super().build_coding_task_setup(context)
+        return replace(plan, mechanism_id="forged-mechanism")
 
 
 def test_failed_attempt_publishes_feedback_and_continues_the_same_session(
@@ -537,6 +733,245 @@ def test_failed_attempt_publishes_feedback_and_continues_the_same_session(
         == {GuardVisibility.VISIBLE, GuardVisibility.HIDDEN}
         for attempt in attempts
     )
+
+
+def test_evaluator_snapshots_include_the_workspace_overlay_seen_by_the_agent(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    environment = SnapshotOverlayEvaluationEnvironment()
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "overlay-snapshot-run",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            environment,
+            SanitizedFailureFeedbackProjector(),
+            RunRecorder(tmp_path / "records"),
+        )
+    )
+
+    assert isinstance(result.raw_coding_task_result.outcome, Completed)
+    assert environment.overlay_content_by_phase == {
+        EvaluationPhase.PRE_SETUP: None,
+        EvaluationPhase.TASK_ENTRY: "task-position=1\n",
+        EvaluationPhase.ATTEMPT: "task-position=1\n",
+    }
+
+
+def test_after_finalization_observation_waits_for_lease_quiescence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    environment = FinalizationQuiescenceEnvironment()
+    recorder = RunRecorder(tmp_path / "records")
+    original_capture = MemorySurfaceObserver.capture
+    post_finalization_capture_count = 0
+
+    def require_quiescent_finalization(self, surfaces, *, memory_state_view):
+        nonlocal post_finalization_capture_count
+        if environment.task_environment.finalization_count:
+            post_finalization_capture_count += 1
+            if post_finalization_capture_count == 1:
+                lease = environment.task_environment.active_finalization_lease
+                assert lease is not None
+                assert lease.quiesced is True
+                assert environment.task_environment.finalization_context_exited is False
+        return original_capture(
+            self,
+            surfaces,
+            memory_state_view=memory_state_view,
+        )
+
+    monkeypatch.setattr(MemorySurfaceObserver, "capture", require_quiescent_finalization)
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "quiescent-finalization-observation",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            environment,
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    observations = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryObservationEvidence)
+    ]
+    after_finalization = next(
+        item
+        for item in observations
+        if item.observation_point is MemoryObservationPoint.AFTER_FINALIZATION
+    )
+    after_cleanup = next(
+        item
+        for item in observations
+        if item.observation_point is MemoryObservationPoint.AFTER_CLEANUP
+    )
+    finalization_phase = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, LifecyclePhaseEvidence)
+        and envelope.payload.policy_field is DeadlinePolicyField.FINALIZATION
+    )
+
+    assert isinstance(result.raw_coding_task_result.outcome, Completed)
+    assert environment.task_environment.finalization_context_exited is True
+    assert finalization_phase.termination_reason is LifecycleTerminationReason.COMPLETED
+    assert (
+        finalization_phase.resolved_timeout_seconds
+        == policies.phase_deadline_policy.finalization_timeout_seconds
+    )
+    assert (
+        after_finalization.snapshot.memory_state_view
+        == after_cleanup.snapshot.memory_state_view
+    )
+
+
+def test_continue_policy_seeds_the_next_task_with_the_prior_candidate_product(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    scenario = replace(scenario, code_state_policy=CodeStatePolicy.CONTINUE)
+    environment = ContinueTrackingEnvironment()
+    recorder = RunRecorder(tmp_path / "records")
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "continue-workspace-run",
+            scenario,
+            None,
+            tmp_path / "work",
+            policies,
+            FreshSessionAgent(),
+            CountingMemoryMechanism(),
+            environment,
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    assert isinstance(result.raw_benchmark_run_outcome, CompletedBenchmarkRun)
+    assert environment.task_two_pre_setup_marker == "created in task 1\n"
+    assert len(environment.task_environments) == 2
+    ledger_records = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, ScenarioRegressionLedger)
+    ]
+    assert ledger_records == [result.scenario_regression_ledger]
+
+
+def test_special_memory_state_content_is_scored_protocol_not_infrastructure(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "records")
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "special-memory-state-run",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            SpecialStateEnvironment(),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    cleanup = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryCleanupRecord)
+    )
+    assert isinstance(result.raw_coding_task_result.outcome, ProtocolFailed)
+    assert result.raw_coding_task_result.outcome.actor is IncidentActor.UNKNOWN
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert result.memory_audit.verdict.status is MemoryAuditStatus.PROTOCOL_VIOLATION
+    assert result.memory_audit.verdict.actor is IncidentActor.UNKNOWN
+    boundary_evidence = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryAuditBoundaryEvidence)
+    ]
+    assert len(boundary_evidence) == 1
+    assert boundary_evidence[0].kind is MemoryAuditEvidenceKind.INVALID_STATE_CONTENT
+    assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+
+
+def test_setup_plan_cannot_forge_the_selected_memory_mechanism_identity(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "forged-mechanism-run",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            ForgedIdentityMemoryMechanism(),
+            SequencedEvaluationEnvironment(passing_attempt=1),
+            SanitizedFailureFeedbackProjector(),
+            RunRecorder(tmp_path / "records"),
+        )
+    )
+
+    assert isinstance(result.raw_coding_task_result.outcome, ProtocolFailed)
+    assert result.raw_coding_task_result.outcome.actor is IncidentActor.MECHANISM
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+
+
+def test_memory_audit_verdict_controls_the_single_final_disposition(tmp_path: Path) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    environment = ContinueTrackingEnvironment()
+    recorder = RunRecorder(tmp_path / "records")
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "audit-disposition-run",
+            scenario,
+            None,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            CountingMemoryMechanism(),
+            environment,
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    assert result.memory_audit.verdict.disposition is (
+        BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+    )
+    assert result.disposition is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+    dispositions = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, BenchmarkRunDisposition)
+    ]
+    assert dispositions == [BenchmarkRunDisposition.INFRASTRUCTURE_INVALID]
 
 
 class FaultingSession(RecordingSession):
@@ -696,6 +1131,60 @@ def test_execution_environment_error_is_not_reclassified_as_agent_transport(
     assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
     assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
     assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_abort_detaches_memory_bindings_then_reconciles_then_closes_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+    environment = SequencedEvaluationEnvironment(passing_attempt=1)
+    events: list[str] = []
+
+    class OrderedTaskEnvironment(FakeCodingTaskEnvironment):
+        def detach_memory_mount_bindings(self, *, deadline_monotonic: float) -> None:
+            assert deadline_monotonic > 0
+            events.append("detach")
+
+        def close(self) -> EnvironmentCloseResult:
+            events.append("close")
+            return super().close()
+
+    environment.task_environment = OrderedTaskEnvironment()
+    original_remove = MemoryStateMountApplier.remove
+
+    def require_detached_environment_before_remove(self, cleanup, context):
+        assert events == ["detach"]
+        assert environment.task_environment.closed is False
+        events.append("reconcile")
+        return original_remove(self, cleanup, context)
+
+    monkeypatch.setattr(
+        MemoryStateMountApplier,
+        "remove",
+        require_detached_environment_before_remove,
+    )
+
+    with pytest.raises(DiagnosticRunError, match="synthetic control-plane failure"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "abort-close-before-cleanup",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                FaultingAgent(ExecutionEnvironmentError("synthetic control-plane failure")),
+                SyntheticSetupMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    assert environment.task_environment.closed is True
+    assert events == ["detach", "reconcile", "close"]
+    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
 
 
 class InvalidAgentResultSession(RecordingSession):
@@ -1658,21 +2147,20 @@ def test_finalization_infrastructure_failure_cannot_erase_sealed_exhaustion(
     scenario, policies = diagnostic_inputs(max_attempts=1)
     recorder = RunRecorder(tmp_path / "run-records")
 
-    with pytest.raises(DiagnosticRunError, match="finalization control failure"):
-        execute_diagnostic_run(
-            DiagnosticRunRequest(
-                "exhausted-then-finalization-infra",
-                scenario,
-                1,
-                tmp_path / "work",
-                policies,
-                RecordingAgent(),
-                CountingMemoryMechanism(),
-                FinalizationFailingEnvironment(),
-                SanitizedFailureFeedbackProjector(),
-                recorder,
-            )
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "exhausted-then-finalization-infra",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            CountingMemoryMechanism(),
+            FinalizationFailingEnvironment(),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
         )
+    )
 
     task_result = next(
         envelope.payload
@@ -1694,7 +2182,128 @@ def test_finalization_infrastructure_failure_cannot_erase_sealed_exhaustion(
     assert incidents[-1].kind is IncidentKind.INFRASTRUCTURE
     assert incidents[-1].evidence_integrity is True
     assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
-    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.SCORED
+    assert result.raw_coding_task_result == task_result
+    assert result.raw_benchmark_run_outcome == run_outcome
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert len(
+        [
+            envelope
+            for envelope in recorder.envelopes
+            if isinstance(envelope.payload, ScenarioRegressionLedger)
+        ]
+    ) == 1
+    assert len(
+        [
+            envelope
+            for envelope in recorder.envelopes
+            if isinstance(envelope.payload, MemoryAuditVerdict)
+        ]
+    ) == 1
+
+
+def test_secondary_infrastructure_path_retains_later_scored_cleanup_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def reject_workspace_cleanup(self, cleanup, context):
+        del self, cleanup, context
+        raise MemoryContributionRemovalError(
+            "synthetic managed surface divergence",
+            attribution=MemoryCleanupAttribution.PROTOCOL_DIVERGENCE,
+        )
+
+    monkeypatch.setattr(WorkspaceOverlayApplier, "remove", reject_workspace_cleanup)
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "exhausted-infra-then-cleanup-protocol",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            FinalizationFailingEnvironment(),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    task_result = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, CodingTaskResult)
+    )
+    cleanup_failure = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, TerminalCodingTaskFailureEvent)
+        and isinstance(envelope.payload.failure, ProtocolFailed)
+    )
+    assert isinstance(task_result.outcome, ProtocolFailed)
+    assert task_result.primary_failure_event_id == cleanup_failure.event_id
+    assert result.raw_coding_task_result == task_result
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert result.memory_audit.verdict.status is MemoryAuditStatus.PROTOCOL_VIOLATION
+
+
+def test_later_harness_cleanup_failure_cannot_be_hidden_by_protocol_divergence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def reject_state_mount_as_protocol(self, cleanup, context):
+        del self, cleanup, context
+        raise MemoryContributionRemovalError(
+            "synthetic state mount divergence",
+            attribution=MemoryCleanupAttribution.PROTOCOL_DIVERGENCE,
+        )
+
+    def fail_workspace_removal_in_harness(self, cleanup, context):
+        del self, cleanup, context
+        raise RuntimeError("synthetic harness removal failure")
+
+    monkeypatch.setattr(MemoryStateMountApplier, "remove", reject_state_mount_as_protocol)
+    monkeypatch.setattr(
+        WorkspaceOverlayApplier,
+        "remove",
+        fail_workspace_removal_in_harness,
+    )
+
+    with pytest.raises(DiagnosticRunError, match="synthetic harness removal failure"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "mixed-cleanup-attribution",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                RecordingAgent(),
+                SyntheticSetupMechanism(),
+                SequencedEvaluationEnvironment(passing_attempt=1),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    cleanup = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryCleanupRecord)
+    )
+    assert cleanup.attribution is MemoryCleanupAttribution.HARNESS
+    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+    assert not any(
+        isinstance(envelope.payload, TerminalCodingTaskFailureEvent)
+        and isinstance(envelope.payload.failure, ProtocolFailed)
+        for envelope in recorder.envelopes
+    )
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 
 
 def test_finalization_deadline_is_a_scored_mechanism_failure_after_first_green(
@@ -1894,21 +2503,20 @@ def test_close_infrastructure_failure_cannot_erase_sealed_protocol_failure(
     scenario, policies = diagnostic_inputs(max_attempts=1)
     recorder = RunRecorder(tmp_path / "run-records")
 
-    with pytest.raises(DiagnosticRunError, match="close control failure"):
-        execute_diagnostic_run(
-            DiagnosticRunRequest(
-                "protocol-then-close-infra",
-                scenario,
-                1,
-                tmp_path / "work",
-                policies,
-                RecordingAgent(),
-                CountingMemoryMechanism(),
-                GuardDivergenceThenCloseFailureEnvironment(),
-                SanitizedFailureFeedbackProjector(),
-                recorder,
-            )
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "protocol-then-close-infra",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            CountingMemoryMechanism(),
+            GuardDivergenceThenCloseFailureEnvironment(),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
         )
+    )
 
     task_result = next(
         envelope.payload
@@ -1928,7 +2536,13 @@ def test_close_infrastructure_failure_cannot_erase_sealed_protocol_failure(
     ]
     assert all(incident.evidence_integrity for incident in incidents)
     assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
-    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.SCORED
+    assert result.raw_coding_task_result == task_result
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert any(
+        isinstance(envelope.payload, ScenarioRegressionLedger)
+        for envelope in recorder.envelopes
+    )
+    assert any(isinstance(envelope.payload, MemoryAuditVerdict) for envelope in recorder.envelopes)
 
 
 def test_excluded_run_records_a_secondary_environment_close_incident(
@@ -1966,6 +2580,122 @@ def test_excluded_run_records_a_secondary_environment_close_incident(
     ]
     assert incidents[-1].kind is IncidentKind.INFRASTRUCTURE
     assert incidents[-1].evidence_integrity is True
+
+
+def test_stale_surface_observed_before_seal_fails_the_current_position(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def leave_workspace_surface_installed(
+        self,
+        cleanup,
+        context,
+    ) -> RemovedContribution:
+        del self, context
+        return RemovedContribution(cleanup.contribution_id)
+
+    monkeypatch.setattr(
+        WorkspaceOverlayApplier,
+        "remove",
+        leave_workspace_surface_installed,
+    )
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "stale-surface-between-tasks",
+            scenario,
+            None,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            SequencedEvaluationEnvironment(passing_attempt=1),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    assert isinstance(result.raw_coding_task_results[0].outcome, ProtocolFailed)
+    assert isinstance(result.raw_coding_task_results[1].outcome, NotReached)
+    assert isinstance(result.raw_benchmark_run_outcome, FailedAt)
+    assert result.raw_benchmark_run_outcome.task_position == 1
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert recorder.reached_positions == (1,)
+    assert [
+        envelope.payload.task_position
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, PositionReached)
+    ] == [1]
+    incident = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, BenchmarkRunIncident)
+        and envelope.payload.kind is IncidentKind.PROTOCOL
+    )
+    assert incident.kind is IncidentKind.PROTOCOL
+    assert incident.earliest_affected_task_position == 1
+    assert "task-position-overlay" in incident.reason
+
+
+def test_earlier_attempt_protocol_failure_wins_over_later_cleanup_protocol_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def leave_workspace_surface_installed(
+        self,
+        cleanup,
+        context,
+    ) -> RemovedContribution:
+        del self, context
+        return RemovedContribution(cleanup.contribution_id)
+
+    monkeypatch.setattr(
+        WorkspaceOverlayApplier,
+        "remove",
+        leave_workspace_surface_installed,
+    )
+    environment = AttemptGuardDivergenceEnvironment(
+        GuardAssetDivergence.protected_visible_surface(
+            "first protocol failure",
+            actor=IncidentActor.CANDIDATE,
+        )
+    )
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "attempt-protocol-then-cleanup-protocol",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            environment,
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    events = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, TerminalCodingTaskFailureEvent)
+    ]
+    assert len(events) == 2
+    assert all(isinstance(event.failure, ProtocolFailed) for event in events)
+    assert events[0].failure.actor is IncidentActor.CANDIDATE
+    assert events[1].failure.actor is IncidentActor.UNKNOWN
+    assert isinstance(result.raw_coding_task_result.outcome, ProtocolFailed)
+    assert result.raw_coding_task_result.outcome.actor is IncidentActor.CANDIDATE
+    assert result.raw_coding_task_result.primary_failure_event_id == events[0].event_id
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
 
 
 def diagnostic_inputs(*, max_attempts: int):

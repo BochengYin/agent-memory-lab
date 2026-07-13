@@ -389,6 +389,50 @@ def test_tracker_seals_completion_or_deadline_from_one_clock_read(
     assert evidence.attribution is expected_attribution
 
 
+def test_tracker_commits_a_reserved_completion_from_the_same_clock_read() -> None:
+    clock = ManualClock(10.0)
+    tracker = LifecycleDeadlineTracker(
+        evidence_id="setup-evidence-1",
+        phase_instance_id="task-1:memory-setup",
+        task_position=1,
+        policy_resolution_id="run-1:policy-resolution",
+        policy_field=DeadlinePolicyField.MEMORY_SETUP,
+        policies=resolved_policies(),
+        monotonic_clock=clock,
+    )
+    clock.value = tracker.deadline_monotonic - 0.25
+
+    resolution = tracker.resolve_completed_or_deadline(IncidentActor.MECHANISM)
+    clock.value = tracker.deadline_monotonic
+    evidence = tracker.seal_resolved_completion()
+
+    assert resolution is LifecycleTerminationReason.COMPLETED
+    assert evidence.termination_reason is LifecycleTerminationReason.COMPLETED
+    assert evidence.ended_monotonic == tracker.deadline_monotonic - 0.25
+
+
+def test_tracker_can_abandon_a_reserved_completion_when_durable_sealing_fails() -> None:
+    clock = ManualClock(10.0)
+    tracker = LifecycleDeadlineTracker(
+        evidence_id="setup-evidence-1",
+        phase_instance_id="task-1:memory-setup",
+        task_position=1,
+        policy_resolution_id="run-1:policy-resolution",
+        policy_field=DeadlinePolicyField.MEMORY_SETUP,
+        policies=resolved_policies(),
+        monotonic_clock=clock,
+    )
+    clock.value = tracker.deadline_monotonic - 0.5
+    tracker.resolve_completed_or_deadline(IncidentActor.MECHANISM)
+    clock.value = tracker.deadline_monotonic - 0.25
+
+    evidence = tracker.seal_failure(IncidentActor.INFRASTRUCTURE)
+
+    assert evidence.termination_reason is LifecycleTerminationReason.ERROR
+    assert evidence.attribution is IncidentActor.INFRASTRUCTURE
+    assert evidence.ended_monotonic == tracker.deadline_monotonic - 0.25
+
+
 def test_tracker_rejects_a_non_monotonic_or_non_finite_clock() -> None:
     clock = ManualClock(10.0)
     tracker = LifecycleDeadlineTracker(

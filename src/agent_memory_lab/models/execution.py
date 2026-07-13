@@ -10,12 +10,41 @@ from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy,
 
 
 @dataclass(frozen=True)
+class HarnessMemoryMountBinding:
+    """A harness-resolved host source exposed below the candidate workspace."""
+
+    host_source: Path
+    workspace_relative_target: PurePosixPath
+    writable: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.host_source, Path):
+            raise ValueError("host_source must be a Path")
+        target = self.workspace_relative_target
+        if (
+            not isinstance(target, PurePosixPath)
+            or target.is_absolute()
+            or str(target) == "."
+            or not target.parts
+            or ".." in target.parts
+            or "\x00" in str(target)
+            or "," in str(target)
+        ):
+            raise ValueError(
+                "workspace_relative_target must be a non-empty strict POSIX relative path"
+            )
+        if type(self.writable) is not bool:
+            raise ValueError("writable must be a bool")
+
+
+@dataclass(frozen=True)
 class OpenCodingTaskEnvironmentRequest:
     candidate_source: Path
     task_position: int
     policy_resolution_id: str
     policies: ResolvedPolicies
     visible_guard_root: Path | None = None
+    memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_policy_linked_task_request(
@@ -23,6 +52,20 @@ class OpenCodingTaskEnvironmentRequest:
             self.policy_resolution_id,
             self.policies,
         )
+        if not isinstance(self.memory_mount_bindings, tuple) or any(
+            not isinstance(binding, HarnessMemoryMountBinding)
+            for binding in self.memory_mount_bindings
+        ):
+            raise ValueError(
+                "memory_mount_bindings must be a tuple of HarnessMemoryMountBinding values"
+            )
+        targets = tuple(binding.workspace_relative_target for binding in self.memory_mount_bindings)
+        if any(
+            first == second or first in second.parents or second in first.parents
+            for index, first in enumerate(targets)
+            for second in targets[index + 1 :]
+        ):
+            raise ValueError("memory mount workspace targets must not overlap")
 
 
 @dataclass(frozen=True)

@@ -5,15 +5,20 @@ mechanisms across ordered coding work. The frozen v8.1 protocol and implementati
 order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
-The current implementation includes the credential-free feasibility checks, the
-Step 2 contracts, the Step 3 one-Attempt diagnostic slice, and the Step 4
-same-CodingTask continuation slice. The latter seals each Attempt as one record,
-projects sanitized PublicFeedback back into the same CodingTaskSession, uses a new
-revoked grant per Attempt, and reconstructs visible/hidden regression and recovery
-evidence offline. It does not authorize or run paid models or formal BenchmarkRuns.
+The current implementation includes the credential-free feasibility checks and the
+Step 2 through Step 5 diagnostic slices. Two ordered CodingTasks now exercise reset
+and continue code-state policies, per-task session replacement, transactional memory
+setup/cleanup, run-scoped durable state, observer evidence, the cross-task regression
+ledger, MemoryAudit, and append-only position isolation. Step 6's provider-neutral
+`AgentInstructions` / `AgentHookBundle` models and pure Claude/Codex renderers are also
+contract-tested without reading credentials or invoking either provider.
+
+Production OAuth adapters, real provider hook-schema/cadence trust, and isolated
+credential materialization remain explicit authorization and feasibility gates. This
+repository does not authorize or run paid models or formal BenchmarkRuns.
 
 Run the local contract suite with:
 
 ```bash
-python3 -m pytest
+uv run pytest
 ```

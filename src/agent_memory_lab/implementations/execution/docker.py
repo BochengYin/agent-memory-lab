@@ -58,6 +58,7 @@ from agent_memory_lab.models.execution import (
     AgentPhaseUsageEvidence,
     AgentProcessTranscriptEntry,
     AttemptGrantState,
+    HarnessMemoryMountBinding,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -148,9 +149,14 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                     "visible guard root must be an existing directory",
                     resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
                 )
+        memory_mount_bindings = self._resolve_memory_mount_bindings(
+            request.memory_mount_bindings,
+            candidate_source=candidate_source,
+        )
         return _DockerCodingTaskEnvironment(
             candidate_source=candidate_source,
             visible_guard_root=visible_guard_root,
+            memory_mount_bindings=memory_mount_bindings,
             image=self._agent_image,
             command_runner=self._run_command,
             monotonic_clock=self._monotonic_clock,
@@ -158,6 +164,42 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             policy_resolution_id=request.policy_resolution_id,
             policies=request.policies,
         )
+
+    @staticmethod
+    def _resolve_memory_mount_bindings(
+        bindings: tuple[HarnessMemoryMountBinding, ...],
+        *,
+        candidate_source: Path,
+    ) -> tuple[HarnessMemoryMountBinding, ...]:
+        resolved: list[HarnessMemoryMountBinding] = []
+        for binding in bindings:
+            try:
+                if binding.host_source.is_symlink():
+                    raise OSError("symbolic-link sources are not allowed")
+                source = binding.host_source.resolve(strict=True)
+            except OSError as error:
+                raise CodingTaskEnvironmentOpenError(
+                    "memory mount source must be an existing real file or directory",
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                ) from error
+            if "," in str(source) or not (source.is_file() or source.is_dir()):
+                raise CodingTaskEnvironmentOpenError(
+                    "memory mount source must be an existing real file or directory",
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                )
+            if source.is_relative_to(candidate_source) or candidate_source.is_relative_to(source):
+                raise CodingTaskEnvironmentOpenError(
+                    "memory mount source must be isolated from the candidate workspace",
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                )
+            resolved.append(
+                HarnessMemoryMountBinding(
+                    host_source=source,
+                    workspace_relative_target=binding.workspace_relative_target,
+                    writable=binding.writable,
+                )
+            )
+        return tuple(resolved)
 
     def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
         invocations = request.invocation_plan.invocations_for(request.phase)
@@ -371,13 +413,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         invocation_timeout: float,
         phase_deadline: float,
         removal_timeout: float,
-    ) -> tuple[
-        TestObservation,
-        PrivateTestDetail,
-        bool,
-        str | None,
-        LifecyclePhaseEvidence,
-    ]:
+    ) -> tuple[TestObservation, PrivateTestDetail, bool, str | None, LifecyclePhaseEvidence,]:
         container_id: str | None = None
         uncertain_container_name: str | None = None
         uncertain_cleanup_deadline: float | None = None
@@ -923,9 +959,26 @@ class _DockerAgentPhaseLease(_DockerProcessTransport, AgentPhaseLease):
 
 
 class _DockerFinalizationPhaseLease(_DockerProcessTransport, FinalizationPhaseLease):
-    def __init__(self, **kwargs) -> None:
+    def __init__(self, *, quiesce_callback: Callable[[], None], **kwargs) -> None:
         super().__init__(**kwargs)
+        self._quiesce_callback = quiesce_callback
         self._evidence: LifecyclePhaseEvidence | None = None
+
+    def quiesce(self) -> None:
+        if self.is_quiescent:
+            return
+        self._quiesce_callback()
+        if not self.is_quiescent:
+            raise DockerExecutionError("finalization quiescence was not proven")
+
+    @property
+    def is_quiescent(self) -> bool:
+        with self._condition:
+            return (
+                self._grant_state is AttemptGrantState.REVOKED
+                and self._segments_sealed
+                and self._active_request_count == 0
+            )
 
     @property
     def evidence(self) -> LifecyclePhaseEvidence:
@@ -1123,6 +1176,7 @@ while True:
         *,
         candidate_source: Path,
         visible_guard_root: Path | None,
+        memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...],
         image: str,
         command_runner: CommandRunner,
         monotonic_clock: Callable[[], float],
@@ -1132,6 +1186,7 @@ while True:
     ) -> None:
         self._candidate_source = candidate_source
         self._visible_guard_root = visible_guard_root
+        self._memory_mount_bindings = memory_mount_bindings
         self._image = image
         self._run_command = command_runner
         self._monotonic_clock = monotonic_clock
@@ -1145,6 +1200,7 @@ while True:
         self._unresolved_container_names: set[str] = set()
         self._destruction_proven = False
         self._environment_close_result: EnvironmentCloseResult | None = None
+        self._memory_mount_bindings_detached = False
         self._agent_container_id = self._create_container(
             candidate_read_only=False,
             initial_environment=True,
@@ -1368,12 +1424,24 @@ while True:
                 "finalization environment creation failed",
                 lifecycle_evidence=(evidence,),
             ) from error
+        transport: _DockerFinalizationPhaseLease
+
+        def quiesce_before_final_observation() -> None:
+            self._quiesce_finalization_transport(
+                transport,
+                container_id=container_id,
+                phase_deadline_monotonic=finalization_deadline,
+                close_deadline_monotonic=finalization_deadline,
+                mechanism_timed_out=False,
+            )
+
         transport = _DockerFinalizationPhaseLease(
             container_id=container_id,
             deadline_monotonic=finalization_deadline,
             command_runner=self._run_command,
             monotonic_clock=self._monotonic_clock,
             deadline_error=_FinalizationPhaseDeadlineExceeded,
+            quiesce_callback=quiesce_before_final_observation,
         )
         self._state = _LeaseState.ACTIVE
         body_error: BaseException | None = None
@@ -1387,7 +1455,6 @@ while True:
             body_error = _FinalizationPhaseDeadlineExceeded(str(error))
         except BaseException as error:
             body_error = error
-        self._state = _LeaseState.REVOKING
         deadline_expired = self._monotonic_clock() >= finalization_deadline
         if (
             isinstance(body_error, FinalizationDeadlineExceeded)
@@ -1416,22 +1483,14 @@ while True:
         )
         cleanup_error: BaseException | None = None
         try:
-            transport.begin_revoking()
-            if mechanism_timed_out and not self._remove_container(
-                container_id,
-                close_deadline_monotonic=cleanup_deadline,
-            ):
-                raise DockerExecutionError("failed to terminate timed-out finalization container")
-            transport.wait_until_drained(cleanup_deadline)
-            transport.seal_segments()
-            transport.mark_revoked()
-            if not mechanism_timed_out and not self._remove_container(
-                container_id,
-                close_deadline_monotonic=cleanup_deadline,
-            ):
-                raise DockerExecutionError("failed to remove finalization container")
-            if not mechanism_timed_out and self._monotonic_clock() > finalization_deadline:
-                raise DockerExecutionError("finalization close exceeded deadline")
+            if not transport.is_quiescent:
+                self._quiesce_finalization_transport(
+                    transport,
+                    container_id=container_id,
+                    phase_deadline_monotonic=finalization_deadline,
+                    close_deadline_monotonic=cleanup_deadline,
+                    mechanism_timed_out=mechanism_timed_out,
+                )
         except BaseException as error:
             cleanup_error = error
 
@@ -1482,6 +1541,38 @@ while True:
         if body_error is not None:
             raise body_error.with_traceback(body_error.__traceback__)
 
+    def _quiesce_finalization_transport(
+        self,
+        transport: _DockerFinalizationPhaseLease,
+        *,
+        container_id: str,
+        phase_deadline_monotonic: float,
+        close_deadline_monotonic: float,
+        mechanism_timed_out: bool,
+    ) -> None:
+        if transport.is_quiescent:
+            self._state = _LeaseState.QUIESCENT
+            return
+        self._state = _LeaseState.REVOKING
+        transport.begin_revoking()
+        if not self._remove_container(
+            container_id,
+            close_deadline_monotonic=close_deadline_monotonic,
+        ):
+            message = (
+                "failed to terminate timed-out finalization container"
+                if mechanism_timed_out
+                else "failed to remove finalization container"
+            )
+            raise DockerExecutionError(message)
+        transport.wait_until_drained(close_deadline_monotonic)
+        transport.seal_segments()
+        transport.mark_revoked()
+        self._state = _LeaseState.REVOKED
+        if not mechanism_timed_out and self._monotonic_clock() > phase_deadline_monotonic:
+            raise DockerExecutionError("finalization close exceeded deadline")
+        self._state = _LeaseState.QUIESCENT
+
     def close(self) -> EnvironmentCloseResult:
         if self._environment_close_result is not None:
             return self._environment_close_result
@@ -1496,6 +1587,27 @@ while True:
             )
         return result
 
+    def detach_memory_mount_bindings(self, *, deadline_monotonic: float) -> None:
+        """Remove the mount-owning container without sealing environment close."""
+
+        if self._memory_mount_bindings_detached:
+            return
+        if not self._memory_mount_bindings:
+            self._memory_mount_bindings_detached = True
+            return
+        if self._state is not _LeaseState.QUIESCENT:
+            raise DockerExecutionError(
+                "memory mount bindings can only detach from a quiescent environment"
+            )
+        if not self._remove_container(
+            self._agent_container_id,
+            close_deadline_monotonic=deadline_monotonic,
+        ):
+            self._unresolved_container_names.add(self._agent_container_id)
+            raise DockerExecutionError("failed to detach memory mount bindings")
+        self._unresolved_container_names.discard(self._agent_container_id)
+        self._memory_mount_bindings_detached = True
+
     def _create_container(
         self,
         *,
@@ -1507,6 +1619,14 @@ while True:
         mount = f"type=bind,src={self._candidate_source},dst=/workspace"
         if candidate_read_only:
             mount = f"{mount},readonly"
+        memory_mount_arguments = tuple(
+            argument
+            for binding in self._memory_mount_bindings
+            for argument in (
+                "--mount",
+                self._render_memory_mount(binding),
+            )
+        )
         command = (
             "docker",
             "create",
@@ -1534,6 +1654,7 @@ while True:
             "/home/agent:rw,nosuid,nodev,size=64m",
             "--mount",
             mount,
+            *memory_mount_arguments,
             *(
                 (
                     "--mount",
@@ -1634,6 +1755,14 @@ while True:
                 )
             raise error
         return container_id
+
+    @staticmethod
+    def _render_memory_mount(binding: HarnessMemoryMountBinding) -> str:
+        destination = PurePosixPath("/workspace") / binding.workspace_relative_target
+        mount = f"type=bind,src={binding.host_source},dst={destination}"
+        if not binding.writable:
+            mount = f"{mount},readonly"
+        return mount
 
     def _require_failed_create_cleanup(
         self,

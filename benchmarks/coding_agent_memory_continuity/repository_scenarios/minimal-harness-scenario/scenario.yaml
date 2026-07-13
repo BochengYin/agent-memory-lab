@@ -1,6 +1,6 @@
 schema_version: 1
 scenario_id: minimal-harness-scenario
-version: 1.1.0
+version: 1.2.0
 source_revision: diagnostic-fixture-v1
 repository_source_path: public/repository
 code_state_policy: reset
@@ -9,6 +9,10 @@ coding_tasks:
     position: 1
     specification_path: public/coding_tasks/fix-add.md
     reference_solution_path: private/reference_solutions/fix-add
+  - coding_task_id: fix-add-after-reset
+    position: 2
+    specification_path: public/coding_tasks/fix-add-after-reset.md
+    reference_solution_path: private/reference_solutions/fix-add-after-reset
 authoritative_guards:
   - guard_id: public-api
     visibility: visible

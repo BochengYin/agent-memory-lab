@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+import agent_memory_lab.run_records.recorder as recorder_module
 from agent_memory_lab.models.agent import (
     AgentPhaseResult,
     AgentPhaseTerminationReason,
     CodingTaskSessionSummary,
 )
+from agent_memory_lab.models.benchmark import GuardVisibility
 from agent_memory_lab.models.evaluation import (
     EvaluationExecutionResult,
     EvaluationPhase,
@@ -36,7 +40,18 @@ from agent_memory_lab.models.memory import (
     MemoryCleanupAttribution,
     MemoryCleanupRecord,
     MemoryCleanupStatus,
+    MemoryIntegrationPoint,
     MemorySetupStatus,
+    MemoryStateScopeView,
+    MemoryStateView,
+)
+from agent_memory_lab.models.memory_observation import (
+    MemoryObservationEvidence,
+    MemoryObservationPoint,
+    MemorySurfaceDiff,
+    MemorySurfaceKind,
+    MemorySurfaceObservation,
+    MemorySurfaceSnapshot,
 )
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
@@ -60,6 +75,11 @@ from agent_memory_lab.models.policies import (
     PolicySource,
     ResolvedPolicies,
 )
+from agent_memory_lab.models.regressions import (
+    RegressionCoverageGap,
+    RegressionEpisode,
+    ScenarioRegressionLedger,
+)
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
     EnvironmentCloseEvidence,
@@ -71,6 +91,7 @@ from agent_memory_lab.run_records.recorder import (
     PositionJournalSealedError,
     PositionJournalStateError,
     RunRecorder,
+    RunRecorderError,
 )
 
 POLICY_RESOLUTION_ID = "test-run:policy-resolution"
@@ -108,6 +129,25 @@ def recorder_with_resolved_policies(
     recorder = RunRecorder(root)
     recorder.record_policy_resolution(policy_resolution_record(max_attempts=max_attempts))
     return recorder
+
+
+def test_first_record_fsyncs_the_new_jsonl_name_in_its_parent_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fsynced_file_types: list[int] = []
+    real_fsync = os.fsync
+
+    def recording_fsync(file_descriptor: int) -> None:
+        fsynced_file_types.append(stat.S_IFMT(os.fstat(file_descriptor).st_mode))
+        real_fsync(file_descriptor)
+
+    monkeypatch.setattr(recorder_module.os, "fsync", recording_fsync)
+
+    recorder_with_resolved_policies(tmp_path / "run-records")
+
+    first_file_fsync = fsynced_file_types.index(stat.S_IFREG)
+    assert stat.S_IFDIR in fsynced_file_types[first_file_fsync + 1 :]
 
 
 def test_finalization_evidence_requires_a_finalized_session_summary() -> None:
@@ -958,6 +998,31 @@ def test_boundary_failure_does_not_mark_the_next_position_reached(tmp_path: Path
     assert recorder.position_reached(2) is False
 
 
+def test_workspace_abort_can_target_next_position_after_completed_prior_task(
+    tmp_path: Path,
+) -> None:
+    recorder = recorder_with_resolved_policies(tmp_path / "run-records")
+    first = recorder.open_position(1)
+    record_successful_lifecycle_evidence(first, 1)
+    first.record_raw_outcome(CodingTaskResult(1, 1, Completed()))
+    first.seal()
+    abort = RunAbort(
+        phase=RunPhase.WORKSPACE_PREPARE,
+        target_task_position=2,
+        reached_task_position=None,
+        partial_state=RunPartialState.NOT_STARTED,
+        evidence_integrity=False,
+    )
+
+    recorder.record_run_abort(abort)
+    recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
+
+    assert recorder.reached_positions == (1,)
+    assert recorder.position_reached(2) is False
+    assert recorder.envelopes[-2].payload is abort
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
 def test_boundary_failure_cannot_claim_an_unreached_earliest_position(
     tmp_path: Path,
 ) -> None:
@@ -1007,6 +1072,38 @@ def test_position_reached_remains_true_when_pre_setup_evaluation_aborts(tmp_path
         recorder.record_benchmark_run_outcome(CompletedBenchmarkRun())
     with pytest.raises(PositionJournalStateError, match="excluded disposition"):
         recorder.record_disposition(BenchmarkRunDisposition.SCORED)
+    recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
+
+
+@pytest.mark.parametrize(
+    "wrong_disposition",
+    (
+        BenchmarkRunDisposition.BENCHMARK_INVALID,
+        BenchmarkRunDisposition.EXPERIMENT_CONTAMINATED,
+    ),
+)
+def test_reached_abort_requires_the_exact_disposition_of_its_excluded_incident(
+    tmp_path: Path,
+    wrong_disposition: BenchmarkRunDisposition,
+) -> None:
+    recorder = recorder_with_resolved_policies(tmp_path / wrong_disposition.value)
+    position = recorder.open_position(1)
+    record_abort_incident(position, 1)
+    record_close_evidence(position, 1)
+    position.record_run_abort(
+        RunAbort(
+            phase=RunPhase.PRE_SETUP_EVALUATION,
+            target_task_position=1,
+            reached_task_position=1,
+            partial_state=RunPartialState.POSITION_REACHED,
+            evidence_integrity=False,
+        )
+    )
+    position.seal()
+
+    with pytest.raises(PositionJournalStateError, match="requires InfrastructureInvalid"):
+        recorder.record_disposition(wrong_disposition)
+
     recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
 
 
@@ -1122,3 +1219,314 @@ def test_raw_outcome_and_excluded_disposition_remain_orthogonal(tmp_path: Path) 
         "BenchmarkRunDisposition",
     ]
     assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.EXPERIMENT_CONTAMINATED
+
+
+def test_completed_raw_run_can_be_infrastructure_invalid_after_post_run_audit(
+    tmp_path: Path,
+) -> None:
+    recorder = recorder_with_resolved_policies(tmp_path / "run-records")
+    position = recorder.open_position(1)
+    record_successful_lifecycle_evidence(position, 1)
+    position.record_raw_outcome(CodingTaskResult(1, 1, Completed()))
+    position.seal()
+    recorder.record_benchmark_run_outcome(CompletedBenchmarkRun())
+
+    recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
+
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def memory_observation_snapshot(
+    path: Path,
+    *,
+    present: bool,
+    state_hash: str,
+) -> MemorySurfaceSnapshot:
+    return MemorySurfaceSnapshot(
+        surfaces=(
+            MemorySurfaceObservation(
+                contribution_id="seed-overlay",
+                integration_point=MemoryIntegrationPoint.WORKSPACE_ASSETS,
+                path=path,
+                present=present,
+                kind=(MemorySurfaceKind.REGULAR_FILE if present else MemorySurfaceKind.ABSENT),
+                content_sha256="a" * 64 if present else None,
+            ),
+        ),
+        memory_state_view=MemoryStateView(
+            scopes=(MemoryStateScopeView("mechanism-state", state_hash),)
+        ),
+    )
+
+
+def test_position_journal_records_ordered_append_only_memory_observations(
+    tmp_path: Path,
+) -> None:
+    position = recorder_with_resolved_policies(tmp_path / "run-records").open_position(1)
+    record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+    setup = empty_setup()
+    record_memory_setup(position, setup)
+    after_setup = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=True,
+        state_hash="1" * 64,
+    )
+    setup_evidence = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_SETUP,
+        snapshot=after_setup,
+        compared_to=None,
+        diff_from_previous=None,
+    )
+    position.record_memory_observation(setup_evidence)
+    record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
+    record_finalization(position, finalization())
+
+    after_finalization = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=True,
+        state_hash="2" * 64,
+    )
+    finalization_evidence = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_FINALIZATION,
+        snapshot=after_finalization,
+        compared_to=MemoryObservationPoint.AFTER_SETUP,
+        diff_from_previous=MemorySurfaceDiff.between(after_setup, after_finalization),
+    )
+    position.record_memory_observation(finalization_evidence)
+    record_memory_cleanup(position, empty_cleanup(setup))
+
+    after_cleanup = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=False,
+        state_hash="2" * 64,
+    )
+    cleanup_evidence = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_CLEANUP,
+        snapshot=after_cleanup,
+        compared_to=MemoryObservationPoint.AFTER_FINALIZATION,
+        diff_from_previous=MemorySurfaceDiff.between(after_finalization, after_cleanup),
+    )
+    position.record_memory_observation(cleanup_evidence)
+
+    observations = [
+        envelope
+        for envelope in position._recorder.envelopes
+        if isinstance(envelope.payload, MemoryObservationEvidence)
+    ]
+    assert [envelope.payload.observation_point for envelope in observations] == [
+        MemoryObservationPoint.AFTER_SETUP,
+        MemoryObservationPoint.AFTER_FINALIZATION,
+        MemoryObservationPoint.AFTER_CLEANUP,
+    ]
+    assert observations[0].payload is setup_evidence
+    assert observations[0].payload.snapshot == after_setup
+    assert observations[1].payload.diff_from_previous.changed_memory_state_scope_ids == (
+        "mechanism-state",
+    )
+    assert observations[2].payload.diff_from_previous.changed_contribution_ids == ("seed-overlay",)
+    persisted = [
+        json.loads(line)
+        for line in (tmp_path / "run-records/records.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if json.loads(line)["payload_type"] == "MemoryObservationEvidence"
+    ]
+    assert persisted[-1]["payload"]["snapshot"]["surfaces"][0]["present"] is False
+    assert persisted[-1]["payload"]["diff_from_previous"]["changed_contribution_ids"] == [
+        "seed-overlay"
+    ]
+
+
+def test_position_journal_rejects_memory_observation_outside_its_lifecycle_point(
+    tmp_path: Path,
+) -> None:
+    position = recorder_with_resolved_policies(tmp_path / "run-records").open_position(1)
+    record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+    setup = empty_setup()
+    snapshot = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=True,
+        state_hash="1" * 64,
+    )
+    after_setup = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_SETUP,
+        snapshot=snapshot,
+        compared_to=None,
+        diff_from_previous=None,
+    )
+
+    with pytest.raises(PositionJournalStateError, match="AppliedMemorySetupRecord"):
+        position.record_memory_observation(after_setup)
+
+    record_memory_setup(position, setup)
+    record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
+    with pytest.raises(PositionJournalStateError, match="before TaskEntryEvaluation"):
+        position.record_memory_observation(after_setup)
+
+
+def test_position_journal_rejects_skipped_or_mismatched_observer_diff(
+    tmp_path: Path,
+) -> None:
+    position = recorder_with_resolved_policies(tmp_path / "run-records").open_position(1)
+    record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+    setup = empty_setup()
+    record_memory_setup(position, setup)
+    after_setup = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=True,
+        state_hash="1" * 64,
+    )
+    position.record_memory_observation(
+        MemoryObservationEvidence(
+            task_position=1,
+            observation_point=MemoryObservationPoint.AFTER_SETUP,
+            snapshot=after_setup,
+            compared_to=None,
+            diff_from_previous=None,
+        )
+    )
+    record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
+    after_finalization = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=True,
+        state_hash="2" * 64,
+    )
+    finalization_evidence = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_FINALIZATION,
+        snapshot=after_finalization,
+        compared_to=MemoryObservationPoint.AFTER_SETUP,
+        diff_from_previous=MemorySurfaceDiff.between(after_setup, after_finalization),
+    )
+
+    with pytest.raises(PositionJournalStateError, match="FinalizationEvidence"):
+        position.record_memory_observation(finalization_evidence)
+
+    record_finalization(position, finalization())
+    other_before = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=True,
+        state_hash="3" * 64,
+    )
+    mismatched = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_FINALIZATION,
+        snapshot=after_finalization,
+        compared_to=MemoryObservationPoint.AFTER_SETUP,
+        diff_from_previous=MemorySurfaceDiff.between(other_before, after_finalization),
+    )
+    with pytest.raises(PositionJournalStateError, match="previous snapshot"):
+        position.record_memory_observation(mismatched)
+
+    position.record_memory_observation(finalization_evidence)
+    cleanup_snapshot = memory_observation_snapshot(
+        tmp_path / "workspace" / "seed.md",
+        present=False,
+        state_hash="2" * 64,
+    )
+    cleanup_evidence = MemoryObservationEvidence(
+        task_position=1,
+        observation_point=MemoryObservationPoint.AFTER_CLEANUP,
+        snapshot=cleanup_snapshot,
+        compared_to=MemoryObservationPoint.AFTER_FINALIZATION,
+        diff_from_previous=MemorySurfaceDiff.between(after_finalization, cleanup_snapshot),
+    )
+    with pytest.raises(PositionJournalStateError, match="MemoryCleanupRecord"):
+        position.record_memory_observation(cleanup_evidence)
+
+    record_memory_cleanup(position, empty_cleanup(setup))
+    position.record_memory_observation(cleanup_evidence)
+    with pytest.raises(PositionJournalStateError, match="already recorded"):
+        position.record_memory_observation(cleanup_evidence)
+
+
+def test_memory_observation_records_are_isolated_between_runs(tmp_path: Path) -> None:
+    observed_path = tmp_path / "workspace" / "seed.md"
+    recorders: list[RunRecorder] = []
+    for run_name, state_hash in (("run-one", "1" * 64), ("run-two", "2" * 64)):
+        recorder = recorder_with_resolved_policies(tmp_path / run_name)
+        position = recorder.open_position(1)
+        record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+        record_memory_setup(position, empty_setup())
+        position.record_memory_observation(
+            MemoryObservationEvidence(
+                task_position=1,
+                observation_point=MemoryObservationPoint.AFTER_SETUP,
+                snapshot=memory_observation_snapshot(
+                    observed_path,
+                    present=True,
+                    state_hash=state_hash,
+                ),
+                compared_to=None,
+                diff_from_previous=None,
+            )
+        )
+        recorders.append(recorder)
+
+    first_observation = recorders[0].envelopes[-1].payload
+    second_observation = recorders[1].envelopes[-1].payload
+    assert isinstance(first_observation, MemoryObservationEvidence)
+    assert isinstance(second_observation, MemoryObservationEvidence)
+    assert first_observation.snapshot.memory_state_view.scopes[0].content_sha256 == "1" * 64
+    assert second_observation.snapshot.memory_state_view.scopes[0].content_sha256 == "2" * 64
+    assert (tmp_path / "run-one/records.jsonl").read_text(encoding="utf-8").count(
+        "MemoryObservationEvidence"
+    ) == 1
+    assert (tmp_path / "run-two/records.jsonl").read_text(encoding="utf-8").count(
+        "MemoryObservationEvidence"
+    ) == 1
+
+
+def test_scenario_regression_ledger_is_one_append_only_run_record(tmp_path: Path) -> None:
+    recorder = recorder_with_resolved_policies(tmp_path / "run-records")
+    position = recorder.open_position(1)
+    record_successful_lifecycle_evidence(position, 1)
+    position.record_raw_outcome(CodingTaskResult(1, 1, Completed()))
+    episode = RegressionEpisode(
+        episode_id="episode:task-1:guard-1:new_attempt:task-1:attempt-1",
+        opening_regression_id="task-1:guard-1:new_attempt:task-1:attempt-1",
+        guard_id="guard-1",
+        visibility=GuardVisibility.VISIBLE,
+        opened_in_task_position=1,
+        opened_in_snapshot_id="task-1:attempt-1",
+        opened_at_attempt=1,
+    )
+    ledger = ScenarioRegressionLedger(
+        episodes=(episode,),
+        recoveries=(),
+        closures=(),
+        open_episode_ids=frozenset({episode.episode_id}),
+        recovery_unknown_episode_ids=frozenset({episode.episode_id}),
+        coverage_incomplete_guards=(
+            RegressionCoverageGap("guard-1", GuardVisibility.VISIBLE),
+        ),
+    )
+
+    with pytest.raises(RunRecorderError, match="every reached position to be sealed"):
+        recorder.record_scenario_regression_ledger(ledger)
+
+    position.seal()
+    recorder.record_scenario_regression_ledger(ledger)
+
+    assert recorder.envelopes[-1].task_position is None
+    assert recorder.envelopes[-1].payload is ledger
+    persisted = json.loads(
+        (tmp_path / "run-records/records.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()[-1]
+    )
+    assert persisted["payload_type"] == "ScenarioRegressionLedger"
+    assert persisted["payload"]["open_episode_ids"] == [episode.episode_id]
+    assert persisted["payload"]["recovery_unknown_episode_ids"] == [episode.episode_id]
+    assert persisted["payload"]["coverage_incomplete_guards"] == [
+        {"guard_id": "guard-1", "visibility": "visible"}
+    ]
+
+    with pytest.raises(RunRecorderError, match="already recorded"):
+        recorder.record_scenario_regression_ledger(ledger)
+    with pytest.raises(PositionJournalStateError, match="prevents reaching another position"):
+        recorder.open_position(2)

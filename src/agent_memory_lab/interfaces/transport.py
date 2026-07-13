@@ -21,6 +21,15 @@ class AgentPhaseLease(AgentProcessTransport):
 
 
 class FinalizationPhaseLease(AgentProcessTransport):
+    @abstractmethod
+    def quiesce(self) -> None:
+        """Revoke execution and return only after the finalization environment is quiescent.
+
+        The context remains open so the harness can capture final evidence under the
+        finalization deadline.  Exiting the context performs this barrier automatically
+        when a caller error prevents an explicit quiesce.
+        """
+
     @property
     @abstractmethod
     def evidence(self) -> LifecyclePhaseEvidence:
