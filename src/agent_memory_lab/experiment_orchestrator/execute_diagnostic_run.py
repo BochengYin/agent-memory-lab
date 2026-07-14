@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import os
-import shutil
-import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -23,6 +19,7 @@ from agent_memory_lab.execution.lifecycle_deadline import LifecycleDeadlineTrack
 from agent_memory_lab.feedback.sanitized_failure_feedback import FeedbackLeakGuard
 from agent_memory_lab.interfaces.coding_agent import (
     AgentOutputParserError,
+    AgentSessionContinuityError,
     AgentTransportError,
     CodingAgent,
     CodingAgentError,
@@ -45,7 +42,6 @@ from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
 from agent_memory_lab.memory.audit import MemoryAudit
 from agent_memory_lab.memory.filesystem_contributions import (
     FilesystemContributionContext,
-    ResolvedWorkspaceBinding,
     create_filesystem_memory_setup_manager,
 )
 from agent_memory_lab.memory.setup_manager import (
@@ -81,8 +77,6 @@ from agent_memory_lab.models.audit import (
     MemoryAuditResult,
 )
 from agent_memory_lab.models.benchmark import (
-    CodeStatePolicy,
-    GuardVisibility,
     MaterializedCodingTask,
     RepositoryScenario,
 )
@@ -159,14 +153,16 @@ from agent_memory_lab.models.run_records import (
     PartialAttemptRecord,
     PolicyResolutionRecord,
 )
-from agent_memory_lab.repository_scenario.materialization import (
-    CodingTaskMaterializationError,
-    materialize_coding_task,
-)
 from agent_memory_lab.run_records.recorder import (
     CodingTaskPositionJournal,
     PositionJournalStateError,
     RunRecorder,
+)
+from agent_memory_lab.workspace import (
+    CodingTaskMaterializationError,
+    WorkspaceControlPlaneError,
+    WorkspaceManager,
+    WorkspaceProtocolDivergence,
 )
 
 
@@ -296,13 +292,28 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
         request.work_root / "run-memory-state",
         benchmark_run_id=request.benchmark_run_id,
     )
+    workspace_manager = WorkspaceManager(
+        scenario=request.scenario,
+        work_root=request.work_root,
+    )
     known_state_scopes: dict[str, MemoryStateScope] = {}
     setup_manager = create_filesystem_memory_setup_manager()
     boundary_outcome: FailedBetweenPositions | None = None
     for task_position in selected_positions:
         if task_executions:
-            stale_ids = _reappeared_task_surface_ids(task_executions[-1])
+            stale_ids = tuple(
+                sorted(
+                    set(_reappeared_task_surface_ids(task_executions[-1]))
+                    | set(workspace_manager.unresolved_task_surface_ids)
+                )
+            )
+            boundary_reason = None
             if stale_ids:
+                boundary_reason = (
+                    "task-scoped memory surfaces remained after cleanup: "
+                    + ", ".join(stale_ids)
+                )
+            if boundary_reason is not None:
                 after_task_position = task_position - 1
                 boundary_outcome = request.recorder.record_failed_between_positions(
                     after_task_position=after_task_position,
@@ -313,10 +324,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                             f"{task_position}:stale-memory-surfaces"
                         ),
                         kind=IncidentKind.PROTOCOL,
-                        reason=(
-                            "task-scoped memory surfaces remained after cleanup: "
-                            + ", ".join(stale_ids)
-                        ),
+                        reason=boundary_reason,
                         actor=IncidentActor.UNKNOWN,
                         earliest_affected_task_position=after_task_position,
                         evidence_integrity=True,
@@ -330,16 +338,8 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 break
         task_root = request.work_root / "coding-tasks" / f"position-{task_position}"
         try:
-            materialized = materialize_coding_task(
-                request.scenario,
-                task_position=task_position,
-                destination=task_root / "materialized-task",
-                candidate_seed_source=(
-                    task_executions[-1].materialized_task.candidate_source
-                    if task_executions
-                    and request.scenario.code_state_policy is CodeStatePolicy.CONTINUE
-                    else None
-                ),
+            materialized = workspace_manager.materialize_coding_task(
+                task_position=task_position
             )
         except CodingTaskMaterializationError as error:
             _abort_unreached_workspace_prepare(
@@ -350,7 +350,30 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 incident_kind=IncidentKind.BENCHMARK,
                 incident_actor=IncidentActor.BENCHMARK,
             )
-        except OSError as error:
+        except WorkspaceProtocolDivergence as error:
+            after_task_position = task_position - 1
+            boundary_outcome = request.recorder.record_failed_between_positions(
+                after_task_position=after_task_position,
+                before_task_position=task_position,
+                incident=BenchmarkRunIncident(
+                    incident_id=(
+                        f"{request.benchmark_run_id}:between-{after_task_position}-"
+                        f"{task_position}:workspace-divergence"
+                    ),
+                    kind=IncidentKind.PROTOCOL,
+                    reason=str(error),
+                    actor=IncidentActor.UNKNOWN,
+                    earliest_affected_task_position=after_task_position,
+                    evidence_integrity=True,
+                ),
+            )
+            raw_results.extend(
+                CodingTaskResult(position, None, NotReached())
+                for position in selected_positions
+                if position >= task_position
+            )
+            break
+        except (OSError, WorkspaceControlPlaneError) as error:
             _abort_unreached_workspace_prepare(
                 request,
                 task_position=task_position,
@@ -374,6 +397,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 ),
                 state_store=state_store,
                 setup_manager=setup_manager,
+                workspace_manager=workspace_manager,
                 selected_mechanism_id=selected_mechanism_id,
             )
         except _ScoredCodingTaskTerminated as termination:
@@ -494,6 +518,7 @@ def _execute_coding_task(
     memory_state_view: MemoryStateView,
     state_store: RunMemoryStateStore,
     setup_manager: MemorySetupManager,
+    workspace_manager: WorkspaceManager,
     selected_mechanism_id: str,
 ) -> _CodingTaskExecutionResult:
     if request.task_position is None:
@@ -505,6 +530,7 @@ def _execute_coding_task(
             request,
             materialized,
             position,
+            workspace_manager=workspace_manager,
             phase=EvaluationPhase.PRE_SETUP,
             attempt_number=None,
             destination=request.work_root / "snapshots/pre-setup",
@@ -590,7 +616,7 @@ def _execute_coding_task(
             contribution_context = FilesystemContributionContext(
                 benchmark_run_id=request.benchmark_run_id,
                 coding_task_id=materialized.coding_task.coding_task_id,
-                candidate_source=materialized.candidate_source,
+                workspace_manager=workspace_manager,
                 task_surface_root=request.work_root / "harness-memory-surfaces",
                 memory_state_store=state_store,
                 state_scopes=plan.state_scopes,
@@ -795,6 +821,7 @@ def _execute_coding_task(
             request,
             materialized,
             position,
+            workspace_manager=workspace_manager,
             phase=EvaluationPhase.TASK_ENTRY,
             attempt_number=None,
             destination=request.work_root / "snapshots/task-entry",
@@ -928,6 +955,17 @@ def _execute_coding_task(
                     ),
                     lease,
                 )
+        except AgentSessionContinuityError as error:
+            _abort_infrastructure(
+                request,
+                materialized,
+                position,
+                phase=RunPhase.AGENT,
+                partial_state=RunPartialState.AGENT_PARTIAL,
+                reason=str(error),
+                setup=setup,
+                task_environment=task_environment,
+            )
         except AgentOutputParserError:
             if _sealed_agent_phase_evidence(lease) is None:
                 _abort_infrastructure(
@@ -1050,6 +1088,7 @@ def _execute_coding_task(
                 request,
                 materialized,
                 position,
+                workspace_manager=workspace_manager,
                 phase=EvaluationPhase.ATTEMPT,
                 attempt_number=attempt_number,
                 destination=request.work_root / f"snapshots/attempt-{attempt_number}",
@@ -2550,25 +2589,13 @@ def _evaluate_snapshot(
     materialized: MaterializedCodingTask,
     position: CodingTaskPositionJournal,
     *,
+    workspace_manager: WorkspaceManager,
     phase: EvaluationPhase,
     attempt_number: int | None,
     destination: Path,
 ):
-    _verify_protected_visible_guards(
-        materialized,
-        request.scenario,
-        phase=phase,
-    )
-    snapshot = _freeze_candidate_snapshot(
-        materialized.candidate_source,
-        destination,
-        phase=phase,
-        workspace_bindings=(
-            request._memory_setup_runtime.context.resolved_workspace_bindings
-            if phase is not EvaluationPhase.PRE_SETUP
-            and request._memory_setup_runtime is not None
-            else ()
-        ),
+    snapshot = workspace_manager.freeze_evaluation_snapshot(
+        destination=destination,
     )
     snapshot_suffix = phase.value if attempt_number is None else f"{phase.value}:{attempt_number}"
     phase_request = EvaluationPhaseRequest(
@@ -2648,152 +2675,6 @@ def _record_pre_agent_evaluation(
             reason=result.infrastructure_failure_reason,
             setup=setup,
         )
-
-
-def _verify_protected_visible_guards(
-    materialized: MaterializedCodingTask,
-    scenario: RepositoryScenario,
-    *,
-    phase: EvaluationPhase,
-) -> None:
-    visible_guards = tuple(
-        guard
-        for guard in scenario.authoritative_guards
-        if guard.visibility is GuardVisibility.VISIBLE
-    )
-    if not visible_guards:
-        return
-    root = materialized.visible_guard_root
-    for guard in visible_guards:
-        target = None if root is None else root / guard.guard_id / Path(guard.source_path.name)
-        if target is None or target.is_symlink() or not target.is_file():
-            _raise_visible_guard_divergence(
-                f"protected visible guard is unavailable: {guard.guard_id}",
-                phase,
-            )
-        actual_hash = hashlib.sha256(target.read_bytes()).hexdigest()
-        if not hmac.compare_digest(actual_hash, guard.content_sha256):
-            _raise_visible_guard_divergence(
-                f"protected visible guard hash changed: {guard.guard_id}",
-                phase,
-            )
-
-
-def _raise_visible_guard_divergence(reason: str, phase: EvaluationPhase) -> NoReturn:
-    if phase is EvaluationPhase.PRE_SETUP:
-        raise GuardAssetDivergence(reason)
-    raise GuardAssetDivergence.protected_visible_surface(
-        reason,
-        actor=IncidentActor.UNKNOWN,
-    )
-
-
-def _freeze_candidate_snapshot(
-    source: Path,
-    destination: Path,
-    *,
-    phase: EvaluationPhase,
-    workspace_bindings: tuple[ResolvedWorkspaceBinding, ...] = (),
-) -> Path:
-    unsafe_source = _first_unsafe_candidate_entry(source)
-    if unsafe_source is not None:
-        _raise_candidate_surface_divergence(unsafe_source, source, phase)
-    try:
-        shutil.copytree(source, destination, symlinks=True)
-    except shutil.SpecialFileError as error:
-        _raise_candidate_surface_divergence(Path(error.args[0]), source, phase)
-    _merge_workspace_bindings_into_snapshot(
-        source,
-        destination,
-        workspace_bindings,
-        phase=phase,
-    )
-    unsafe_snapshot = _first_unsafe_candidate_entry(destination)
-    if unsafe_snapshot is not None:
-        _raise_candidate_surface_divergence(unsafe_snapshot, destination, phase)
-    for path in (destination, *destination.rglob("*")):
-        mode = stat.S_IMODE(path.stat().st_mode)
-        mode_without_writes = mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
-        if path.is_dir():
-            path.chmod(mode_without_writes | stat.S_IRUSR | stat.S_IXUSR)
-        else:
-            path.chmod(mode_without_writes | stat.S_IRUSR)
-    return destination
-
-
-def _merge_workspace_bindings_into_snapshot(
-    candidate_source: Path,
-    snapshot: Path,
-    bindings: tuple[ResolvedWorkspaceBinding, ...],
-    *,
-    phase: EvaluationPhase,
-) -> None:
-    """Render the same readonly overlay bytes into evaluator product snapshots."""
-
-    for binding in bindings:
-        candidate_target = candidate_source.joinpath(
-            *binding.workspace_relative_target.parts
-        )
-        snapshot_target = snapshot.joinpath(*binding.workspace_relative_target.parts)
-        staged_source = binding.source_path
-        try:
-            candidate_metadata = candidate_target.lstat()
-            snapshot_metadata = snapshot_target.lstat()
-            staged_metadata = staged_source.lstat()
-            if (
-                stat.S_ISLNK(candidate_metadata.st_mode)
-                or not stat.S_ISREG(candidate_metadata.st_mode)
-                or candidate_metadata.st_size != 0
-                or stat.S_ISLNK(snapshot_metadata.st_mode)
-                or not stat.S_ISREG(snapshot_metadata.st_mode)
-                or snapshot_metadata.st_size != 0
-                or stat.S_ISLNK(staged_metadata.st_mode)
-                or not stat.S_ISREG(staged_metadata.st_mode)
-            ):
-                raise OSError("workspace overlay shape changed")
-            content = staged_source.read_bytes()
-        except OSError:
-            _raise_candidate_surface_divergence(candidate_target, candidate_source, phase)
-        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), binding.content_sha256):
-            _raise_candidate_surface_divergence(candidate_target, candidate_source, phase)
-        snapshot_target.chmod(stat.S_IMODE(snapshot_metadata.st_mode) | stat.S_IWUSR)
-        snapshot_target.write_bytes(content)
-
-
-def _first_unsafe_candidate_entry(root: Path) -> Path | None:
-    if root.is_symlink() or not root.is_dir():
-        return root
-    pending = [root]
-    while pending:
-        directory = pending.pop()
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                path = Path(entry.path)
-                if entry.is_symlink():
-                    return path
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append(path)
-                elif not entry.is_file(follow_symlinks=False):
-                    return path
-    return None
-
-
-def _raise_candidate_surface_divergence(
-    unsafe_path: Path,
-    root: Path,
-    phase: EvaluationPhase,
-) -> NoReturn:
-    try:
-        displayed_path = unsafe_path.relative_to(root).as_posix()
-    except ValueError:
-        displayed_path = unsafe_path.name
-    reason = f"candidate snapshot contains a symlink or special file: {displayed_path}"
-    if phase is EvaluationPhase.PRE_SETUP:
-        raise GuardAssetDivergence(reason)
-    raise GuardAssetDivergence.protected_candidate_surface(
-        reason,
-        actor=IncidentActor.UNKNOWN,
-    )
 
 
 def _sealed_agent_phase_evidence(lease):

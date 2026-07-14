@@ -87,10 +87,8 @@ from agent_memory_lab.models.run_records import (
     PositionReached,
     PositionSealed,
 )
-from agent_memory_lab.repository_scenario.materialization import (
-    CodingTaskMaterializationError,
-)
 from agent_memory_lab.run_records.recorder import RunRecorder
+from agent_memory_lab.workspace import CodingTaskMaterializationError, WorkspaceManager
 
 
 def lifecycle_evidence_for_request(
@@ -1166,11 +1164,7 @@ def test_workspace_materialization_failure_aborts_before_position_reached(
         del args, kwargs
         raise CodingTaskMaterializationError("synthetic reset schema failure")
 
-    monkeypatch.setattr(
-        "agent_memory_lab.experiment_orchestrator.execute_diagnostic_run."
-        "materialize_coding_task",
-        fail_materialization,
-    )
+    monkeypatch.setattr(WorkspaceManager, "materialize_coding_task", fail_materialization)
 
     with pytest.raises(DiagnosticRunError, match="synthetic reset schema failure"):
         execute_diagnostic_run(
@@ -1211,16 +1205,45 @@ def test_workspace_materialization_io_failure_is_infrastructure_not_benchmark_in
         del args, kwargs
         raise OSError("synthetic candidate seed copy failure")
 
-    monkeypatch.setattr(
-        "agent_memory_lab.experiment_orchestrator.execute_diagnostic_run."
-        "materialize_coding_task",
-        fail_materialization,
-    )
+    monkeypatch.setattr(WorkspaceManager, "materialize_coding_task", fail_materialization)
 
     with pytest.raises(DiagnosticRunError, match="candidate seed copy failure"):
         execute_diagnostic_run(
             DiagnosticRunRequest(
                 "workspace-prepare-io-failure",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                FailingEvaluationEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    incident, abort, disposition = [envelope.payload for envelope in recorder.envelopes[-3:]]
+    assert isinstance(incident, BenchmarkRunIncident)
+    assert incident.kind is IncidentKind.INFRASTRUCTURE
+    assert isinstance(abort, RunAbort)
+    assert abort.phase is RunPhase.WORKSPACE_PREPARE
+    assert abort.reached_task_position is None
+    assert disposition is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_workspace_destination_collision_is_infrastructure_not_benchmark_invalid(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+    destination = tmp_path / "work/coding-tasks/position-1/materialized-task"
+    destination.mkdir(parents=True)
+
+    with pytest.raises(DiagnosticRunError, match="destination already exists"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "workspace-destination-collision",
                 scenario,
                 1,
                 tmp_path / "work",

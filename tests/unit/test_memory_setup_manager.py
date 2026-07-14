@@ -12,6 +12,9 @@ from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
 from agent_memory_lab.memory.setup_journal import AppliedMemorySetupJournal
 from agent_memory_lab.memory.setup_manager import (
     AppliedContributionResult,
+    CleanupBoundaryVerified,
+    CleanupBoundaryVerifier,
+    ContributionRemovalContext,
     MemoryContributionApplier,
     MemoryContributionRemovalError,
     MemoryContributionSetupError,
@@ -72,6 +75,22 @@ class SyntheticRemovalContext:
     coding_task_id: str
     surface_root: Path
     events: list[str]
+
+
+class SyntheticCleanupBoundaryVerifier(CleanupBoundaryVerifier):
+    def __init__(self, events: list[str], *, return_valid_evidence: bool = True) -> None:
+        self._events = events
+        self._return_valid_evidence = return_valid_evidence
+
+    def verify(
+        self,
+        context: ContributionRemovalContext,
+    ) -> CleanupBoundaryVerified:
+        del context
+        self._events.append("verify-cleanup-boundary")
+        if self._return_valid_evidence:
+            return CleanupBoundaryVerified()
+        return False  # type: ignore[return-value]
 
 
 class SyntheticApplier(MemoryContributionApplier):
@@ -744,7 +763,8 @@ def test_cleanup_deadline_stops_without_claiming_unattempted_removals(tmp_path: 
                 resource_kind=MemoryCleanupResourceKind.MANAGED_BLOCK,
                 removal_error=HostDeadlineExpired("cleanup deadline expired"),
             ),
-        )
+        ),
+        cleanup_boundary_verifier=SyntheticCleanupBoundaryVerifier(events),
     )
     setup = manager.materialize(
         _plan(
@@ -768,9 +788,43 @@ def test_cleanup_deadline_stops_without_claiming_unattempted_removals(tmp_path: 
     assert cleanup.removed_contribution_ids == ()
     assert cleanup.reason == "third: cleanup deadline expired"
     assert [event for event in events if event.startswith("remove:")] == ["remove:third"]
+    assert "verify-cleanup-boundary" not in events
     assert (tmp_path / "surfaces" / "first").exists()
     assert (tmp_path / "surfaces" / "second").exists()
     assert (tmp_path / "surfaces" / "third").exists()
+
+
+def test_cleanup_boundary_requires_exact_typed_positive_evidence(tmp_path: Path) -> None:
+    journal_path = tmp_path / "setup.jsonl"
+    events: list[str] = []
+    apply_context, removal_context = _contexts(tmp_path, journal_path, events)
+    manager = MemorySetupManager(
+        (),
+        cleanup_boundary_verifier=SyntheticCleanupBoundaryVerifier(
+            events,
+            return_valid_evidence=False,
+        ),
+    )
+    setup = manager.materialize(
+        _plan(),
+        journal_path=journal_path,
+        apply_context=apply_context,
+        setup_phase_evidence_id="task-1:setup:evidence",
+    )
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=removal_context,
+        cleanup_phase_evidence_id="task-1:cleanup:evidence",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.HARNESS
+    assert cleanup.reason == (
+        "cleanup boundary: CleanupBoundaryVerifier.verify must return "
+        "CleanupBoundaryVerified"
+    )
+    assert events == ["verify-cleanup-boundary"]
 
 
 def test_registry_dispatches_by_exact_contribution_type_and_rejects_subclasses(

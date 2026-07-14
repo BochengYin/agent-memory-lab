@@ -22,6 +22,7 @@ from agent_memory_lab.implementations.memory_mechanisms.synthetic_setup import (
 )
 from agent_memory_lab.interfaces.coding_agent import (
     AgentOutputParserError,
+    AgentSessionContinuityError,
     AgentTransportError,
     CodingAgent,
     CodingAgentError,
@@ -124,6 +125,7 @@ from agent_memory_lab.models.outcomes import (
     CompletedBenchmarkRun,
     Exhausted,
     FailedAt,
+    FailedBetweenPositions,
     IncidentActor,
     IncidentKind,
     MechanismFailed,
@@ -144,6 +146,7 @@ from agent_memory_lab.models.run_records import (
     PositionSealed,
 )
 from agent_memory_lab.run_records.recorder import RunRecorder
+from agent_memory_lab.workspace import WorkspaceManager, WorkspaceProtocolDivergence
 
 
 class RecordingSession(CodingTaskSession):
@@ -996,6 +999,64 @@ class FaultingAgent(CodingAgent):
     ) -> CodingTaskSession:
         del request
         return self.session
+
+
+def test_session_continuity_failure_aborts_before_attempt_evaluation(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    class EvaluationTrackingEnvironment(SequencedEvaluationEnvironment):
+        def __init__(self) -> None:
+            super().__init__(passing_attempt=1)
+            self.evaluation_phases: list[EvaluationPhase] = []
+
+        def run_evaluation_phase(
+            self, request: EvaluationPhaseRequest
+        ) -> EvaluationPhaseExecution:
+            self.evaluation_phases.append(request.phase)
+            return super().run_evaluation_phase(request)
+
+    environment = EvaluationTrackingEnvironment()
+
+    with pytest.raises(
+        DiagnosticRunError,
+        match="provider session continuity could not be proven",
+    ):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                benchmark_run_id="session-continuity-failure",
+                scenario=scenario,
+                task_position=1,
+                work_root=tmp_path / "work",
+                policies=policies,
+                agent=FaultingAgent(
+                    AgentSessionContinuityError(
+                        "provider session continuity could not be proven"
+                    )
+                ),
+                memory_mechanism=CountingMemoryMechanism(),
+                execution_environment=environment,
+                feedback_projector=SanitizedFailureFeedbackProjector(),
+                recorder=recorder,
+            )
+        )
+
+    assert EvaluationPhase.ATTEMPT not in environment.evaluation_phases
+    assert environment.task_environment.closed is True
+    incident = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, BenchmarkRunIncident)
+    )
+    assert incident.kind is IncidentKind.INFRASTRUCTURE
+    assert incident.actor is IncidentActor.INFRASTRUCTURE
+    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+    assert any(
+        isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes
+    )
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 
 
 def test_start_session_failure_closes_and_seals_the_reached_position(tmp_path: Path) -> None:
@@ -2638,6 +2699,115 @@ def test_stale_surface_observed_before_seal_fails_the_current_position(
     assert incident.kind is IncidentKind.PROTOCOL
     assert incident.earliest_affected_task_position == 1
     assert "task-position-overlay" in incident.reason
+
+
+def test_candidate_root_divergence_between_positions_never_reaches_the_next_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def reject_changed_candidate_root(self: WorkspaceManager) -> None:
+        del self
+        raise WorkspaceProtocolDivergence("canonical candidate root identity changed")
+
+    monkeypatch.setattr(
+        WorkspaceManager,
+        "verify_ready_for_next_task",
+        reject_changed_candidate_root,
+    )
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "candidate-root-between-tasks",
+            scenario,
+            None,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            SequencedEvaluationEnvironment(passing_attempt=1),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    assert isinstance(result.raw_coding_task_results[0].outcome, Completed)
+    assert isinstance(result.raw_coding_task_results[1].outcome, NotReached)
+    assert isinstance(result.raw_benchmark_run_outcome, FailedBetweenPositions)
+    assert result.raw_benchmark_run_outcome.after_task_position == 1
+    assert result.raw_benchmark_run_outcome.before_task_position == 2
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert recorder.reached_positions == (1,)
+    incident = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, BenchmarkRunIncident)
+        and envelope.payload.reason == "canonical candidate root identity changed"
+    )
+    assert incident.kind is IncidentKind.PROTOCOL
+    assert incident.earliest_affected_task_position == 1
+
+
+def test_continue_candidate_symlink_between_positions_is_scored_without_reaching_next_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    scenario = replace(scenario, code_state_policy=CodeStatePolicy.CONTINUE)
+    recorder = RunRecorder(tmp_path / "run-records")
+    original_verify = WorkspaceManager.verify_ready_for_next_task
+
+    def inject_candidate_symlink_after_position_seal(
+        self: WorkspaceManager,
+    ) -> None:
+        original_verify(self)
+        outside = tmp_path / "late-boundary-target"
+        outside.mkdir()
+        (self.candidate_source / "late-boundary-link").symlink_to(
+            outside,
+            target_is_directory=True,
+        )
+
+    monkeypatch.setattr(
+        WorkspaceManager,
+        "verify_ready_for_next_task",
+        inject_candidate_symlink_after_position_seal,
+    )
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "continue-symlink-between-tasks",
+            scenario,
+            None,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            CountingMemoryMechanism(),
+            SequencedEvaluationEnvironment(passing_attempt=1),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    assert isinstance(result.raw_coding_task_results[0].outcome, Completed)
+    assert isinstance(result.raw_coding_task_results[1].outcome, NotReached)
+    assert isinstance(result.raw_benchmark_run_outcome, FailedBetweenPositions)
+    assert result.raw_benchmark_run_outcome.after_task_position == 1
+    assert result.raw_benchmark_run_outcome.before_task_position == 2
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert recorder.reached_positions == (1,)
+    assert [
+        envelope.payload.task_position
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, PositionReached)
+    ] == [1]
+    assert [
+        envelope.payload.task_position
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, PositionSealed)
+    ] == [1]
 
 
 def test_earlier_attempt_protocol_failure_wins_over_later_cleanup_protocol_failure(

@@ -24,6 +24,10 @@ class AgentTransportError(CodingAgentError):
     """The provider/session transport failed while the environment stayed healthy."""
 
 
+class AgentSessionContinuityError(CodingAgentError):
+    """The continuing provider session identity or existence could not be proven."""
+
+
 class CodingTaskSession(ABC):
     @property
     @abstractmethod

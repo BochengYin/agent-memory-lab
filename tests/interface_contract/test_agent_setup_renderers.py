@@ -19,10 +19,14 @@ from agent_memory_lab.models.agent_setup import (
 )
 
 
-def local_handler(relative_path: str) -> LocalHookHandler:
+def local_handler(
+    relative_path: str,
+    *,
+    content: bytes = b"#!/bin/sh\nexit 0\n",
+) -> LocalHookHandler:
     return LocalHookHandler(
         relative_path=PurePosixPath(relative_path),
-        content=b"#!/bin/sh\nexit 0\n",
+        content=content,
         timeout_seconds=30,
     )
 
@@ -98,25 +102,20 @@ def test_instruction_marker_encoding_is_injective_when_ids_contain_colons() -> N
     ),
     (
         (
-            ClaudeCodeAgentSetupRenderer(
-                native_hook_contract_version="claude-code-hooks-contract-fixture-v1",
-            ),
+            ClaudeCodeAgentSetupRenderer(),
             PurePosixPath(".claude/settings.json"),
             "Bash",
             (),
             "claude-code",
-            "claude-code-hooks-contract-fixture-v1",
+            "claude-code-2.1.185-hooks",
         ),
         (
-            CodexAgentSetupRenderer(
-                native_hook_contract_version="codex-hooks-contract-fixture-v1",
-                shell_tool_names=("exec_command", "write_stdin"),
-            ),
+            CodexAgentSetupRenderer(),
             PurePosixPath(".codex/hooks.json"),
-            "^(?:exec_command|write_stdin)$",
+            "Bash",
             ("features.hooks",),
             "codex",
-            "codex-hooks-contract-fixture-v1",
+            "codex-cli-0.144.1-hooks",
         ),
     ),
 )
@@ -193,6 +192,54 @@ def test_hook_bundle_resolves_provider_events_matchers_and_local_handlers(
     assert rendered.configuration == expected_configuration
 
 
+@pytest.mark.parametrize(
+    "renderer",
+    (ClaudeCodeAgentSetupRenderer(), CodexAgentSetupRenderer()),
+)
+def test_rendered_hook_bundle_carries_an_exact_hash_for_every_owned_handler(
+    renderer: ClaudeCodeAgentSetupRenderer | CodexAgentSetupRenderer,
+) -> None:
+    contribution = AgentHookBundle(
+        contribution_id="hash-evidence-hooks",
+        owner="memory-mechanism",
+        hooks=(
+            AgentHook(
+                hook_id="pre-flight",
+                event=AgentHookEvent.SESSION_START,
+                handler=local_handler(
+                    ".memory/hooks/pre-flight.sh",
+                    content=b"#!/bin/sh\nprintf pre-flight\n",
+                ),
+            ),
+            AgentHook(
+                hook_id="error-detector",
+                event=AgentHookEvent.POST_TOOL_USE,
+                handler=local_handler(
+                    ".memory/hooks/error-detector.sh",
+                    content=b"#!/bin/sh\nprintf error-detector\n",
+                ),
+                tool_category=ToolCategory.SHELL_COMMAND,
+            ),
+        ),
+    )
+
+    rendered = renderer.render_hook_bundle(contribution)
+
+    assert tuple(
+        (hook.hook_id, hook.handler_content_sha256)
+        for hook in rendered.resolved_hooks
+    ) == (
+        (
+            "pre-flight",
+            "5a94cdb9f216f145de8641d721306a28ad5e1c2e954fd05e7c50f0d9ceb335d7",
+        ),
+        (
+            "error-detector",
+            "6d8059a10e02c0f2903da6a43555c00484006bcac7be9728d3b708c36d97e42a",
+        ),
+    )
+
+
 def test_codex_rejects_unsupported_session_end_without_dropping_the_hook() -> None:
     contribution = AgentHookBundle(
         contribution_id="finalization-hooks",
@@ -206,64 +253,14 @@ def test_codex_rejects_unsupported_session_end_without_dropping_the_hook() -> No
         ),
     )
 
-    claude_rendered = ClaudeCodeAgentSetupRenderer(
-        native_hook_contract_version="claude-code-hooks-contract-fixture-v1"
-    ).render_hook_bundle(contribution)
+    claude_rendered = ClaudeCodeAgentSetupRenderer().render_hook_bundle(contribution)
     assert claude_rendered.resolved_hooks[0].native_event == "SessionEnd"
 
     with pytest.raises(
         AgentSetupRenderError,
         match="session-finalizer.*session_end",
     ):
-        CodexAgentSetupRenderer(
-            native_hook_contract_version="codex-hooks-contract-fixture-v1"
-        ).render_hook_bundle(contribution)
-
-
-@pytest.mark.parametrize(
-    "renderer",
-    (ClaudeCodeAgentSetupRenderer(), CodexAgentSetupRenderer()),
-)
-def test_hook_renderer_requires_an_explicit_native_contract_pin(
-    renderer: ClaudeCodeAgentSetupRenderer | CodexAgentSetupRenderer,
-) -> None:
-    contribution = AgentHookBundle(
-        contribution_id="session-hooks",
-        owner="memory-mechanism",
-        hooks=(
-            AgentHook(
-                hook_id="session-observer",
-                event=AgentHookEvent.SESSION_START,
-                handler=local_handler(".memory/hooks/session.sh"),
-            ),
-        ),
-    )
-
-    with pytest.raises(AgentSetupRenderError, match="native hook contract version"):
-        renderer.render_hook_bundle(contribution)
-
-
-def test_codex_refuses_to_guess_shell_tool_names_before_contract_pin() -> None:
-    contribution = AgentHookBundle(
-        contribution_id="shell-hooks",
-        owner="memory-mechanism",
-        hooks=(
-            AgentHook(
-                hook_id="shell-observer",
-                event=AgentHookEvent.POST_TOOL_USE,
-                handler=local_handler(".memory/hooks/shell.sh"),
-                tool_category=ToolCategory.SHELL_COMMAND,
-            ),
-        ),
-    )
-
-    with pytest.raises(
-        AgentSetupRenderError,
-        match="shell-observer.*shell_command",
-    ):
-        CodexAgentSetupRenderer(
-            native_hook_contract_version="codex-hooks-contract-fixture-v1"
-        ).render_hook_bundle(contribution)
+        CodexAgentSetupRenderer().render_hook_bundle(contribution)
 
 
 def test_hook_renderer_rejects_handler_path_that_contains_the_native_config() -> None:
@@ -280,6 +277,4 @@ def test_hook_renderer_rejects_handler_path_that_contains_the_native_config() ->
     )
 
     with pytest.raises(AgentSetupRenderError, match="paths must not overlap"):
-        ClaudeCodeAgentSetupRenderer(
-            native_hook_contract_version="claude-code-hooks-contract-fixture-v1"
-        ).render_hook_bundle(contribution)
+        ClaudeCodeAgentSetupRenderer().render_hook_bundle(contribution)

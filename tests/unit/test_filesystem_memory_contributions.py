@@ -13,9 +13,17 @@ from agent_memory_lab.memory.filesystem_contributions import (
     MemoryStateMountApplier,
     WorkspaceOverlayApplier,
     create_filesystem_memory_setup_manager,
+    recover_workspace_manager_for_cleanup,
 )
+from agent_memory_lab.memory.setup_journal import AppliedMemorySetupJournal
 from agent_memory_lab.memory.setup_manager import MemorySetupManager, MemorySetupTransactionFailed
 from agent_memory_lab.memory.state_store import RunMemoryStateStore
+from agent_memory_lab.models.benchmark import (
+    CodeStatePolicy,
+    CodingTask,
+    RepositoryScenario,
+)
+from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     DeterministicFileInitializer,
@@ -28,6 +36,32 @@ from agent_memory_lab.models.memory import (
     MemoryStateScope,
     WorkspaceOverlay,
 )
+from agent_memory_lab.workspace import WorkspaceManager, WorkspaceProtocolDivergence
+
+
+def _repository_scenario(tmp_path: Path, *, coding_task_id: str) -> RepositoryScenario:
+    scenario_root = tmp_path / "scenario-sources" / coding_task_id
+    repository_source = scenario_root / "public/repository"
+    repository_source.mkdir(parents=True, exist_ok=True)
+    return RepositoryScenario(
+        schema_version=1,
+        scenario_id=f"scenario-{coding_task_id}",
+        version="1",
+        source_revision="0123456789abcdef",
+        bundle_root=scenario_root,
+        repository_source_path=PurePosixPath("public/repository"),
+        code_state_policy=CodeStatePolicy.RESET,
+        coding_tasks=(
+            CodingTask(
+                coding_task_id=coding_task_id,
+                position=1,
+                specification_path=PurePosixPath("public/coding_tasks/task.md"),
+                specification="Synthetic task.\n",
+            ),
+        ),
+        authoritative_guards=(),
+        evaluation_invocation_plan=EvaluationInvocationPlan((), frozenset()),
+    )
 
 
 def _context(
@@ -36,14 +70,24 @@ def _context(
     coding_task_id: str = "task-1",
     memory_state_store: RunMemoryStateStore | None = None,
     state_scopes: tuple[MemoryStateScope, ...] = (),
+    scenario: RepositoryScenario | None = None,
 ) -> FilesystemContributionContext:
-    candidate_source = tmp_path / coding_task_id / "candidate"
-    candidate_source.mkdir(parents=True)
+    scenario = scenario or _repository_scenario(
+        tmp_path,
+        coding_task_id=coding_task_id,
+    )
+    workspace_manager = WorkspaceManager(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs" / coding_task_id,
+    )
+    workspace_manager.materialize_coding_task(task_position=1)
+    task_surface_root = tmp_path / coding_task_id / "harness-task-surfaces"
+    task_surface_root.parent.mkdir(parents=True)
     return FilesystemContributionContext(
         benchmark_run_id="run-1",
         coding_task_id=coding_task_id,
-        candidate_source=candidate_source,
-        task_surface_root=tmp_path / coding_task_id / "harness-task-surfaces",
+        workspace_manager=workspace_manager,
+        task_surface_root=task_surface_root,
         memory_state_store=memory_state_store
         or RunMemoryStateStore(tmp_path / "memory-state", benchmark_run_id="run-1"),
         state_scopes=state_scopes,
@@ -116,7 +160,7 @@ def test_workspace_overlay_is_journaled_before_install_and_reconciles_exact_owne
 ) -> None:
     context = _context(tmp_path)
     journal_path = tmp_path / "setup.jsonl"
-    manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    manager = create_filesystem_memory_setup_manager()
 
     setup = manager.materialize(
         _overlay_plan(),
@@ -159,9 +203,431 @@ def test_workspace_overlay_is_journaled_before_install_and_reconciles_exact_owne
     assert not (context.candidate_source / ".agent-memory").exists()
 
 
+def test_recovered_applied_overlay_reconciles_from_exact_wal_shape(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    journal_path = tmp_path / "setup.jsonl"
+    setup_manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    setup_manager.materialize(
+        _overlay_plan(),
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+
+    cleanup = setup_manager.reconcile(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert cleanup.removed_contribution_ids == ("public-seed",)
+    assert not mount_point.exists()
+    assert recovered_workspace.unresolved_task_surface_ids == ()
+
+
+def test_recovered_overlay_reconciles_an_exact_logical_replacement(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    journal_path = tmp_path / "setup.jsonl"
+    setup_manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    setup_manager.materialize(
+        _overlay_plan(),
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    original_inode = mount_point.stat().st_ino
+    replacement = mount_point.with_name("replacement")
+    replacement.write_bytes(b"")
+    replacement.chmod(0o444)
+    os.replace(replacement, mount_point)
+    assert mount_point.stat().st_ino != original_inode
+
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+
+    cleanup = setup_manager.reconcile(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert not mount_point.exists()
+
+
+def test_recovered_overlay_rejects_replacement_after_recovery_attachment(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    journal_path = tmp_path / "setup.jsonl"
+    setup_manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    setup_manager.materialize(
+        _overlay_plan(),
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+
+    replacement = mount_point.with_name("replacement")
+    replacement.write_bytes(b"")
+    replacement.chmod(0o444)
+    os.replace(replacement, mount_point)
+    cleanup = setup_manager.reconcile(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert mount_point.exists()
+
+
+def test_recovered_applied_overlay_rejects_a_readonly_permission_downgrade(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    setup_manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    setup = setup_manager.materialize(
+        _overlay_plan(),
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    assert setup.setup_status is MemorySetupStatus.COMPLETE
+    assert setup.entries[0].applied_sequence_number is not None
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    mount_point.chmod(0o400)
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        tmp_path / "setup.jsonl"
+    )
+
+    with pytest.raises(
+        WorkspaceProtocolDivergence,
+        match="recovered workspace overlay shape changed",
+    ):
+        recover_workspace_manager_for_cleanup(
+            scenario=scenario,
+            work_root=tmp_path / "workspace-runs/task-1",
+            task_position=1,
+            setup_record=recovered_setup,
+        )
+
+    assert mount_point.exists()
+
+
+@pytest.mark.parametrize("replacement_kind", ["symlink", "readonly_directory"])
+def test_recovered_applied_overlay_classifies_a_changed_target_type_as_protocol_divergence(
+    tmp_path: Path,
+    replacement_kind: str,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    setup_manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    setup_manager.materialize(
+        _overlay_plan(),
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    mount_point.unlink()
+    if replacement_kind == "symlink":
+        outside = tmp_path / "outside-placeholder"
+        outside.write_bytes(b"")
+        mount_point.symlink_to(outside)
+    else:
+        mount_point.mkdir()
+        mount_point.chmod(0o444)
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        tmp_path / "setup.jsonl"
+    )
+
+    try:
+        with pytest.raises(
+            WorkspaceProtocolDivergence,
+            match="recovered workspace overlay shape changed",
+        ):
+            recover_workspace_manager_for_cleanup(
+                scenario=scenario,
+                work_root=tmp_path / "workspace-runs/task-1",
+                task_position=1,
+                setup_record=recovered_setup,
+            )
+    finally:
+        if replacement_kind == "readonly_directory":
+            mount_point.chmod(0o755)
+
+
+def test_recovered_prepared_overlay_is_rolled_back_before_an_agent_can_start(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    plan = _overlay_plan()
+    applier = WorkspaceOverlayApplier()
+    journal_path = tmp_path / "prepared-overlay.jsonl"
+    journal = AppliedMemorySetupJournal(journal_path, plan)
+    prepared = applier.prepare(plan.contributions[0], context)
+    journal.prepare(prepared)
+    applier.apply(prepared, context)
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        journal_path,
+        interrupted_phase_evidence_id="task-1:interrupted-setup",
+    )
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+
+    cleanup = MemorySetupManager((applier,)).rollback(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert cleanup.removed_contribution_ids == ("public-seed",)
+    assert not mount_point.exists()
+    assert recovered_workspace.unresolved_task_surface_ids == ()
+
+
+def test_recovered_prepared_overlay_removes_a_pre_fchmod_crash_placeholder(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    plan = _overlay_plan()
+    applier = WorkspaceOverlayApplier()
+    journal_path = tmp_path / "prepared-overlay.jsonl"
+    journal = AppliedMemorySetupJournal(journal_path, plan)
+    prepared = applier.prepare(plan.contributions[0], context)
+    journal.prepare(prepared)
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    mount_point.parent.mkdir(parents=True)
+    mount_point.touch(mode=0o400)
+    mount_point.chmod(0o400)
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        journal_path,
+        interrupted_phase_evidence_id="task-1:interrupted-setup",
+    )
+
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+    cleanup = MemorySetupManager((applier,)).rollback(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert not mount_point.exists()
+    assert recovered_workspace.unresolved_task_surface_ids == ()
+
+
+def test_recovered_prepared_overlay_removes_an_unreadable_crash_placeholder(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    plan = _overlay_plan()
+    applier = WorkspaceOverlayApplier()
+    journal_path = tmp_path / "prepared-overlay.jsonl"
+    journal = AppliedMemorySetupJournal(journal_path, plan)
+    prepared = applier.prepare(plan.contributions[0], context)
+    journal.prepare(prepared)
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    mount_point.parent.mkdir(parents=True)
+    mount_point.touch(mode=0o000)
+    mount_point.chmod(0o000)
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        journal_path,
+        interrupted_phase_evidence_id="task-1:interrupted-setup",
+    )
+
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+    cleanup = MemorySetupManager((applier,)).rollback(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert not mount_point.exists()
+    assert recovered_workspace.unresolved_task_surface_ids == ()
+
+
+def test_recovered_prepared_overlay_removes_a_partial_staging_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    plan = _overlay_plan()
+    applier = WorkspaceOverlayApplier()
+    journal_path = tmp_path / "prepared-overlay.jsonl"
+    journal = AppliedMemorySetupJournal(journal_path, plan)
+    prepared = applier.prepare(plan.contributions[0], context)
+    journal.prepare(prepared)
+    real_write = os.write
+    write_calls = 0
+
+    def fail_after_one_byte(descriptor: int, content: bytes | memoryview) -> int:
+        nonlocal write_calls
+        write_calls += 1
+        if write_calls == 1:
+            return real_write(descriptor, bytes(content[:1]))
+        raise OSError("staging write interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", fail_after_one_byte)
+        with pytest.raises(OSError, match="staging write interrupted"):
+            applier.apply(prepared, context)
+
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        journal_path,
+        interrupted_phase_evidence_id="task-1:interrupted-setup",
+    )
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+    cleanup = MemorySetupManager((applier,)).rollback(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert not recovered_context.task_surface_root.exists()
+    assert recovered_workspace.unresolved_task_surface_ids == ()
+
+
 def test_workspace_overlay_refuses_to_remove_tampered_content(tmp_path: Path) -> None:
     context = _context(tmp_path)
-    manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    manager = create_filesystem_memory_setup_manager()
     setup = manager.materialize(
         _overlay_plan(),
         journal_path=tmp_path / "setup.jsonl",
@@ -181,6 +647,182 @@ def test_workspace_overlay_refuses_to_remove_tampered_content(tmp_path: Path) ->
     assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
     assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
     assert binding.source_path.read_bytes() == b"candidate changed the seed\n"
+
+
+def test_workspace_overlay_cleanup_rejects_an_unowned_staging_orphan(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    orphan = context.task_surface_root / "workspace-overlays/orphan/junk"
+    orphan.parent.mkdir(parents=True)
+    orphan.write_bytes(b"unowned\n")
+    manager = create_filesystem_memory_setup_manager()
+    setup = manager.materialize(
+        _overlay_plan(),
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert orphan.read_bytes() == b"unowned\n"
+
+
+def test_workspace_overlay_cleanup_allows_only_declared_sibling_roots(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    plan = MemorySetupPlan(
+        mechanism_id="two-overlays",
+        coding_task_id="task-1",
+        contributions=(
+            WorkspaceOverlay(
+                contribution_id="first-overlay",
+                owner="two-overlays@v1",
+                files=(
+                    DeterministicFile(PurePosixPath(".memory/first.md"), b"first\n"),
+                ),
+            ),
+            WorkspaceOverlay(
+                contribution_id="second-overlay",
+                owner="two-overlays@v1",
+                files=(
+                    DeterministicFile(PurePosixPath(".memory/second.md"), b"second\n"),
+                ),
+            ),
+        ),
+        state_scopes=(),
+        required_agent_capabilities=frozenset(),
+        audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+    )
+    manager = create_filesystem_memory_setup_manager()
+    setup = manager.materialize(
+        plan,
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert cleanup.removed_contribution_ids == ("second-overlay", "first-overlay")
+    assert not context.task_surface_root.exists()
+
+
+@pytest.mark.parametrize("setup_kind", ["state-only", "empty"])
+def test_filesystem_cleanup_boundary_rejects_an_orphan_without_an_overlay(
+    tmp_path: Path,
+    setup_kind: str,
+) -> None:
+    scope = _state_scope()
+    state_scopes = (scope,) if setup_kind == "state-only" else ()
+    context = _context(tmp_path, state_scopes=state_scopes)
+    orphan = context.task_surface_root / "workspace-overlays/orphan/junk"
+    orphan.parent.mkdir(parents=True)
+    orphan.write_bytes(b"unowned\n")
+    plan = (
+        _mount_plan(
+            coding_task_id="task-1",
+            scope=scope,
+            initial_content=b"initial\n",
+        )
+        if setup_kind == "state-only"
+        else MemorySetupPlan(
+            mechanism_id="empty",
+            coding_task_id="task-1",
+            contributions=(),
+            state_scopes=(),
+            required_agent_capabilities=frozenset(),
+            audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+        )
+    )
+    manager = create_filesystem_memory_setup_manager()
+    setup = manager.materialize(
+        plan,
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert "cleanup boundary" in (cleanup.reason or "")
+    assert orphan.read_bytes() == b"unowned\n"
+
+
+def test_filesystem_cleanup_boundary_rejects_an_empty_leftover_surface_root(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    context.task_surface_root.mkdir()
+    plan = MemorySetupPlan(
+        mechanism_id="empty",
+        coding_task_id="task-1",
+        contributions=(),
+        state_scopes=(),
+        required_agent_capabilities=frozenset(),
+        audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+    )
+    manager = create_filesystem_memory_setup_manager()
+    setup = manager.materialize(
+        plan,
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert "task surface root remained" in (cleanup.reason or "")
+
+
+def test_workspace_overlay_cleanup_attributes_writable_placeholder_as_protocol(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    manager = MemorySetupManager((WorkspaceOverlayApplier(),))
+    setup = manager.materialize(
+        _overlay_plan(),
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".agent-memory/public/index.md"
+    mount_point.chmod(0o644)
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert mount_point.exists()
 
 
 def test_workspace_overlay_preserves_unrelated_files_in_an_owned_parent(tmp_path: Path) -> None:
@@ -305,6 +947,116 @@ def test_memory_state_mount_preserves_run_state_across_two_task_bindings(tmp_pat
     )
 
 
+def test_recovered_applied_state_mount_reconciles_exact_view_and_preserves_state(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    scope = _state_scope()
+    state_store = RunMemoryStateStore(
+        tmp_path / "memory-state",
+        benchmark_run_id="run-1",
+    )
+    context = _context(
+        tmp_path,
+        scenario=scenario,
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+    journal_path = tmp_path / "mount-setup.jsonl"
+    setup_manager = MemorySetupManager((MemoryStateMountApplier(),))
+    setup_manager.materialize(
+        _mount_plan(coding_task_id="task-1", scope=scope, initial_content=b"starter\n"),
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".memory/repo"
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+
+    cleanup = setup_manager.reconcile(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert not mount_point.exists()
+    state_view = state_store.build_view((scope,))
+    assert state_view.scopes[0].content_sha256
+    assert (state_store.root / "repo-memory/index.md").read_bytes() == b"starter\n"
+
+
+def test_recovered_prepared_state_mount_rolls_back_only_the_task_view(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    scope = _state_scope()
+    state_store = RunMemoryStateStore(
+        tmp_path / "memory-state",
+        benchmark_run_id="run-1",
+    )
+    context = _context(
+        tmp_path,
+        scenario=scenario,
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+    plan = _mount_plan(
+        coding_task_id="task-1",
+        scope=scope,
+        initial_content=b"starter\n",
+    )
+    applier = MemoryStateMountApplier()
+    journal_path = tmp_path / "prepared-mount.jsonl"
+    journal = AppliedMemorySetupJournal(journal_path, plan)
+    prepared = applier.prepare(plan.contributions[0], context)
+    journal.prepare(prepared)
+    applier.apply(prepared, context)
+    mount_point = context.candidate_source / ".memory/repo"
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        journal_path,
+        interrupted_phase_evidence_id="task-1:interrupted-setup",
+    )
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+
+    cleanup = MemorySetupManager((applier,)).rollback(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert not mount_point.exists()
+    assert (state_store.root / "repo-memory/index.md").read_bytes() == b"starter\n"
+
+
 def test_memory_state_mount_cleanup_refuses_a_nonempty_task_mount_point(tmp_path: Path) -> None:
     scope = _state_scope()
     context = _context(tmp_path, state_scopes=(scope,))
@@ -335,15 +1087,14 @@ def test_memory_state_mount_cleanup_refuses_a_nonempty_task_mount_point(tmp_path
 def test_filesystem_context_and_factory_enforce_disjoint_sources_and_readonly_scope(
     tmp_path: Path,
 ) -> None:
-    candidate_source = tmp_path / "candidate"
-    candidate_source.mkdir()
     store = RunMemoryStateStore(tmp_path / "memory-state", benchmark_run_id="run-1")
+    base_context = _context(tmp_path, memory_state_store=store)
     with pytest.raises(FilesystemContributionError, match="disjoint"):
         FilesystemContributionContext(
             benchmark_run_id="run-1",
             coding_task_id="task-1",
-            candidate_source=candidate_source,
-            task_surface_root=candidate_source / "surfaces",
+            workspace_manager=base_context.workspace_manager,
+            task_surface_root=base_context.candidate_source / "surfaces",
             memory_state_store=store,
             state_scopes=(),
         )
@@ -352,7 +1103,7 @@ def test_filesystem_context_and_factory_enforce_disjoint_sources_and_readonly_sc
     context = FilesystemContributionContext(
         benchmark_run_id="run-1",
         coding_task_id="task-1",
-        candidate_source=candidate_source,
+        workspace_manager=base_context.workspace_manager,
         task_surface_root=tmp_path / "task-surfaces",
         memory_state_store=store,
         state_scopes=(scope,),

@@ -9,13 +9,16 @@ The current implementation includes the credential-free feasibility checks and t
 Step 2 through Step 5 diagnostic slices. Two ordered CodingTasks now exercise reset
 and continue code-state policies, per-task session replacement, transactional memory
 setup/cleanup, run-scoped durable state, observer evidence, the cross-task regression
-ledger, MemoryAudit, and append-only position isolation. Step 6's provider-neutral
-`AgentInstructions` / `AgentHookBundle` models and pure Claude/Codex renderers are also
-contract-tested without reading credentials or invoking either provider.
+ledger, MemoryAudit, and append-only position isolation. The credential-free part of
+Step 6 now includes provider-neutral `AgentInstructions` / `AgentHookBundle` models,
+pinned Claude/Codex renderers, and CLI-backed `CodingAgent` implementations exercised
+through deterministic local contracts. The default test suite does not read
+credentials or invoke either provider.
 
-Production OAuth adapters, real provider hook-schema/cadence trust, and isolated
-credential materialization remain explicit authorization and feasibility gates. This
-repository does not authorize or run paid models or formal BenchmarkRuns.
+Production credential materialization, gateway-only OAuth refresh, and real provider
+hook-schema/cadence trust remain explicit feasibility gates. Credential-bearing checks
+are separately authorized and documented under `tools/feasibility_checks`; they are not
+part of the default suite. Formal BenchmarkRuns remain out of scope at this stage.
 
 Run the local contract suite with:
 

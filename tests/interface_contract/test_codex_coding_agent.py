@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import json
+from inspect import signature
+
+import pytest
+
+from agent_memory_lab.implementations.agents.codex.agent import CodexCodingAgent
+from agent_memory_lab.interfaces.coding_agent import (
+    AgentOutputParserError,
+    AgentSessionContinuityError,
+    AgentTransportError,
+)
+from agent_memory_lab.interfaces.execution_environment import AgentPhaseDeadlineExceeded
+from agent_memory_lab.interfaces.transport import AgentProcessTransport
+from agent_memory_lab.models.agent import (
+    AgentPhaseRequest,
+    AgentPhaseTerminationReason,
+    AgentProcessRequest,
+    AgentProcessResult,
+    FinalizeCodingTaskSessionRequest,
+    StartCodingTaskSessionRequest,
+)
+from agent_memory_lab.models.policies import AttemptPolicy
+
+
+def codex_output(thread_id: str, *, tool_actions: int = 0) -> str:
+    events: list[dict[str, object]] = [
+        {"type": "thread.started", "thread_id": thread_id},
+        {"type": "turn.started"},
+    ]
+    events.extend(
+        {
+            "type": "item.completed",
+            "item": {"id": f"tool-{index}", "type": "command_execution"},
+        }
+        for index in range(tool_actions)
+    )
+    events.append(
+        {
+            "type": "turn.completed",
+            "usage": {"input_tokens": 3, "cached_input_tokens": 0, "output_tokens": 2},
+        }
+    )
+    return "".join(json.dumps(event) + "\n" for event in events)
+
+
+class SequencedTransport(AgentProcessTransport):
+    def __init__(self, results: list[AgentProcessResult]) -> None:
+        self._results = iter(results)
+        self.requests: list[AgentProcessRequest] = []
+
+    def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
+        self.requests.append(request)
+        return next(self._results)
+
+
+def start_session(
+    agent: CodexCodingAgent,
+    coding_task_id: str = "task-1",
+    initial_input: str = "Implement the task.",
+):
+    return agent.start_coding_task_session(
+        StartCodingTaskSessionRequest(
+            benchmark_run_id="run-1",
+            scenario_id="scenario-1",
+            coding_task_id=coding_task_id,
+            task_position=1,
+            initial_input=initial_input,
+        )
+    )
+
+
+def phase(attempt_id: str, input_text: str) -> AgentPhaseRequest:
+    return AgentPhaseRequest(attempt_id, input_text, AttemptPolicy())
+
+
+def test_codex_creates_one_thread_then_resumes_it_for_the_next_attempt() -> None:
+    agent = CodexCodingAgent(executable="codex-fixture", model="gpt-test")
+    session = start_session(agent)
+    transport = SequencedTransport(
+        [
+            AgentProcessResult(0, codex_output("thread-123", tool_actions=1), ""),
+            AgentProcessResult(0, codex_output("thread-123"), ""),
+        ]
+    )
+
+    first = session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    second = session.run_agent_phase(phase("attempt-2", "Fix the visible failure."), transport)
+
+    assert first.agent_session_id == second.agent_session_id == session.agent_session_id
+    assert first.termination_reason is AgentPhaseTerminationReason.COMPLETED
+    assert first.model_turn_count == 1
+    assert first.tool_action_count == 1
+    assert transport.requests[0].arguments == (
+        "codex-fixture",
+        "--ask-for-approval",
+        "never",
+        "--sandbox",
+        "read-only",
+        "exec",
+        "--json",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "--model",
+        "gpt-test",
+        "--",
+        "Implement the task.",
+    )
+    assert transport.requests[1].arguments == (
+        "codex-fixture",
+        "--ask-for-approval",
+        "never",
+        "--sandbox",
+        "read-only",
+        "exec",
+        "resume",
+        "--json",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "--model",
+        "gpt-test",
+        "thread-123",
+        "--",
+        "Fix the visible failure.",
+    )
+    assert all(
+        "timeout" not in argument
+        for request in transport.requests
+        for argument in request.arguments
+    )
+
+
+def test_codex_treats_leading_dash_inputs_as_prompts_on_start_and_resume() -> None:
+    session = start_session(
+        CodexCodingAgent(executable="codex-fixture"),
+        initial_input="--help",
+    )
+    transport = SequencedTransport(
+        [
+            AgentProcessResult(0, codex_output("thread-123"), ""),
+            AgentProcessResult(0, codex_output("thread-123"), ""),
+        ]
+    )
+
+    session.run_agent_phase(phase("attempt-1", "--help"), transport)
+    session.run_agent_phase(
+        phase("attempt-2", "--dangerously-bypass-approvals-and-sandbox"),
+        transport,
+    )
+
+    assert transport.requests[0].arguments[-2:] == ("--", "--help")
+    assert transport.requests[1].arguments[-3:] == (
+        "thread-123",
+        "--",
+        "--dangerously-bypass-approvals-and-sandbox",
+    )
+
+
+def test_codex_keeps_hook_trust_blocked_even_with_an_external_sandbox() -> None:
+    assert "external_hook_hashes_verified" not in signature(
+        CodexCodingAgent
+    ).parameters
+
+    session = start_session(
+        CodexCodingAgent(
+            executable="codex-fixture",
+            externally_sandboxed=True,
+        )
+    )
+    transport = SequencedTransport([AgentProcessResult(0, codex_output("thread-123"), "")])
+
+    session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+
+    assert transport.requests[0].arguments[:3] == (
+        "codex-fixture",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "exec",
+    )
+    assert "--dangerously-bypass-hook-trust" not in transport.requests[0].arguments
+
+
+@pytest.mark.parametrize(
+    "lifecycle_event",
+    ("item.started", "item.updated", "item.completed"),
+)
+def test_codex_counts_a_tool_action_from_each_item_lifecycle_event(
+    lifecycle_event: str,
+) -> None:
+    events = (
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "turn.started"},
+        {
+            "type": lifecycle_event,
+            "item": {"id": "tool-1", "type": "command_execution"},
+        },
+        {"type": "turn.completed"},
+    )
+    output = "".join(json.dumps(event) + "\n" for event in events)
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+
+    result = session.run_agent_phase(
+        phase("attempt-1", "Implement the task."),
+        SequencedTransport([AgentProcessResult(0, output, "")]),
+    )
+
+    assert result.tool_action_count == 1
+
+
+def test_codex_deduplicates_a_tool_across_its_item_lifecycle() -> None:
+    events: list[dict[str, object]] = [
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "turn.started"},
+    ]
+    events.extend(
+        {
+            "type": lifecycle_event,
+            "item": {"id": "tool-1", "type": "command_execution"},
+        }
+        for lifecycle_event in ("item.started", "item.updated", "item.completed")
+    )
+    events.append({"type": "turn.completed"})
+    output = "".join(json.dumps(event) + "\n" for event in events)
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+
+    result = session.run_agent_phase(
+        phase("attempt-1", "Implement the task."),
+        SequencedTransport([AgentProcessResult(0, output, "")]),
+    )
+
+    assert result.tool_action_count == 1
+
+
+def test_codex_rejects_an_unknown_item_lifecycle_type() -> None:
+    events = (
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "turn.started"},
+        {
+            "type": "item.started",
+            "item": {"id": "item-1", "type": "future_unknown_item"},
+        },
+        {"type": "turn.completed"},
+    )
+    output = "".join(json.dumps(event) + "\n" for event in events)
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+
+    with pytest.raises(AgentOutputParserError, match="Codex output schema"):
+        session.run_agent_phase(
+            phase("attempt-1", "Implement the task."),
+            SequencedTransport([AgentProcessResult(0, output, "")]),
+        )
+
+
+def test_codex_rejects_a_changed_thread_identity_on_resume() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    transport = SequencedTransport(
+        [
+            AgentProcessResult(0, codex_output("thread-123"), ""),
+            AgentProcessResult(0, codex_output("thread-other"), ""),
+        ]
+    )
+    session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+
+    with pytest.raises(
+        AgentSessionContinuityError,
+        match="Codex thread identity changed",
+    ):
+        session.run_agent_phase(phase("attempt-2", "Try again."), transport)
+
+
+def test_codex_maps_malformed_output_and_nonzero_exit_to_typed_failures() -> None:
+    parser_session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    parser_transport = SequencedTransport(
+        [
+            AgentProcessResult(
+                0,
+                json.dumps({"type": "thread.started", "thread_id": "thread-parser"})
+                + "\nnot-json\n",
+                "",
+            )
+        ]
+    )
+
+    with pytest.raises(AgentOutputParserError, match="Codex output schema"):
+        parser_session.run_agent_phase(
+            phase("attempt-parser", "Implement the task."), parser_transport
+        )
+
+    transport_session = start_session(CodexCodingAgent(executable="codex-fixture"), "task-2")
+    transport = SequencedTransport(
+        [AgentProcessResult(17, codex_output("thread-transport"), "sensitive provider stderr")]
+    )
+    with pytest.raises(AgentTransportError, match="Codex process exited unsuccessfully") as error:
+        transport_session.run_agent_phase(
+            phase("attempt-transport", "Implement the task."), transport
+        )
+    assert "sensitive provider stderr" not in str(error.value)
+
+
+def test_codex_fails_closed_when_a_process_result_has_no_provider_thread() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    transport = SequencedTransport(
+        [AgentProcessResult(17, "", "sensitive provider stderr")]
+    )
+
+    with pytest.raises(
+        AgentSessionContinuityError,
+        match="Codex provider thread could not be proven",
+    ) as error:
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+
+    assert "sensitive provider stderr" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "transport_error",
+    (RuntimeError("sensitive transport failure"),),
+)
+def test_codex_fails_closed_when_transport_cannot_return_thread_evidence(
+    transport_error: Exception,
+) -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+
+    class RaisingTransport(AgentProcessTransport):
+        def execute_agent_process(
+            self, request: AgentProcessRequest
+        ) -> AgentProcessResult:
+            del request
+            raise transport_error
+
+    with pytest.raises(
+        AgentSessionContinuityError,
+        match="Codex provider thread could not be proven",
+    ) as error:
+        session.run_agent_phase(
+            phase("attempt-1", "Implement the task."), RaisingTransport()
+        )
+
+    assert "sensitive" not in str(error.value)
+
+
+def test_codex_preserves_typed_agent_phase_deadline() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
+
+    class DeadlineTransport(AgentProcessTransport):
+        def execute_agent_process(
+            self, request: AgentProcessRequest
+        ) -> AgentProcessResult:
+            del request
+            raise deadline
+
+    with pytest.raises(AgentPhaseDeadlineExceeded) as raised:
+        session.run_agent_phase(
+            phase("attempt-1", "Implement the task."), DeadlineTransport()
+        )
+
+    assert raised.value is deadline
+
+
+def test_codex_fails_closed_after_a_first_deadline_without_a_thread_id() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
+
+    class DeadlineTransport(AgentProcessTransport):
+        def __init__(self) -> None:
+            self.requests: list[AgentProcessRequest] = []
+
+        def execute_agent_process(
+            self, request: AgentProcessRequest
+        ) -> AgentProcessResult:
+            self.requests.append(request)
+            raise deadline
+
+    transport = DeadlineTransport()
+
+    with pytest.raises(AgentPhaseDeadlineExceeded):
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    with pytest.raises(
+        AgentSessionContinuityError,
+        match="Codex provider thread could not be proven",
+    ):
+        session.run_agent_phase(
+            phase("attempt-2", "Continue after the deadline."),
+            transport,
+        )
+
+    assert len(transport.requests) == 1
+    assert "resume" not in transport.requests[0].arguments
+
+
+def test_codex_resumes_the_observed_thread_after_a_later_deadline() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
+
+    class DeadlineOnSecondAttemptTransport(AgentProcessTransport):
+        def __init__(self) -> None:
+            self.requests: list[AgentProcessRequest] = []
+
+        def execute_agent_process(
+            self, request: AgentProcessRequest
+        ) -> AgentProcessResult:
+            call_index = len(self.requests)
+            self.requests.append(request)
+            if call_index == 1:
+                raise deadline
+            return AgentProcessResult(0, codex_output("thread-before-deadline"), "")
+
+    transport = DeadlineOnSecondAttemptTransport()
+
+    session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    with pytest.raises(AgentPhaseDeadlineExceeded):
+        session.run_agent_phase(phase("attempt-2", "Try until the deadline."), transport)
+    session.run_agent_phase(phase("attempt-3", "Continue after the deadline."), transport)
+
+    for request in transport.requests[1:]:
+        assert "resume" in request.arguments
+        assert "thread-before-deadline" in request.arguments
+
+
+def test_codex_resumes_an_observed_thread_after_a_nonzero_exit() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    transport = SequencedTransport(
+        [
+            AgentProcessResult(17, codex_output("thread-before-error"), ""),
+            AgentProcessResult(0, codex_output("thread-before-error"), ""),
+        ]
+    )
+
+    with pytest.raises(AgentTransportError):
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    session.run_agent_phase(phase("attempt-2", "Resume after provider error."), transport)
+
+    assert "resume" in transport.requests[1].arguments
+    assert "thread-before-error" in transport.requests[1].arguments
+
+
+def test_codex_finalization_is_idempotent_and_never_executes_a_process() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    transport = SequencedTransport([])
+
+    first = session.finalize(FinalizeCodingTaskSessionRequest("task-1"), transport)
+    second = session.finalize(FinalizeCodingTaskSessionRequest("task-1"), transport)
+
+    assert first == second
+    assert first.finalized is True
+    assert first.model_usage == 0
+    assert transport.requests == []
+
+
+def test_codex_starts_a_fresh_logical_session_for_the_next_coding_task() -> None:
+    agent = CodexCodingAgent(executable="codex-fixture")
+
+    first = start_session(agent, "task-1")
+    second = start_session(agent, "task-2")
+
+    assert first.agent_session_id != second.agent_session_id

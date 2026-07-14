@@ -6,10 +6,7 @@ from agent_memory_lab.implementations.agents.rendering import (
     render_managed_instructions,
     render_native_hook_bundle,
 )
-from agent_memory_lab.interfaces.agent_setup_renderer import (
-    AgentSetupRenderer,
-    AgentSetupRenderError,
-)
+from agent_memory_lab.interfaces.agent_setup_renderer import AgentSetupRenderer
 from agent_memory_lab.models.agent_setup import (
     AgentHookBundle,
     AgentHookEvent,
@@ -18,7 +15,6 @@ from agent_memory_lab.models.agent_setup import (
     RenderedAgentInstructions,
     ToolCategory,
 )
-from agent_memory_lab.models.memory import validate_stable_identifier
 
 _EVENT_NAMES = {
     AgentHookEvent.SESSION_START: "SessionStart",
@@ -29,16 +25,10 @@ _EVENT_NAMES = {
     AgentHookEvent.SESSION_END: "SessionEnd",
 }
 _MATCHER_NAMES = {ToolCategory.SHELL_COMMAND: "Bash"}
+_NATIVE_HOOK_CONTRACT_VERSION = "claude-code-2.1.185-hooks"
 
 
 class ClaudeCodeAgentSetupRenderer(AgentSetupRenderer):
-    def __init__(self, *, native_hook_contract_version: str | None = None) -> None:
-        if native_hook_contract_version is not None:
-            validate_stable_identifier(
-                "native_hook_contract_version", native_hook_contract_version
-            )
-        self._native_hook_contract_version = native_hook_contract_version
-
     def render_instructions(
         self,
         contribution: AgentInstructions,
@@ -52,15 +42,11 @@ class ClaudeCodeAgentSetupRenderer(AgentSetupRenderer):
         self,
         contribution: AgentHookBundle,
     ) -> RenderedAgentHookBundle:
-        if self._native_hook_contract_version is None:
-            raise AgentSetupRenderError(
-                "Claude Code hook rendering requires an explicit native hook contract version"
-            )
         return render_native_hook_bundle(
             contribution,
             config_path=PurePosixPath(".claude/settings.json"),
             provider_id="claude-code",
-            native_hook_contract_version=self._native_hook_contract_version,
+            native_hook_contract_version=_NATIVE_HOOK_CONTRACT_VERSION,
             event_names=_EVENT_NAMES,
             matcher_names=_MATCHER_NAMES,
         )

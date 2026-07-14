@@ -1,0 +1,286 @@
+"""Codex CLI implementation of the provider-neutral CodingAgent contract."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+
+from agent_memory_lab.interfaces.coding_agent import (
+    AgentOutputParserError,
+    AgentSessionContinuityError,
+    AgentTransportError,
+    CodingAgent,
+    CodingAgentError,
+    CodingTaskSession,
+)
+from agent_memory_lab.interfaces.execution_environment import ExecutionEnvironmentError
+from agent_memory_lab.interfaces.transport import AgentProcessTransport
+from agent_memory_lab.models.agent import (
+    AgentPhaseRequest,
+    AgentPhaseResult,
+    AgentPhaseTerminationReason,
+    AgentProcessRequest,
+    CodingTaskSessionSummary,
+    FinalizeCodingTaskSessionRequest,
+    StartCodingTaskSessionRequest,
+)
+
+_TOOL_ITEM_TYPES = frozenset(
+    {
+        "command_execution",
+        "file_change",
+        "mcp_tool_call",
+        "tool_call",
+    }
+)
+_NON_TOOL_ITEM_TYPES = frozenset(
+    {
+        "agent_message",
+        "reasoning",
+        "todo_list",
+        "web_search",
+    }
+)
+_KNOWN_ITEM_TYPES = _TOOL_ITEM_TYPES | _NON_TOOL_ITEM_TYPES
+_ITEM_LIFECYCLE_EVENT_TYPES = frozenset(
+    {
+        "item.started",
+        "item.updated",
+        "item.completed",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _ParsedCodexTurn:
+    thread_id: str
+    model_turn_count: int
+    tool_action_count: int
+
+
+class CodexCodingAgent(CodingAgent):
+    """Create one resumable Codex CLI thread per logical CodingTask session."""
+
+    def __init__(
+        self,
+        *,
+        executable: str = "codex",
+        model: str | None = None,
+        externally_sandboxed: bool = False,
+    ) -> None:
+        if not executable or "\x00" in executable:
+            raise ValueError("executable must be a non-empty process argument")
+        if model is not None and (not model or "\x00" in model):
+            raise ValueError("model must be a non-empty process argument or None")
+        if type(externally_sandboxed) is not bool:
+            raise ValueError("externally_sandboxed must be a boolean")
+        self._executable = executable
+        self._model = model
+        self._externally_sandboxed = externally_sandboxed
+
+    def start_coding_task_session(
+        self, request: StartCodingTaskSessionRequest
+    ) -> CodingTaskSession:
+        return _CodexCodingTaskSession(
+            logical_session_id=str(uuid.uuid4()),
+            coding_task_id=request.coding_task_id,
+            initial_input=request.initial_input,
+            executable=self._executable,
+            model=self._model,
+            externally_sandboxed=self._externally_sandboxed,
+        )
+
+
+class _CodexCodingTaskSession(CodingTaskSession):
+    def __init__(
+        self,
+        *,
+        logical_session_id: str,
+        coding_task_id: str,
+        initial_input: str,
+        executable: str,
+        model: str | None,
+        externally_sandboxed: bool,
+    ) -> None:
+        self._logical_session_id = logical_session_id
+        self._coding_task_id = coding_task_id
+        self._initial_input = initial_input
+        self._executable = executable
+        self._model = model
+        self._externally_sandboxed = externally_sandboxed
+        self._provider_thread_id: str | None = None
+        self._provider_invocation_started = False
+        self._attempt_ids: set[str] = set()
+        self._final_summary: CodingTaskSessionSummary | None = None
+
+    @property
+    def agent_session_id(self) -> str:
+        return self._logical_session_id
+
+    def run_agent_phase(
+        self, request: AgentPhaseRequest, transport: AgentProcessTransport
+    ) -> AgentPhaseResult:
+        if self._final_summary is not None:
+            raise CodingAgentError("Codex CodingTask session is already finalized")
+        if request.attempt_id in self._attempt_ids:
+            raise CodingAgentError("Codex Attempt id has already been executed")
+        if not self._provider_invocation_started and request.input_text != self._initial_input:
+            raise CodingAgentError("first Codex phase must use the CodingTask initial input")
+        if self._provider_invocation_started and self._provider_thread_id is None:
+            raise AgentSessionContinuityError(
+                "Codex provider thread could not be proven after its first invocation"
+            )
+        arguments = self._build_arguments(request.input_text)
+        self._provider_invocation_started = True
+        self._attempt_ids.add(request.attempt_id)
+        try:
+            process_result = transport.execute_agent_process(
+                AgentProcessRequest(arguments=arguments)
+            )
+        except ExecutionEnvironmentError:
+            raise
+        except Exception:
+            raise AgentSessionContinuityError(
+                "Codex provider thread could not be proven"
+            ) from None
+
+        observed_thread_id = _extract_thread_id_best_effort(process_result.stdout)
+        if observed_thread_id is None:
+            raise AgentSessionContinuityError(
+                "Codex provider thread could not be proven"
+            )
+        if self._provider_thread_id is None:
+            self._provider_thread_id = observed_thread_id
+        elif observed_thread_id != self._provider_thread_id:
+            raise AgentSessionContinuityError(
+                "Codex thread identity changed during CodingTask"
+            )
+        if process_result.exit_code != 0:
+            raise AgentTransportError("Codex process exited unsuccessfully")
+
+        parsed = _parse_codex_turn(process_result.stdout)
+        if parsed.thread_id != self._provider_thread_id:
+            raise AgentSessionContinuityError(
+                "Codex thread identity changed during CodingTask"
+            )
+        return AgentPhaseResult(
+            agent_session_id=self.agent_session_id,
+            attempt_id=request.attempt_id,
+            termination_reason=AgentPhaseTerminationReason.COMPLETED,
+            model_turn_count=parsed.model_turn_count,
+            tool_action_count=parsed.tool_action_count,
+        )
+
+    def finalize(
+        self, request: FinalizeCodingTaskSessionRequest, transport: AgentProcessTransport
+    ) -> CodingTaskSessionSummary:
+        del transport
+        if request.coding_task_id != self._coding_task_id:
+            raise CodingAgentError("Codex finalization CodingTask id does not match the session")
+        if self._final_summary is None:
+            self._final_summary = CodingTaskSessionSummary(
+                agent_session_id=self.agent_session_id,
+                coding_task_id=self._coding_task_id,
+                finalized=True,
+                model_usage=0,
+            )
+        return self._final_summary
+
+    def _build_arguments(self, input_text: str) -> tuple[str, ...]:
+        safety = (
+            ("--dangerously-bypass-approvals-and-sandbox",)
+            if self._externally_sandboxed
+            else ("--ask-for-approval", "never", "--sandbox", "read-only")
+        )
+        common = (
+            "--json",
+            "--ignore-user-config",
+            "--skip-git-repo-check",
+        )
+        model = ("--model", self._model) if self._model is not None else ()
+        if self._provider_thread_id is None:
+            return (
+                self._executable,
+                *safety,
+                "exec",
+                *common,
+                *model,
+                "--",
+                input_text,
+            )
+        return (
+            self._executable,
+            *safety,
+            "exec",
+            "resume",
+            *common,
+            *model,
+            self._provider_thread_id,
+            "--",
+            input_text,
+        )
+
+
+def _extract_thread_id_best_effort(output: str) -> str | None:
+    observed: str | None = None
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(event, dict) or event.get("type") != "thread.started":
+            continue
+        thread_id = event.get("thread_id")
+        if not isinstance(thread_id, str) or not thread_id:
+            continue
+        if observed is not None and observed != thread_id:
+            return None
+        observed = thread_id
+    return observed
+
+
+def _parse_codex_turn(output: str) -> _ParsedCodexTurn:
+    thread_id: str | None = None
+    completed_turns = 0
+    tool_item_ids: set[str] = set()
+    try:
+        lines = output.splitlines()
+        if not lines:
+            raise ValueError
+        for line in lines:
+            event = json.loads(line)
+            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+                raise ValueError
+            event_type = event["type"]
+            if event_type == "thread.started":
+                observed = event.get("thread_id")
+                if not isinstance(observed, str) or not observed:
+                    raise ValueError
+                if thread_id is not None and thread_id != observed:
+                    raise ValueError
+                thread_id = observed
+            elif event_type == "turn.completed":
+                completed_turns += 1
+            elif event_type in _ITEM_LIFECYCLE_EVENT_TYPES:
+                item = event.get("item")
+                if not isinstance(item, dict):
+                    raise ValueError
+                item_type = item.get("type")
+                if item_type not in _KNOWN_ITEM_TYPES:
+                    raise ValueError
+                if item_type not in _TOOL_ITEM_TYPES:
+                    continue
+                item_id = item.get("id")
+                if not isinstance(item_id, str) or not item_id:
+                    raise ValueError
+                tool_item_ids.add(item_id)
+        if thread_id is None or completed_turns != 1:
+            raise ValueError
+    except (json.JSONDecodeError, TypeError, ValueError):
+        raise AgentOutputParserError("Codex output schema is invalid") from None
+    return _ParsedCodexTurn(
+        thread_id=thread_id,
+        model_turn_count=completed_turns,
+        tool_action_count=len(tool_item_ids),
+    )

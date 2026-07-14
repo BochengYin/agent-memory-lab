@@ -13,7 +13,7 @@ from agent_memory_lab.benchmark_suite.expansion import (
 from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
 from agent_memory_lab.implementations.memory_mechanisms.none import NoneMemoryMechanism
 from agent_memory_lab.models.memory import MemorySetupContext, MemoryStateView
-from agent_memory_lab.repository_scenario.materialization import materialize_coding_task
+from agent_memory_lab.workspace import WorkspaceManager
 
 
 def scenario_content_hash(root: Path) -> str:
@@ -136,9 +136,10 @@ def test_suite_expansion_validates_scenario_content_hash_before_building_tasks(
     assert policies.canonical is True
     assert policies.attempt_policy.agent_phase_timeout_seconds == 7200
 
-    materialized = materialize_coding_task(
-        expansion.repository_scenarios[0], task_position=1, destination=tmp_path / "materialized"
-    )
+    materialized = WorkspaceManager(
+        scenario=expansion.repository_scenarios[0],
+        work_root=tmp_path / "workspace",
+    ).materialize_coding_task(task_position=1)
 
     assert (materialized.candidate_source / "product.py").read_text(encoding="utf-8") == (
         "answer = 42\n"

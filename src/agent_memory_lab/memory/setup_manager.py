@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, NoReturn, Protocol
@@ -110,6 +111,22 @@ class ContributionRemovalContext(Protocol):
     coding_task_id: str
 
 
+@dataclass(frozen=True)
+class CleanupBoundaryVerified:
+    """Positive typed evidence that context-wide cleanup invariants hold."""
+
+
+class CleanupBoundaryVerifier(ABC):
+    """Verify context-wide invariants after all contribution removals finish."""
+
+    @abstractmethod
+    def verify(
+        self,
+        context: ContributionRemovalContext,
+    ) -> CleanupBoundaryVerified:
+        """Return typed positive evidence or raise a typed removal failure."""
+
+
 class MemoryContributionApplier(ABC):
     """Prepare, apply, and remove exactly one frozen contribution type."""
 
@@ -145,19 +162,87 @@ class MemoryContributionApplier(ABC):
 CleanupDescriptorKey = tuple[MemoryIntegrationPoint, MemoryCleanupResourceKind]
 
 
+class _CleanupFailureSource(str, Enum):
+    CONTRIBUTION = "contribution"
+    BOUNDARY = "boundary"
+
+
 @dataclass(frozen=True)
 class _CleanupFailure:
-    contribution_id: str
+    source: _CleanupFailureSource
     reason: str
     attribution: MemoryCleanupAttribution
+    contribution_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.source is _CleanupFailureSource.CONTRIBUTION:
+            if not isinstance(self.contribution_id, str) or not self.contribution_id:
+                raise MemorySetupManagerError(
+                    "contribution cleanup failure requires a contribution id"
+                )
+        elif self.contribution_id is not None:
+            raise MemorySetupManagerError(
+                "cleanup boundary failure cannot carry a contribution id"
+            )
+
+    @classmethod
+    def for_contribution(
+        cls,
+        contribution_id: str,
+        *,
+        reason: str,
+        attribution: MemoryCleanupAttribution,
+    ) -> _CleanupFailure:
+        return cls(
+            source=_CleanupFailureSource.CONTRIBUTION,
+            contribution_id=contribution_id,
+            reason=reason,
+            attribution=attribution,
+        )
+
+    @classmethod
+    def for_boundary(
+        cls,
+        *,
+        reason: str,
+        attribution: MemoryCleanupAttribution,
+    ) -> _CleanupFailure:
+        return cls(
+            source=_CleanupFailureSource.BOUNDARY,
+            reason=reason,
+            attribution=attribution,
+        )
+
+    @property
+    def label(self) -> str:
+        if self.source is _CleanupFailureSource.BOUNDARY:
+            return "cleanup boundary"
+        contribution_id = self.contribution_id
+        if contribution_id is None:
+            raise MemorySetupManagerError(
+                "contribution cleanup failure is missing its contribution id"
+            )
+        return contribution_id
 
 
 class MemorySetupManager:
     """Materialize one plan with strict write-ahead and reverse cleanup semantics."""
 
-    def __init__(self, appliers: tuple[MemoryContributionApplier, ...]) -> None:
+    def __init__(
+        self,
+        appliers: tuple[MemoryContributionApplier, ...],
+        *,
+        cleanup_boundary_verifier: CleanupBoundaryVerifier | None = None,
+    ) -> None:
         if not isinstance(appliers, tuple):
             raise MemorySetupManagerError("appliers must be an immutable tuple")
+        if cleanup_boundary_verifier is not None and not isinstance(
+            cleanup_boundary_verifier,
+            CleanupBoundaryVerifier,
+        ):
+            raise MemorySetupManagerError(
+                "cleanup_boundary_verifier must be a CleanupBoundaryVerifier"
+            )
         by_contribution_type: dict[type[MemoryContribution], MemoryContributionApplier] = {}
         by_cleanup_key: dict[CleanupDescriptorKey, MemoryContributionApplier] = {}
         for applier in appliers:
@@ -192,6 +277,7 @@ class MemorySetupManager:
             by_cleanup_key[cleanup_key] = applier
         self._by_contribution_type = MappingProxyType(by_contribution_type)
         self._by_cleanup_key = MappingProxyType(by_cleanup_key)
+        self._cleanup_boundary_verifier = cleanup_boundary_verifier
 
     def materialize(
         self,
@@ -307,11 +393,6 @@ class MemorySetupManager:
         if setup.setup_status is not MemorySetupStatus.COMPLETE:
             raise MemorySetupManagerError("normal reconciliation requires a complete setup record")
         self._validate_removal_context(setup.coding_task_id, removal_context)
-        if not setup.entries:
-            return MemoryCleanupRecord.for_empty_setup(
-                setup,
-                phase_evidence_id=cleanup_phase_evidence_id,
-            )
         return self._remove_prepared_entries(
             setup,
             removal_context=removal_context,
@@ -436,12 +517,13 @@ class MemorySetupManager:
     ) -> MemoryCleanupRecord:
         removed: list[str] = []
         failures: list[_CleanupFailure] = []
+        removal_deadline_expired = False
         for cleanup in setup.cleanup_order:
             applier = self._by_cleanup_key.get((cleanup.integration_point, cleanup.resource_kind))
             if applier is None:
                 failures.append(
-                    _CleanupFailure(
-                        contribution_id=cleanup.contribution_id,
+                    _CleanupFailure.for_contribution(
+                        cleanup.contribution_id,
                         reason=(
                             "no MemoryContributionApplier registered for cleanup descriptor "
                             f"{cleanup.integration_point.value}/{cleanup.resource_kind.value}"
@@ -462,16 +544,17 @@ class MemorySetupManager:
                     )
             except MemoryContributionRemovalError as failure:
                 failures.append(
-                    _CleanupFailure(
-                        contribution_id=cleanup.contribution_id,
+                    _CleanupFailure.for_contribution(
+                        cleanup.contribution_id,
                         reason=str(failure),
                         attribution=failure.attribution,
                     )
                 )
             except HostDeadlineExpired as failure:
+                removal_deadline_expired = True
                 failures.append(
-                    _CleanupFailure(
-                        contribution_id=cleanup.contribution_id,
+                    _CleanupFailure.for_contribution(
+                        cleanup.contribution_id,
                         reason=str(failure) or "memory cleanup deadline expired",
                         attribution=MemoryCleanupAttribution.HARNESS,
                     )
@@ -479,14 +562,43 @@ class MemorySetupManager:
                 break
             except Exception as failure:
                 failures.append(
-                    _CleanupFailure(
-                        contribution_id=cleanup.contribution_id,
+                    _CleanupFailure.for_contribution(
+                        cleanup.contribution_id,
                         reason=str(failure) or type(failure).__name__,
                         attribution=MemoryCleanupAttribution.HARNESS,
                     )
                 )
             else:
                 removed.append(cleanup.contribution_id)
+        if self._cleanup_boundary_verifier is not None and not removal_deadline_expired:
+            try:
+                verification = self._cleanup_boundary_verifier.verify(removal_context)
+                if type(verification) is not CleanupBoundaryVerified:
+                    raise MemorySetupManagerError(
+                        "CleanupBoundaryVerifier.verify must return "
+                        "CleanupBoundaryVerified"
+                    )
+            except MemoryContributionRemovalError as failure:
+                failures.append(
+                    _CleanupFailure.for_boundary(
+                        reason=str(failure),
+                        attribution=failure.attribution,
+                    )
+                )
+            except HostDeadlineExpired as failure:
+                failures.append(
+                    _CleanupFailure.for_boundary(
+                        reason=str(failure) or "memory cleanup deadline expired",
+                        attribution=MemoryCleanupAttribution.HARNESS,
+                    )
+                )
+            except Exception as failure:
+                failures.append(
+                    _CleanupFailure.for_boundary(
+                        reason=str(failure) or type(failure).__name__,
+                        attribution=MemoryCleanupAttribution.HARNESS,
+                    )
+                )
         if failures:
             attribution_priority = {
                 MemoryCleanupAttribution.MECHANISM: 1,
@@ -505,7 +617,7 @@ class MemorySetupManager:
                 attribution=authoritative_attribution,
                 phase_evidence_id=phase_evidence_id,
                 reason="; ".join(
-                    f"{failure.contribution_id}: {failure.reason}" for failure in failures
+                    f"{failure.label}: {failure.reason}" for failure in failures
                 ),
             )
         return MemoryCleanupRecord(
