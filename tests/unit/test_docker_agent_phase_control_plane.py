@@ -16,6 +16,7 @@ from agent_memory_lab.implementations.execution.docker import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentProcessDeadlineExceeded,
     CodingTaskEnvironmentOpenError,
     FinalizationDeadlineExceeded,
 )
@@ -496,6 +497,61 @@ def test_deadline_during_active_transport_still_decrements_before_seal(
 
         assert lease.evidence.active_request_count_at_seal == 0
         assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+def test_process_deadline_preserves_bounded_partial_stdout_for_session_continuity(
+    tmp_path: Path,
+) -> None:
+    class PartialOutputDeadlineRunner(AgentControlPlaneRunner):
+        def __call__(
+            self, arguments: tuple[str, ...], timeout: float | None
+        ) -> subprocess.CompletedProcess[str]:
+            if self._operation(arguments) == "agent-exec":
+                self.calls.append(arguments)
+                self.clock[0] = 1.0
+                raise subprocess.TimeoutExpired(
+                    arguments,
+                    timeout,
+                    output=(
+                        '{"type":"thread.started","thread_id":"thread-partial"}\n'
+                        + "x" * AgentProcessDeadlineExceeded.max_partial_stream_characters
+                    ),
+                    stderr=(
+                        "y"
+                        * (AgentProcessDeadlineExceeded.max_partial_stream_characters + 1)
+                    ),
+                )
+            return super().__call__(arguments, timeout)
+
+    runner = PartialOutputDeadlineRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with pytest.raises(AgentProcessDeadlineExceeded) as raised:
+            with environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease:
+                lease.execute_agent_process(AgentProcessRequest(("codex", "exec")))
+
+        assert raised.value.partial_stdout.startswith(
+            '{"type":"thread.started","thread_id":"thread-partial"}\n'
+        )
+        assert (
+            len(raised.value.partial_stdout)
+            == AgentProcessDeadlineExceeded.max_partial_stream_characters
+        )
+        assert lease.evidence.process_transcript[0].stdout == raised.value.partial_stdout
+        assert (
+            len(lease.evidence.process_transcript[0].stderr)
+            == AgentProcessDeadlineExceeded.max_partial_stream_characters
+        )
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
     finally:
         environment.close()
 

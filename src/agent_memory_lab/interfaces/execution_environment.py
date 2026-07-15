@@ -98,6 +98,18 @@ class AgentPhaseDeadlineExceeded(ExecutionEnvironmentError):
     """Agent work exhausted its clock; a successful close barrier may still permit evaluation."""
 
 
+class AgentProcessDeadlineExceeded(AgentPhaseDeadlineExceeded):
+    """A provider process deadline with bounded stdout observed before termination."""
+
+    max_partial_stream_characters = 262_144
+
+    def __init__(self, message: str, *, partial_stdout: str) -> None:
+        if not isinstance(partial_stdout, str):
+            raise ValueError("partial_stdout must be a string")
+        self.partial_stdout = partial_stdout[: self.max_partial_stream_characters]
+        super().__init__(message)
+
+
 class FinalizationDeadlineExceeded(ExecutionEnvironmentError):
     """Mechanism-owned finalization exhausted its phase clock in a healthy context."""
 

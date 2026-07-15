@@ -14,7 +14,10 @@ from agent_memory_lab.interfaces.coding_agent import (
     CodingAgentError,
     CodingTaskSession,
 )
-from agent_memory_lab.interfaces.execution_environment import ExecutionEnvironmentError
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentProcessDeadlineExceeded,
+    ExecutionEnvironmentError,
+)
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
     AgentPhaseRequest,
@@ -138,6 +141,16 @@ class _CodexCodingTaskSession(CodingTaskSession):
             process_result = transport.execute_agent_process(
                 AgentProcessRequest(arguments=arguments)
             )
+        except AgentProcessDeadlineExceeded as error:
+            observed_thread_id = _extract_thread_id_best_effort(error.partial_stdout)
+            if observed_thread_id is not None:
+                if self._provider_thread_id is None:
+                    self._provider_thread_id = observed_thread_id
+                elif observed_thread_id != self._provider_thread_id:
+                    raise AgentSessionContinuityError(
+                        "Codex thread identity changed during CodingTask"
+                    ) from None
+            raise
         except ExecutionEnvironmentError:
             raise
         except Exception:

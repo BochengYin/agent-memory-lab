@@ -26,6 +26,7 @@ from agent_memory_lab.execution.lifecycle_deadline import LifecycleDeadlineTrack
 from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentProcessDeadlineExceeded,
     CodingTaskEnvironment,
     CodingTaskEnvironmentOpenError,
     ExecutionEnvironment,
@@ -112,6 +113,14 @@ def _subprocess_runner(
         check=False,
         timeout=timeout,
     )
+
+
+def _timeout_stream_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
 
 
 class DockerExecutionEnvironment(ExecutionEnvironment):
@@ -782,6 +791,8 @@ class _DockerProcessTransport(AgentProcessTransport):
             command.extend(("--env", f"{name}={value}"))
         command.extend((self._container_id, *request.arguments))
         result: subprocess.CompletedProcess[str] | None = None
+        partial_stdout = ""
+        partial_stderr = ""
         error_kind: str | None = None
         request_active = False
         sequence_number = 0
@@ -803,7 +814,18 @@ class _DockerProcessTransport(AgentProcessTransport):
                     request_active = True
             result = self._run_command(tuple(command), remaining)
         except subprocess.TimeoutExpired as error:
+            partial_stdout = _timeout_stream_text(error.stdout)
+            partial_stderr = _timeout_stream_text(error.stderr)[
+                : AgentProcessDeadlineExceeded.max_partial_stream_characters
+            ]
             error_kind = "deadline"
+            if self._deadline_error is AgentPhaseDeadlineExceeded:
+                process_deadline = AgentProcessDeadlineExceeded(
+                    "process exceeded its phase deadline",
+                    partial_stdout=partial_stdout,
+                )
+                partial_stdout = process_deadline.partial_stdout
+                raise process_deadline from error
             raise self._deadline_error("process exceeded its phase deadline") from error
         except OSError as error:
             error_kind = "transport"
@@ -825,8 +847,8 @@ class _DockerProcessTransport(AgentProcessTransport):
                         started_monotonic=started_monotonic,
                         ended_monotonic=ended_monotonic,
                         exit_code=None if result is None else result.returncode,
-                        stdout="" if result is None else result.stdout,
-                        stderr="" if result is None else result.stderr,
+                        stdout=partial_stdout if result is None else result.stdout,
+                        stderr=partial_stderr if result is None else result.stderr,
                         error_kind=error_kind,
                     )
                     with self._condition:
@@ -1064,6 +1086,8 @@ class _AgentPhaseCloseController:
         if control_plane_error is not None:
             raise control_plane_error.with_traceback(control_plane_error.__traceback__)
         if self.deadline_expired:
+            if isinstance(body_error, AgentProcessDeadlineExceeded):
+                raise body_error.with_traceback(body_error.__traceback__)
             raise AgentPhaseDeadlineExceeded("Agent phase deadline expired") from body_error
         if body_error is not None:
             raise body_error.with_traceback(body_error.__traceback__)

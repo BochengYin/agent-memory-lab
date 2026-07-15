@@ -11,7 +11,10 @@ from agent_memory_lab.interfaces.coding_agent import (
     AgentSessionContinuityError,
     AgentTransportError,
 )
-from agent_memory_lab.interfaces.execution_environment import AgentPhaseDeadlineExceeded
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentPhaseDeadlineExceeded,
+    AgentProcessDeadlineExceeded,
+)
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
     AgentPhaseRequest,
@@ -387,6 +390,47 @@ def test_codex_fails_closed_after_a_first_deadline_without_a_thread_id() -> None
 
     assert len(transport.requests) == 1
     assert "resume" not in transport.requests[0].arguments
+
+
+def test_codex_resumes_a_thread_observed_before_its_first_process_deadline() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    deadline = AgentProcessDeadlineExceeded(
+        "typed Agent process deadline",
+        partial_stdout=json.dumps(
+            {"type": "thread.started", "thread_id": "thread-before-first-deadline"}
+        ),
+    )
+
+    class FirstAttemptDeadlineTransport(AgentProcessTransport):
+        def __init__(self) -> None:
+            self.requests: list[AgentProcessRequest] = []
+
+        def execute_agent_process(
+            self, request: AgentProcessRequest
+        ) -> AgentProcessResult:
+            call_index = len(self.requests)
+            self.requests.append(request)
+            if call_index == 0:
+                raise deadline
+            return AgentProcessResult(
+                0,
+                codex_output("thread-before-first-deadline"),
+                "",
+            )
+
+    transport = FirstAttemptDeadlineTransport()
+
+    with pytest.raises(AgentProcessDeadlineExceeded) as raised:
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    session.run_agent_phase(
+        phase("attempt-2", "Continue after the deadline."),
+        transport,
+    )
+
+    assert raised.value is deadline
+    assert "resume" not in transport.requests[0].arguments
+    assert "resume" in transport.requests[1].arguments
+    assert "thread-before-first-deadline" in transport.requests[1].arguments
 
 
 def test_codex_resumes_the_observed_thread_after_a_later_deadline() -> None:
