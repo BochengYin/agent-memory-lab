@@ -11,10 +11,10 @@ from agent_memory_lab.models.evaluation import (
     PrivateEvaluationResult,
     PrivateTestDetail,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecyclePhaseEvidence,

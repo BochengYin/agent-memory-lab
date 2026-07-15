@@ -8,10 +8,15 @@ import hmac
 import os
 import shutil
 import stat
+import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
 
+from agent_memory_lab._filesystem_safety import (
+    hash_regular_file as _hash_regular_file,
+    is_provisional_readonly_mode as _is_provisional_readonly_mode,
+)
 from agent_memory_lab.models.benchmark import (
     CodeStatePolicy,
     GuardVisibility,
@@ -52,7 +57,35 @@ class WorkspaceOverlayBinding:
     source_path: Path
     workspace_relative_target: PurePosixPath
     content_sha256: str
+    source_mode: int = 0o444
     writable: bool = field(init=False, default=False)
+
+    def __post_init__(self) -> None:
+        if type(self.source_mode) is not int or self.source_mode not in (0o444, 0o555):
+            raise ValueError("workspace overlay source_mode must be 0o444 or 0o555")
+
+
+@dataclass(frozen=True)
+class WorkspacePreexistingFile:
+    """Exact regular-file state that an overlay may bind over but never own."""
+
+    target_path: PurePosixPath
+    content_sha256: str
+    mode: int
+
+    def __post_init__(self) -> None:
+        validate_strict_relative_path(
+            "workspace preexisting file path",
+            self.target_path,
+        )
+        if (
+            not isinstance(self.content_sha256, str)
+            or len(self.content_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in self.content_sha256)
+        ):
+            raise ValueError("workspace preexisting file hash must be a lowercase SHA-256 digest")
+        if type(self.mode) is not int or not 0 <= self.mode <= 0o7777:
+            raise ValueError("workspace preexisting file mode is invalid")
 
 
 @dataclass(frozen=True)
@@ -63,6 +96,7 @@ class WorkspaceOverlayPlan:
     task_position: int
     target_paths: tuple[PurePosixPath, ...]
     created_parent_paths: tuple[PurePosixPath, ...]
+    preexisting_files: tuple[WorkspacePreexistingFile, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -97,6 +131,7 @@ class _OverlayLifecycle:
     provisional_target_paths: set[PurePosixPath] = field(default_factory=set)
     created_parent_paths: set[PurePosixPath] = field(default_factory=set)
     owned_targets: dict[PurePosixPath, _OwnedPathIdentity] = field(default_factory=dict)
+    preexisting_targets: dict[PurePosixPath, _OwnedPathIdentity] = field(default_factory=dict)
     owned_parents: dict[PurePosixPath, _OwnedPathIdentity] = field(default_factory=dict)
     bindings: tuple[WorkspaceOverlayBinding, ...] = ()
 
@@ -244,10 +279,7 @@ class WorkspaceManager:
             self._overlay_lifecycles.clear()
             self._state_mount_lifecycles.clear()
         destination = (
-            self._work_root
-            / "coding-tasks"
-            / f"position-{task_position}"
-            / "materialized-task"
+            self._work_root / "coding-tasks" / f"position-{task_position}" / "materialized-task"
         )
         self._prepare_materialization_destination(destination)
         materialized = _materialize_coding_task(
@@ -284,26 +316,15 @@ class WorkspaceManager:
                 f"cannot recover unknown CodingTask position: {task_position}"
             )
         self._validate_existing_work_root()
-        root = (
-            self._work_root
-            / "coding-tasks"
-            / f"position-{task_position}"
-            / "materialized-task"
-        )
+        root = self._work_root / "coding-tasks" / f"position-{task_position}" / "materialized-task"
         _validate_real_directories_below(root, boundary=self._work_root)
         candidate_source = root / "candidate"
         try:
             candidate_metadata = candidate_source.lstat()
         except OSError as error:
-            raise WorkspaceControlPlaneError(
-                "recovered candidate root is unavailable"
-            ) from error
-        if stat.S_ISLNK(candidate_metadata.st_mode) or not stat.S_ISDIR(
-            candidate_metadata.st_mode
-        ):
-            raise WorkspaceControlPlaneError(
-                "recovered candidate root must be a real directory"
-            )
+            raise WorkspaceControlPlaneError("recovered candidate root is unavailable") from error
+        if stat.S_ISLNK(candidate_metadata.st_mode) or not stat.S_ISDIR(candidate_metadata.st_mode):
+            raise WorkspaceControlPlaneError("recovered candidate root must be a real directory")
         specification_file = root / "coding_task/specification.md"
         try:
             specification_metadata = specification_file.lstat()
@@ -317,12 +338,10 @@ class WorkspaceManager:
             or not stat.S_ISREG(specification_metadata.st_mode)
             or specification != coding_task.specification
         ):
-            raise WorkspaceControlPlaneError(
-                "recovered CodingTask specification changed"
-            )
+            raise WorkspaceControlPlaneError("recovered CodingTask specification changed")
         visible_guards = tuple(
             guard
-            for guard in self._scenario.authoritative_guards
+            for guard in self._scenario.guards_for_task(task_position)
             if guard.visibility is GuardVisibility.VISIBLE
         )
         visible_guard_root = root / "authoritative_visible_guards"
@@ -343,9 +362,7 @@ class WorkspaceManager:
         self,
         materialized: MaterializedCodingTask,
     ) -> None:
-        self._candidate_identity = _owned_path_identity(
-            materialized.candidate_source.lstat()
-        )
+        self._candidate_identity = _owned_path_identity(materialized.candidate_source.lstat())
         self._visible_guard_root_identity = None
         self._visible_guard_directory_identities.clear()
         self._visible_guard_file_identities.clear()
@@ -356,17 +373,17 @@ class WorkspaceManager:
         for guard, guard_file in zip(
             (
                 guard
-                for guard in self._scenario.authoritative_guards
+                for guard in self._scenario.guards_for_task(materialized.coding_task.position)
                 if guard.visibility is GuardVisibility.VISIBLE
             ),
             materialized.visible_guard_files,
             strict=True,
         ):
-            self._visible_guard_directory_identities[guard.guard_id] = (
-                _owned_path_identity(guard_file.parent.lstat())
+            self._visible_guard_directory_identities[guard.guard_id] = _owned_path_identity(
+                guard_file.parent.lstat()
             )
-            self._visible_guard_file_identities[guard.guard_id] = (
-                _owned_path_identity(guard_file.lstat())
+            self._visible_guard_file_identities[guard.guard_id] = _owned_path_identity(
+                guard_file.lstat()
             )
 
     def _hydrate_recovered_cleanup_plans(
@@ -384,9 +401,7 @@ class WorkspaceManager:
             tuple,
         ):
             raise ValueError("recovered workspace plans must be tuples")
-        entries_by_id = {
-            entry.contribution_id: entry for entry in setup_record.entries
-        }
+        entries_by_id = {entry.contribution_id: entry for entry in setup_record.entries}
         if len(entries_by_id) != len(setup_record.entries):
             raise WorkspaceControlPlaneError(
                 "recovered setup record contains duplicate contribution ids"
@@ -399,6 +414,22 @@ class WorkspaceManager:
                 if descriptor.resource_kind is not MemoryCleanupResourceKind.PATH:
                     raise WorkspaceControlPlaneError(
                         "recovered workspace overlay cleanup kind is invalid"
+                    )
+                expected_overlay_ids.add(entry.contribution_id)
+            elif entry.integration_point in (
+                MemoryIntegrationPoint.AGENT_INSTRUCTIONS,
+                MemoryIntegrationPoint.AGENT_SKILLS,
+                MemoryIntegrationPoint.AGENT_TOOLS,
+                MemoryIntegrationPoint.AGENT_NATIVE_HOOKS,
+            ):
+                expected_kind = (
+                    MemoryCleanupResourceKind.MANAGED_BLOCK
+                    if entry.integration_point is MemoryIntegrationPoint.AGENT_INSTRUCTIONS
+                    else MemoryCleanupResourceKind.PATH
+                )
+                if descriptor.resource_kind is not expected_kind:
+                    raise WorkspaceControlPlaneError(
+                        "recovered agent setup cleanup kind is invalid"
                     )
                 expected_overlay_ids.add(entry.contribution_id)
             elif entry.integration_point is MemoryIntegrationPoint.DURABLE_STATE:
@@ -415,9 +446,9 @@ class WorkspaceManager:
             raise WorkspaceControlPlaneError(
                 "recovered state mount plans do not match the setup record"
             )
-        if len(overlay_plans) != len(expected_overlay_ids) or len(
-            state_mount_plans
-        ) != len(expected_mount_ids):
+        if len(overlay_plans) != len(expected_overlay_ids) or len(state_mount_plans) != len(
+            expected_mount_ids
+        ):
             raise WorkspaceControlPlaneError(
                 "recovered workspace cleanup plans contain duplicate ids"
             )
@@ -425,8 +456,7 @@ class WorkspaceManager:
             self._hydrate_recovered_overlay_plan(
                 plan,
                 was_applied=(
-                    entries_by_id[plan.contribution_id].applied_sequence_number
-                    is not None
+                    entries_by_id[plan.contribution_id].applied_sequence_number is not None
                 ),
             )
         for plan in state_mount_plans:
@@ -453,6 +483,7 @@ class WorkspaceManager:
             ),
         )
         self._overlay_lifecycles[plan.contribution_id] = lifecycle
+        preexisting_by_path = {file.target_path: file for file in plan.preexisting_files}
         for parent_path in plan.created_parent_paths:
             self._validate_existing_parent_chain(parent_path.parent)
             parent = self._candidate_path(parent_path)
@@ -468,12 +499,19 @@ class WorkspaceManager:
         for target_path in plan.target_paths:
             self._validate_existing_parent_chain(target_path.parent)
             target = self._candidate_path(target_path)
+            expected = preexisting_by_path.get(target_path)
+            if expected is not None:
+                metadata = _verify_preexisting_workspace_file(
+                    target,
+                    expected,
+                    error_type=WorkspaceProtocolDivergence,
+                )
+                lifecycle.preexisting_targets[target_path] = _owned_path_identity(metadata)
+                continue
             if not os.path.lexists(target):
                 continue
             metadata = target.lstat()
-            is_regular_file = not stat.S_ISLNK(metadata.st_mode) and stat.S_ISREG(
-                metadata.st_mode
-            )
+            is_regular_file = not stat.S_ISLNK(metadata.st_mode) and stat.S_ISREG(metadata.st_mode)
             provisional_shape_is_unchanged = (
                 is_regular_file
                 and not was_applied
@@ -528,9 +566,7 @@ class WorkspaceManager:
             return
         metadata = mount_point.lstat()
         if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-            raise WorkspaceProtocolDivergence(
-                "recovered memory state mount point changed type"
-            )
+            raise WorkspaceProtocolDivergence("recovered memory state mount point changed type")
         try:
             with os.scandir(mount_point) as entries:
                 has_entry = next(entries, None) is not None
@@ -539,9 +575,7 @@ class WorkspaceManager:
                 "recovered memory state mount point could not be observed"
             ) from error
         if has_entry:
-            raise WorkspaceProtocolDivergence(
-                "recovered memory state mount point is not empty"
-            )
+            raise WorkspaceProtocolDivergence("recovered memory state mount point is not empty")
         lifecycle.target_created = True
         lifecycle.owned_target = _owned_path_identity(metadata)
 
@@ -550,8 +584,9 @@ class WorkspaceManager:
         *,
         contribution_id: str,
         target_paths: tuple[PurePosixPath, ...],
+        preexisting_files: tuple[WorkspacePreexistingFile, ...] = (),
     ) -> WorkspaceOverlayPlan:
-        """Reserve absent canonical file paths without mutating them."""
+        """Reserve canonical file paths without mutating candidate content."""
 
         self._require_live_mode("prepare a workspace overlay")
         if not isinstance(contribution_id, str) or not contribution_id:
@@ -560,20 +595,38 @@ class WorkspaceManager:
             raise ValueError("target_paths must be a non-empty tuple")
         if len(target_paths) != len(set(target_paths)):
             raise ValueError("workspace overlay target paths must be unique")
+        if not isinstance(preexisting_files, tuple) or any(
+            not isinstance(file, WorkspacePreexistingFile) for file in preexisting_files
+        ):
+            raise ValueError("preexisting_files must be a tuple of WorkspacePreexistingFile values")
+        preexisting_by_path = {file.target_path: file for file in preexisting_files}
+        if len(preexisting_by_path) != len(preexisting_files) or not set(
+            preexisting_by_path
+        ).issubset(target_paths):
+            raise ValueError("preexisting workspace files must uniquely identify reserved targets")
+        self._require_new_contribution_id(contribution_id)
+        self._require_unreserved_workspace_targets(target_paths)
         created_parents: set[PurePosixPath] = set()
         for target_path in target_paths:
             destination = self._candidate_path(target_path)
             created_parents.update(self._inspect_parent_chain(target_path.parent))
-            if os.path.lexists(destination):
+            expected = preexisting_by_path.get(target_path)
+            if expected is not None:
+                _verify_preexisting_workspace_file(
+                    destination,
+                    expected,
+                    error_type=WorkspaceMutationError,
+                )
+            elif os.path.lexists(destination):
                 raise WorkspaceMutationError(
                     f"workspace overlay refuses existing path: {target_path}"
                 )
-        self._require_new_contribution_id(contribution_id)
         plan = WorkspaceOverlayPlan(
             contribution_id=contribution_id,
             task_position=self._task_position(),
             target_paths=target_paths,
             created_parent_paths=tuple(sorted(created_parents, key=_path_sort_key)),
+            preexisting_files=preexisting_files,
         )
         self._overlay_lifecycles[contribution_id] = _OverlayLifecycle(plan=plan)
         return plan
@@ -600,7 +653,17 @@ class WorkspaceManager:
         candidate_source = self._candidate_source()
         for binding in bindings:
             source = binding.source_path
-            if source.is_symlink() or not source.is_file():
+            try:
+                metadata = source.lstat()
+            except OSError as error:
+                raise WorkspaceMutationError(
+                    "workspace overlay source must be a regular file"
+                ) from error
+            if (
+                stat.S_ISLNK(metadata.st_mode)
+                or not stat.S_ISREG(metadata.st_mode)
+                or stat.S_IMODE(metadata.st_mode) != binding.source_mode
+            ):
                 raise WorkspaceMutationError("workspace overlay source must be a regular file")
             resolved_source = source.resolve()
             if resolved_source == candidate_source or resolved_source.is_relative_to(
@@ -615,22 +678,66 @@ class WorkspaceManager:
             created_parent_paths=lifecycle.created_parent_paths,
             owned_parents=lifecycle.owned_parents,
         )
+        preexisting_by_path = {file.target_path: file for file in plan.preexisting_files}
         for target_path in plan.target_paths:
             self._validate_existing_parent_chain(target_path.parent)
-            self._create_owned_overlay_placeholder(
-                lifecycle,
-                target_path=target_path,
-            )
+            expected = preexisting_by_path.get(target_path)
+            if expected is None:
+                self._create_owned_overlay_placeholder(
+                    lifecycle,
+                    target_path=target_path,
+                )
+            else:
+                metadata = _verify_preexisting_workspace_file(
+                    self._candidate_path(target_path),
+                    expected,
+                    error_type=WorkspaceMutationError,
+                )
+                lifecycle.preexisting_targets[target_path] = _owned_path_identity(metadata)
         lifecycle.bindings = bindings
         lifecycle.state = _ContributionLifecycleState.INSTALLED
 
-    def remove_workspace_overlay(self, plan: WorkspaceOverlayPlan) -> None:
+    def remove_workspace_overlay(
+        self,
+        plan: WorkspaceOverlayPlan,
+        *,
+        was_applied: bool,
+    ) -> None:
         """Remove only unchanged overlay mount points and manager-created empty parents."""
 
+        if type(was_applied) is not bool:
+            raise ValueError("was_applied must be a bool")
         lifecycle = self._require_overlay_lifecycle(plan, removal=True)
         if lifecycle.state is _ContributionLifecycleState.REMOVED:
             return
+        preexisting_paths = {expected.target_path for expected in plan.preexisting_files}
+        for target_path in plan.target_paths:
+            if target_path in preexisting_paths:
+                continue
+            self._validate_existing_parent_chain(target_path.parent)
+            destination = self._candidate_path(target_path)
+            if was_applied and not os.path.lexists(destination):
+                raise WorkspaceProtocolDivergence(
+                    f"applied workspace overlay target disappeared: {target_path}"
+                )
+            if was_applied and target_path not in lifecycle.created_target_paths:
+                raise WorkspaceProtocolDivergence(
+                    f"applied workspace overlay target ownership is unproven: " f"{target_path}"
+                )
         existing_mount_points: list[Path] = []
+        for expected in plan.preexisting_files:
+            self._validate_existing_parent_chain(expected.target_path.parent)
+            metadata = _verify_preexisting_workspace_file(
+                self._candidate_path(expected.target_path),
+                expected,
+                error_type=WorkspaceProtocolDivergence,
+            )
+            identity = lifecycle.preexisting_targets.get(expected.target_path)
+            if identity is not None and not _matches_owned_identity(metadata, identity):
+                raise WorkspaceProtocolDivergence(
+                    f"preexisting workspace overlay target identity changed: "
+                    f"{expected.target_path}"
+                )
         for target_path in lifecycle.created_target_paths:
             self._validate_existing_parent_chain(target_path.parent)
             destination = self._candidate_path(target_path)
@@ -656,8 +763,7 @@ class WorkspaceManager:
             mode_matches_owner = (
                 _is_provisional_readonly_mode(mode)
                 if is_provisional
-                else identity is not None
-                and stat.S_IMODE(mode) == stat.S_IMODE(identity.mode)
+                else identity is not None and stat.S_IMODE(mode) == stat.S_IMODE(identity.mode)
             )
             if not mode_matches_owner:
                 raise WorkspaceProtocolDivergence(
@@ -666,8 +772,7 @@ class WorkspaceManager:
             content_is_unchanged = (
                 metadata.st_size == 0
                 if is_provisional
-                else _hash_regular_file(destination)
-                == hashlib.sha256(b"").hexdigest()
+                else _hash_regular_file(destination) == hashlib.sha256(b"").hexdigest()
             )
             if not content_is_unchanged:
                 raise WorkspaceProtocolDivergence(
@@ -683,6 +788,7 @@ class WorkspaceManager:
         )
         lifecycle.bindings = ()
         lifecycle.provisional_target_paths.clear()
+        lifecycle.preexisting_targets.clear()
         lifecycle.state = _ContributionLifecycleState.REMOVED
 
     def observe_candidate_path(self, relative_path: PurePosixPath) -> Path:
@@ -704,10 +810,9 @@ class WorkspaceManager:
         mount_point = self._candidate_path(target_path)
         created_parents = self._inspect_parent_chain(target_path.parent)
         if os.path.lexists(mount_point):
-            raise WorkspaceMutationError(
-                f"memory state mount refuses existing path: {target_path}"
-            )
+            raise WorkspaceMutationError(f"memory state mount refuses existing path: {target_path}")
         self._require_new_contribution_id(contribution_id)
+        self._require_unreserved_workspace_targets((target_path,))
         plan = WorkspaceStateMountPlan(
             contribution_id=contribution_id,
             task_position=self._task_position(),
@@ -740,14 +845,25 @@ class WorkspaceManager:
         _fsync_directory(mount_point.parent)
         lifecycle.state = _ContributionLifecycleState.INSTALLED
 
-    def remove_memory_state_mount(self, plan: WorkspaceStateMountPlan) -> None:
+    def remove_memory_state_mount(
+        self,
+        plan: WorkspaceStateMountPlan,
+        *,
+        was_applied: bool,
+    ) -> None:
         """Remove only an unchanged empty canonical mount point."""
 
+        if type(was_applied) is not bool:
+            raise ValueError("was_applied must be a bool")
         lifecycle = self._require_state_mount_lifecycle(plan, removal=True)
         if lifecycle.state is _ContributionLifecycleState.REMOVED:
+            if was_applied:
+                raise WorkspaceProtocolDivergence("applied memory state mount point disappeared")
             return
         self._validate_existing_parent_chain(plan.target_path.parent)
         mount_point = self._candidate_path(plan.target_path)
+        if was_applied and not os.path.lexists(mount_point):
+            raise WorkspaceProtocolDivergence("applied memory state mount point disappeared")
         if lifecycle.target_created and os.path.lexists(mount_point):
             metadata = mount_point.lstat()
             mode = metadata.st_mode
@@ -755,17 +871,13 @@ class WorkspaceManager:
                 metadata,
                 lifecycle.owned_target,
             ):
-                raise WorkspaceProtocolDivergence(
-                    "memory state mount point identity changed"
-                )
+                raise WorkspaceProtocolDivergence("memory state mount point identity changed")
             if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
                 raise WorkspaceProtocolDivergence("memory state mount point changed type")
             if lifecycle.owned_target is not None and stat.S_IMODE(mode) != stat.S_IMODE(
                 lifecycle.owned_target.mode
             ):
-                raise WorkspaceProtocolDivergence(
-                    "memory state mount point permissions changed"
-                )
+                raise WorkspaceProtocolDivergence("memory state mount point permissions changed")
             try:
                 mount_point.rmdir()
             except OSError as error:
@@ -831,9 +943,7 @@ class WorkspaceManager:
             _raise_candidate_surface_divergence(unsafe_snapshot, destination)
         for path in (destination, *destination.rglob("*")):
             mode = stat.S_IMODE(path.stat().st_mode)
-            mode_without_writes = mode & ~(
-                stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
-            )
+            mode_without_writes = mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
             if path.is_dir():
                 path.chmod(mode_without_writes | stat.S_IRUSR | stat.S_IXUSR)
             else:
@@ -846,23 +956,19 @@ class WorkspaceManager:
             raise WorkspaceMutationError("a CodingTask workspace has not been materialized")
         visible_guards = tuple(
             guard
-            for guard in self._scenario.authoritative_guards
+            for guard in self._scenario.guards_for_task(materialized.coding_task.position)
             if guard.visibility is GuardVisibility.VISIBLE
         )
         root = materialized.visible_guard_root
         root_identity = self._visible_guard_root_identity
         if root is None or root_identity is None:
             if visible_guards:
-                _raise_visible_guard_divergence(
-                    "protected visible guard root is unavailable"
-                )
+                _raise_visible_guard_divergence("protected visible guard root is unavailable")
             return
         try:
             root_metadata = root.lstat()
         except OSError:
-            _raise_visible_guard_divergence(
-                "protected visible guard root is unavailable"
-            )
+            _raise_visible_guard_divergence("protected visible guard root is unavailable")
         if (
             stat.S_ISLNK(root_metadata.st_mode)
             or not stat.S_ISDIR(root_metadata.st_mode)
@@ -875,9 +981,7 @@ class WorkspaceManager:
         for guard in visible_guards:
             guard_directory = root / guard.guard_id
             target = guard_directory / guard.source_path.name
-            directory_identity = self._visible_guard_directory_identities.get(
-                guard.guard_id
-            )
+            directory_identity = self._visible_guard_directory_identities.get(guard.guard_id)
             file_identity = self._visible_guard_file_identities.get(guard.guard_id)
             try:
                 directory_metadata = guard_directory.lstat()
@@ -892,13 +996,11 @@ class WorkspaceManager:
                 or stat.S_ISLNK(directory_metadata.st_mode)
                 or not stat.S_ISDIR(directory_metadata.st_mode)
                 or not _matches_owned_identity(directory_metadata, directory_identity)
-                or stat.S_IMODE(directory_metadata.st_mode)
-                != stat.S_IMODE(directory_identity.mode)
+                or stat.S_IMODE(directory_metadata.st_mode) != stat.S_IMODE(directory_identity.mode)
                 or stat.S_ISLNK(target_metadata.st_mode)
                 or not stat.S_ISREG(target_metadata.st_mode)
                 or not _matches_owned_identity(target_metadata, file_identity)
-                or stat.S_IMODE(target_metadata.st_mode)
-                != stat.S_IMODE(file_identity.mode)
+                or stat.S_IMODE(target_metadata.st_mode) != stat.S_IMODE(file_identity.mode)
             ):
                 _raise_visible_guard_divergence(
                     f"protected visible guard identity changed: {guard.guard_id}"
@@ -920,9 +1022,7 @@ class WorkspaceManager:
     ) -> None:
         candidate_source = self._candidate_source()
         for binding in self.resolved_workspace_bindings:
-            candidate_target = candidate_source.joinpath(
-                *binding.workspace_relative_target.parts
-            )
+            candidate_target = candidate_source.joinpath(*binding.workspace_relative_target.parts)
             snapshot_target = snapshot.joinpath(*binding.workspace_relative_target.parts)
             staged_source = binding.source_path
             try:
@@ -930,24 +1030,50 @@ class WorkspaceManager:
                 snapshot_metadata = snapshot_target.lstat()
                 staged_metadata = staged_source.lstat()
                 lifecycle = self._overlay_lifecycles[binding.contribution_id]
-                owned_identity = lifecycle.owned_targets[
-                    binding.workspace_relative_target
-                ]
-                if (
-                    not _matches_owned_identity(candidate_metadata, owned_identity)
-                    or stat.S_ISLNK(candidate_metadata.st_mode)
-                    or not stat.S_ISREG(candidate_metadata.st_mode)
-                    or candidate_metadata.st_size != 0
-                    or stat.S_IMODE(candidate_metadata.st_mode)
-                    != stat.S_IMODE(owned_identity.mode)
-                    or stat.S_ISLNK(snapshot_metadata.st_mode)
-                    or not stat.S_ISREG(snapshot_metadata.st_mode)
-                    or snapshot_metadata.st_size != 0
-                    or stat.S_ISLNK(staged_metadata.st_mode)
-                    or not stat.S_ISREG(staged_metadata.st_mode)
+                preexisting_by_path = {
+                    file.target_path: file for file in lifecycle.plan.preexisting_files
+                }
+                preexisting = preexisting_by_path.get(binding.workspace_relative_target)
+                if stat.S_ISLNK(candidate_metadata.st_mode) or not stat.S_ISREG(
+                    candidate_metadata.st_mode
                 ):
-                    raise OSError("workspace overlay shape changed")
-                content = staged_source.read_bytes()
+                    raise OSError("workspace overlay candidate target changed")
+                if stat.S_ISLNK(snapshot_metadata.st_mode) or not stat.S_ISREG(
+                    snapshot_metadata.st_mode
+                ):
+                    raise OSError("workspace overlay snapshot target changed")
+                if (
+                    stat.S_ISLNK(staged_metadata.st_mode)
+                    or not stat.S_ISREG(staged_metadata.st_mode)
+                    or stat.S_IMODE(staged_metadata.st_mode) != binding.source_mode
+                ):
+                    raise OSError("workspace overlay staged source changed")
+                if preexisting is None:
+                    owned_identity = lifecycle.owned_targets[binding.workspace_relative_target]
+                    if (
+                        not _matches_owned_identity(candidate_metadata, owned_identity)
+                        or candidate_metadata.st_size != 0
+                        or stat.S_IMODE(candidate_metadata.st_mode)
+                        != stat.S_IMODE(owned_identity.mode)
+                        or snapshot_metadata.st_size != 0
+                    ):
+                        raise OSError("workspace overlay placeholder changed")
+                else:
+                    preexisting_identity = lifecycle.preexisting_targets[
+                        binding.workspace_relative_target
+                    ]
+                    if (
+                        not _matches_owned_identity(
+                            candidate_metadata,
+                            preexisting_identity,
+                        )
+                        or stat.S_IMODE(candidate_metadata.st_mode) != preexisting.mode
+                        or stat.S_IMODE(snapshot_metadata.st_mode) != preexisting.mode
+                        or _hash_regular_file(candidate_target) != preexisting.content_sha256
+                        or _hash_regular_file(snapshot_target) != preexisting.content_sha256
+                    ):
+                        raise OSError("preexisting workspace overlay target changed")
+                content = _read_regular_file(staged_source)
             except (KeyError, OSError):
                 _raise_candidate_surface_divergence(
                     candidate_target,
@@ -981,9 +1107,7 @@ class WorkspaceManager:
             or not stat.S_ISDIR(metadata.st_mode)
             or not _matches_owned_identity(metadata, identity)
         ):
-            raise WorkspaceProtocolDivergence(
-                "canonical candidate root identity or type changed"
-            )
+            raise WorkspaceProtocolDivergence("canonical candidate root identity or type changed")
         return candidate_source
 
     def _task_position(self) -> int:
@@ -1052,10 +1176,7 @@ class WorkspaceManager:
                     relative_parent not in created_parent_paths
                     or stat.S_ISLNK(metadata.st_mode)
                     or not stat.S_ISDIR(metadata.st_mode)
-                    or (
-                        identity is not None
-                        and not _matches_owned_identity(metadata, identity)
-                    )
+                    or (identity is not None and not _matches_owned_identity(metadata, identity))
                 ):
                     raise WorkspaceMutationError(
                         f"workspace path appeared after prepare: {relative_parent}"
@@ -1069,9 +1190,7 @@ class WorkspaceManager:
                 and ancestor in declared
                 and ancestor not in created_parent_paths
             ):
-                raise WorkspaceMutationError(
-                    "workspace parents must be created in depth order"
-            )
+                raise WorkspaceMutationError("workspace parents must be created in depth order")
             parent.mkdir()
             created_parent_paths.add(relative_parent)
             owned_parents[relative_parent] = _owned_path_identity(parent.lstat())
@@ -1088,16 +1207,12 @@ class WorkspaceManager:
         try:
             descriptor = os.open(destination, flags, 0o444)
         except FileExistsError as error:
-            raise WorkspaceMutationError(
-                "workspace overlay path collided during apply"
-            ) from error
+            raise WorkspaceMutationError("workspace overlay path collided during apply") from error
         lifecycle.created_target_paths.add(target_path)
         lifecycle.provisional_target_paths.add(target_path)
         try:
             os.fchmod(descriptor, 0o444)
-            lifecycle.owned_targets[target_path] = _owned_path_identity(
-                os.fstat(descriptor)
-            )
+            lifecycle.owned_targets[target_path] = _owned_path_identity(os.fstat(descriptor))
             lifecycle.provisional_target_paths.remove(target_path)
             os.fsync(descriptor)
         finally:
@@ -1124,9 +1239,7 @@ class WorkspaceManager:
 
     def _validate_control_root_separation(self) -> None:
         if self._work_root_is_symlink:
-            raise WorkspaceControlPlaneError(
-                "the run work root itself must be a real directory"
-            )
+            raise WorkspaceControlPlaneError("the run work root itself must be a real directory")
         scenario_root = self._scenario.bundle_root.resolve()
         if _paths_overlap(self._work_root, scenario_root):
             raise WorkspaceControlPlaneError(
@@ -1142,15 +1255,11 @@ class WorkspaceManager:
                 "the recovered run work root is unavailable"
             ) from error
         if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-            raise WorkspaceControlPlaneError(
-                "the recovered run work root must be a real directory"
-            )
+            raise WorkspaceControlPlaneError("the recovered run work root must be a real directory")
 
     def _require_live_mode(self, action: str) -> None:
         if self._cleanup_only:
-            raise WorkspaceControlPlaneError(
-                f"a cleanup-only WorkspaceManager cannot {action}"
-            )
+            raise WorkspaceControlPlaneError(f"a cleanup-only WorkspaceManager cannot {action}")
 
     def _remove_owned_empty_parents(
         self,
@@ -1209,13 +1318,19 @@ class WorkspaceManager:
         for parent_path in plan.created_parent_paths:
             validate_strict_relative_path("workspace parent path", parent_path)
             if not any(
-                parent_path != target_path
-                and target_path.is_relative_to(parent_path)
+                parent_path != target_path and target_path.is_relative_to(parent_path)
                 for target_path in plan.target_paths
             ):
-                raise ValueError(
-                    "workspace overlay parent paths must be target ancestors"
-                )
+                raise ValueError("workspace overlay parent paths must be target ancestors")
+        if not isinstance(plan.preexisting_files, tuple) or any(
+            not isinstance(file, WorkspacePreexistingFile) for file in plan.preexisting_files
+        ):
+            raise ValueError("workspace overlay preexisting files must be an immutable tuple")
+        preexisting_paths = tuple(file.target_path for file in plan.preexisting_files)
+        if len(preexisting_paths) != len(set(preexisting_paths)) or not set(
+            preexisting_paths
+        ).issubset(plan.target_paths):
+            raise ValueError("workspace overlay preexisting files must uniquely identify targets")
 
     @staticmethod
     def _validate_state_mount_plan(plan: WorkspaceStateMountPlan) -> None:
@@ -1236,13 +1351,8 @@ class WorkspaceManager:
             raise ValueError("memory state mount parent paths must be a unique tuple")
         for parent_path in plan.created_parent_paths:
             validate_strict_relative_path("workspace parent path", parent_path)
-            if (
-                parent_path == plan.target_path
-                or not plan.target_path.is_relative_to(parent_path)
-            ):
-                raise ValueError(
-                    "memory state mount parent paths must be target ancestors"
-                )
+            if parent_path == plan.target_path or not plan.target_path.is_relative_to(parent_path):
+                raise ValueError("memory state mount parent paths must be target ancestors")
 
     def _require_new_contribution_id(self, contribution_id: str) -> None:
         if (
@@ -1251,6 +1361,24 @@ class WorkspaceManager:
         ):
             raise WorkspaceMutationError(
                 f"workspace contribution is already prepared: {contribution_id}"
+            )
+
+    def _require_unreserved_workspace_targets(
+        self,
+        target_paths: tuple[PurePosixPath, ...],
+    ) -> None:
+        reserved_paths = tuple(
+            target
+            for lifecycle in self._overlay_lifecycles.values()
+            for target in lifecycle.plan.target_paths
+        ) + tuple(lifecycle.plan.target_path for lifecycle in self._state_mount_lifecycles.values())
+        if any(
+            first == second or first in second.parents or second in first.parents
+            for first in reserved_paths
+            for second in target_paths
+        ):
+            raise WorkspaceMutationError(
+                "workspace contribution target overlaps an existing reservation"
             )
 
     def _require_overlay_lifecycle(
@@ -1305,15 +1433,29 @@ def _materialize_coding_task(
         raise CodingTaskMaterializationError(f"unknown CodingTask position: {task_position}")
 
     repository_source = scenario.bundle_root / scenario.repository_source_path
-    for path in repository_source.rglob("*"):
-        if path.is_symlink():
-            raise CodingTaskMaterializationError(
-                "candidate repository cannot contain symlinks: "
-                f"{path.relative_to(repository_source)}"
+    if os.path.lexists(repository_source / ".git"):
+        raise CodingTaskMaterializationError(
+            "the scenario repository cannot provide harness-owned Git metadata"
+        )
+    seed_source = repository_source if candidate_seed_source is None else candidate_seed_source
+    seed_error = (
+        CodingTaskMaterializationError
+        if candidate_seed_source is None
+        else WorkspaceProtocolDivergence
+    )
+    if seed_source.is_symlink() or not seed_source.is_dir():
+        raise seed_error("candidate seed must be a real directory")
+    if candidate_seed_source is not None:
+        _require_real_git_directory(seed_source, error_type=WorkspaceProtocolDivergence)
+    for path in seed_source.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise seed_error(
+                "candidate seed cannot contain symlinks or special files: "
+                f"{path.relative_to(seed_source)}"
             )
 
     visible_guards = []
-    for guard in scenario.authoritative_guards:
+    for guard in scenario.guards_for_task(task_position):
         if guard.visibility is GuardVisibility.HIDDEN:
             continue
         source = (scenario.bundle_root / guard.source_path).resolve()
@@ -1334,27 +1476,13 @@ def _materialize_coding_task(
     try:
         root.mkdir()
     except FileExistsError as error:
-        raise WorkspaceControlPlaneError(
-            f"destination already exists: {destination}"
-        ) from error
+        raise WorkspaceControlPlaneError(f"destination already exists: {destination}") from error
     _fsync_directory(root.parent)
     candidate_source = root / "candidate"
-    seed_source = repository_source if candidate_seed_source is None else candidate_seed_source
-    seed_error = (
-        CodingTaskMaterializationError
-        if candidate_seed_source is None
-        else WorkspaceProtocolDivergence
-    )
-    if seed_source.is_symlink() or not seed_source.is_dir():
-        raise seed_error("candidate seed must be a real directory")
-    for path in seed_source.rglob("*"):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
-            raise seed_error(
-                "candidate seed cannot contain symlinks or special files: "
-                f"{path.relative_to(seed_source)}"
-            )
     shutil.copytree(seed_source, candidate_source)
     _make_candidate_writable(candidate_source)
+    if candidate_seed_source is None:
+        _initialize_canonical_git_repository(candidate_source)
 
     specification_directory = root / "coding_task"
     specification_directory.mkdir()
@@ -1393,6 +1521,107 @@ def _make_candidate_writable(candidate_source: Path) -> None:
             path.chmod(mode | stat.S_IRUSR | stat.S_IWUSR)
 
 
+def _require_real_git_directory(
+    candidate_source: Path,
+    *,
+    error_type: (
+        type[CodingTaskMaterializationError]
+        | type[WorkspaceControlPlaneError]
+        | type[WorkspaceProtocolDivergence]
+    ),
+) -> None:
+    git_directory = candidate_source / ".git"
+    try:
+        metadata = git_directory.lstat()
+    except OSError as error:
+        raise error_type("candidate Git metadata is unavailable") from error
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise error_type("candidate Git metadata must remain a real directory")
+
+
+def _initialize_canonical_git_repository(candidate_source: Path) -> None:
+    git_executable = shutil.which("git", path=os.defpath)
+    if git_executable is None:
+        raise WorkspaceControlPlaneError(
+            "Git is required to materialize a canonical candidate workspace"
+        )
+    control_home = candidate_source.parent / "git-control-home"
+    control_home.mkdir(mode=0o700)
+    environment = {
+        "PATH": os.defpath,
+        "HOME": str(control_home),
+        "XDG_CONFIG_HOME": str(control_home / "xdg"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": str(candidate_source.parent),
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_AUTHOR_NAME": "Agent Memory Lab",
+        "GIT_AUTHOR_EMAIL": "benchmark-agent@agent-memory-lab.invalid",
+        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00+00:00",
+        "GIT_COMMITTER_NAME": "Agent Memory Lab",
+        "GIT_COMMITTER_EMAIL": "benchmark-agent@agent-memory-lab.invalid",
+        "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+00:00",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+    }
+    commands = (
+        (
+            git_executable,
+            "init",
+            "--quiet",
+            "--initial-branch=agent-memory-lab",
+            "--template=",
+        ),
+        (
+            git_executable,
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.filemode=true",
+            "add",
+            "--all",
+        ),
+        (
+            git_executable,
+            "-c",
+            "user.name=Agent Memory Lab",
+            "-c",
+            "user.email=benchmark-agent@agent-memory-lab.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "--quiet",
+            "--no-verify",
+            "--allow-empty",
+            "--message",
+            "Agent Memory Lab baseline",
+        ),
+    )
+    for command in commands:
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=candidate_source,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise WorkspaceControlPlaneError(
+                "failed to create the isolated candidate Git baseline"
+            ) from error
+        if completed.returncode != 0:
+            raise WorkspaceControlPlaneError("failed to create the isolated candidate Git baseline")
+    _require_real_git_directory(
+        candidate_source,
+        error_type=WorkspaceControlPlaneError,
+    )
+
+
 def _ensure_real_directories_below(directory: Path, *, boundary: Path) -> None:
     """Create internal control directories without following symlinks below boundary."""
 
@@ -1414,12 +1643,12 @@ def _ensure_real_directories_below(directory: Path, *, boundary: Path) -> None:
             continue
         try:
             current.mkdir()
-        except FileExistsError:
+        except FileExistsError as error:
             metadata = current.lstat()
             if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
                 raise WorkspaceControlPlaneError(
                     f"materialization parent must be a real directory: {current}"
-                )
+                ) from error
         _fsync_directory(current.parent)
 
 
@@ -1446,23 +1675,64 @@ def _validate_real_directories_below(directory: Path, *, boundary: Path) -> None
 
 
 def _paths_overlap(first: Path, second: Path) -> bool:
-    return (
-        first == second
-        or first.is_relative_to(second)
-        or second.is_relative_to(first)
-    )
+    return first == second or first.is_relative_to(second) or second.is_relative_to(first)
 
 
-def _hash_regular_file(path: Path) -> str:
+def _read_regular_file(path: Path) -> bytes:
+    metadata = path.lstat()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        raise OSError("read source must be a real regular file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
-        digest = hashlib.sha256()
+        opened_metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened_metadata.st_mode)
+            or opened_metadata.st_dev != metadata.st_dev
+            or opened_metadata.st_ino != metadata.st_ino
+            or stat.S_IMODE(opened_metadata.st_mode) != stat.S_IMODE(metadata.st_mode)
+        ):
+            raise OSError("read source identity changed before open")
+        chunks: list[bytes] = []
         while chunk := os.read(descriptor, 1024 * 1024):
-            digest.update(chunk)
-        return digest.hexdigest()
+            chunks.append(chunk)
+        return b"".join(chunks)
     finally:
         os.close(descriptor)
+
+
+def _verify_preexisting_workspace_file(
+    path: Path,
+    expected: WorkspacePreexistingFile,
+    *,
+    error_type: type[WorkspaceMutationError],
+) -> os.stat_result:
+    try:
+        metadata = path.lstat()
+    except OSError as error:
+        raise error_type(
+            f"preexisting workspace overlay target is unavailable: " f"{expected.target_path}"
+        ) from error
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        raise error_type(
+            f"preexisting workspace overlay target changed type: " f"{expected.target_path}"
+        )
+    if stat.S_IMODE(metadata.st_mode) != expected.mode:
+        raise error_type(
+            f"preexisting workspace overlay target mode changed: " f"{expected.target_path}"
+        )
+    try:
+        actual_hash = _hash_regular_file(path)
+    except OSError as error:
+        raise error_type(
+            f"preexisting workspace overlay target could not be verified: "
+            f"{expected.target_path}"
+        ) from error
+    if not hmac.compare_digest(actual_hash, expected.content_sha256):
+        raise error_type(
+            f"preexisting workspace overlay target content changed: " f"{expected.target_path}"
+        )
+    return metadata
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -1491,13 +1761,6 @@ def _matches_owned_identity(
     identity: _OwnedPathIdentity,
 ) -> bool:
     return metadata.st_dev == identity.device and metadata.st_ino == identity.inode
-
-
-def _is_provisional_readonly_mode(mode: int) -> bool:
-    """Accept only modes that an ``0444`` create can have before ``fchmod``."""
-
-    permissions = stat.S_IMODE(mode)
-    return permissions & ~0o444 == 0
 
 
 def _raise_visible_guard_divergence(reason: str) -> None:

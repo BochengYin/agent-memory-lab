@@ -6,6 +6,9 @@ import json
 import uuid
 from dataclasses import dataclass
 
+from agent_memory_lab.implementations.agents.claude_code.renderer import (
+    ClaudeCodeAgentSetupRenderer,
+)
 from agent_memory_lab.interfaces.coding_agent import (
     AgentOutputParserError,
     AgentSessionContinuityError,
@@ -14,9 +17,13 @@ from agent_memory_lab.interfaces.coding_agent import (
     CodingAgentError,
     CodingTaskSession,
 )
-from agent_memory_lab.interfaces.execution_environment import ExecutionEnvironmentError
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentProcessOutputLimitExceeded,
+    ExecutionEnvironmentError,
+)
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
+    AgentCapability,
     AgentPhaseRequest,
     AgentPhaseResult,
     AgentPhaseTerminationReason,
@@ -36,6 +43,24 @@ class _ParsedClaudeCodeTurn:
 
 class ClaudeCodeAgent(CodingAgent):
     """Create one resumable Claude Code provider session per CodingTask."""
+
+    _SETUP_RENDERER = ClaudeCodeAgentSetupRenderer()
+
+    @property
+    def capabilities(self) -> frozenset[AgentCapability]:
+        capabilities = {
+            AgentCapability.INSTRUCTIONS,
+            AgentCapability.SKILLS,
+            AgentCapability.HOOKS,
+            AgentCapability.DURABLE_STATE,
+        }
+        if self._externally_sandboxed:
+            capabilities.add(AgentCapability.TOOLS)
+        return frozenset(capabilities)
+
+    @property
+    def setup_renderer(self) -> ClaudeCodeAgentSetupRenderer:
+        return self._SETUP_RENDERER
 
     def __init__(
         self,
@@ -118,19 +143,17 @@ class _ClaudeCodeCodingTaskSession(CodingTaskSession):
                     ),
                 )
             )
+        except AgentProcessOutputLimitExceeded:
+            raise
         except ExecutionEnvironmentError:
             raise
         except Exception:
             raise AgentSessionContinuityError(
                 "Claude Code provider session could not be proven"
             ) from None
-        observed_session_id = _extract_claude_code_session_id_best_effort(
-            process_result.stdout
-        )
+        observed_session_id = _extract_claude_code_session_id_best_effort(process_result.stdout)
         if observed_session_id is None:
-            raise AgentSessionContinuityError(
-                "Claude Code provider session could not be proven"
-            )
+            raise AgentSessionContinuityError("Claude Code provider session could not be proven")
         if observed_session_id != self._provider_session_id:
             raise AgentSessionContinuityError(
                 "Claude Code session identity changed during CodingTask"
@@ -149,6 +172,8 @@ class _ClaudeCodeCodingTaskSession(CodingTaskSession):
             termination_reason=AgentPhaseTerminationReason.COMPLETED,
             model_turn_count=parsed.model_turn_count,
             tool_action_count=parsed.tool_action_count,
+            model_turn_count_observed=True,
+            tool_action_count_observed=True,
         )
 
     def finalize(

@@ -7,14 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from tools.feasibility_checks._support.credential_sandbox import open_credential_material
 from tools.feasibility_checks.container_execution_codex_oauth_headless import (
     check as codex_oauth_check,
 )
 from tools.feasibility_checks.container_execution_codex_oauth_headless.check import (
-    CodexOAuthCheckFailed,
-    FIRST_RESPONSE,
     DISABLED_REFRESH_PLACEHOLDER,
+    FIRST_RESPONSE,
     PINNED_IMAGE_CONTENT_ID,
+    CodexOAuthCheckFailed,
     _attempt_container_cleanup,
     _container_run_arguments,
     _disable_sensitive_tools,
@@ -26,7 +27,6 @@ from tools.feasibility_checks.container_execution_codex_oauth_headless.check imp
     main,
     run_check,
 )
-from tools.feasibility_checks._support.credential_sandbox import open_credential_material
 
 
 def codex_output(response: str) -> str:
@@ -60,9 +60,7 @@ def test_exact_provider_response_parser_rejects_extra_or_changed_text() -> None:
                 "item": {"id": "tool-1", "type": "command_execution"},
             }
         )
-        output_with_tool = (
-            "\n".join((*valid_lines[:-1], tool_event, valid_lines[-1])) + "\n"
-        )
+        output_with_tool = "\n".join((*valid_lines[:-1], tool_event, valid_lines[-1])) + "\n"
         with pytest.raises(ValueError, match="schema is invalid"):
             _require_exact_codex_response(output_with_tool, FIRST_RESPONSE)
 
@@ -87,15 +85,11 @@ def test_container_has_only_disposable_tmpfs_state_and_no_credential_mount() -> 
 
 
 def test_live_check_pins_image_content_platform_user_and_disables_shell_tools() -> None:
-    image_contract = (
-        f'{PINNED_IMAGE_CONTENT_ID} linux/arm64 "10001:10001"\n'
-    )
+    image_contract = f'{PINNED_IMAGE_CONTENT_ID} linux/arm64 "10001:10001"\n'
 
     assert _parse_image_contract(image_contract)
     with pytest.raises(ValueError, match="image contract"):
-        _parse_image_contract(
-            'sha256:' + "0" * 64 + ' linux/arm64 "10001:10001"\n'
-        )
+        _parse_image_contract("sha256:" + "0" * 64 + ' linux/arm64 "10001:10001"\n')
     assert _disable_sensitive_tools(("codex", "exec", "--json", "prompt")) == (
         "codex",
         "--disable",

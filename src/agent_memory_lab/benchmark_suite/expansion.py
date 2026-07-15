@@ -53,8 +53,14 @@ def expand_benchmark_suite(
                 f"scenario directory {reference.scenario_id} declares id {scenario.scenario_id}"
             )
         try:
+            maximum_task_invocation_count = max(
+                scenario.evaluation_invocation_plan_for_task(
+                    task.position
+                ).required_invocation_count
+                for task in scenario.coding_tasks
+            )
             suite.phase_deadline_policy.validate_sequential_evaluation(
-                scenario.evaluation_invocation_plan.required_invocation_count
+                maximum_task_invocation_count
             )
         except ValueError as error:
             raise BenchmarkSuiteExpansionError(

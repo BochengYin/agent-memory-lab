@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from agent_memory_lab.implementations.agents.rendering import (
     render_managed_instructions,
     render_native_hook_bundle,
+    render_skill_bundle,
 )
 from agent_memory_lab.interfaces.agent_setup_renderer import AgentSetupRenderer
 from agent_memory_lab.models.agent_setup import (
@@ -13,6 +14,8 @@ from agent_memory_lab.models.agent_setup import (
     AgentInstructions,
     RenderedAgentHookBundle,
     RenderedAgentInstructions,
+    RenderedSkillBundle,
+    SkillBundle,
     ToolCategory,
 )
 
@@ -35,6 +38,13 @@ class CodexAgentSetupRenderer(AgentSetupRenderer):
         return render_managed_instructions(
             contribution,
             target_path=PurePosixPath("AGENTS.md"),
+        )
+
+    def render_skill_bundle(self, contribution: SkillBundle) -> RenderedSkillBundle:
+        return render_skill_bundle(
+            contribution,
+            provider_id="codex",
+            skill_root=PurePosixPath(".agents/skills"),
         )
 
     def render_hook_bundle(

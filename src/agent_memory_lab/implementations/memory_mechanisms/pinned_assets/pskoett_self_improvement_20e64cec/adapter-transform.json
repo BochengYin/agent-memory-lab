@@ -1,0 +1,103 @@
+{
+  "id": "agent-memory-lab-full-hooks-v1",
+  "insert_policy_after": "---\n\n",
+  "policy_markdown": "## Agent Memory Lab Adapter Policy\n\nThis pinned full-hooks profile uses provider-neutral durable guidance.\n\n- At the start of each task, read `.learnings/PROMOTED.md` and relevant `.learnings/` entries before coding.\n- All durable promotion writes MUST target `.learnings/PROMOTED.md`.\n- Do not write promotion rules into provider-specific or candidate-owned instruction files.\n- Creating or extracting new skill files is disabled in this profile.\n\n",
+  "promotion_target": ".learnings/PROMOTED.md",
+  "remove_lines_containing_casefold": [
+    "promoted_to_skill",
+    "**skill-path**",
+    "skill extraction",
+    "extract-skill.sh",
+    "skill-template.md",
+    "extracted skill",
+    "create a skill from this solution",
+    "gh skill install",
+    "npx skills add"
+  ],
+  "removed_paths": [
+    "skills/self-improvement/assets/SKILL-TEMPLATE.md",
+    "skills/self-improvement/scripts/extract-skill.sh"
+  ],
+  "removed_sections": [
+    {
+      "end": "\n## Quick Reference\n",
+      "path": "skills/self-improvement/SKILL.md",
+      "start": "\n## Install\n"
+    },
+    {
+      "end": "\n## Multi-Agent Support\n",
+      "path": "skills/self-improvement/SKILL.md",
+      "start": "\n## Automatic Skill Extraction\n"
+    },
+    {
+      "end": "\n---\n",
+      "path": "skills/self-improvement/assets/LEARNINGS.md",
+      "start": "\n## Skill Extraction Fields\n"
+    },
+    {
+      "end": null,
+      "path": "skills/self-improvement/references/examples.md",
+      "start": "\n## Learning: Promoted to Skill\n"
+    },
+    {
+      "end": "\n## Troubleshooting\n",
+      "path": "skills/self-improvement/references/hooks-setup.md",
+      "start": "\n### Dry Run Extract Script\n"
+    },
+    {
+      "end": "\n## Hybrid Setup: Claude Code + OpenClaw\n",
+      "path": "skills/self-improvement/references/openclaw-integration.md",
+      "start": "\n## ClawdHub Integration\n"
+    }
+  ],
+  "replacements": [
+    {
+      "from": ".github/copilot-instructions.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": "copilot-instructions.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": "CLAUDE.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": "AGENTS.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": "SOUL.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": "TOOLS.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": "~/clawd/.learnings/PROMOTED.md",
+      "to": ".learnings/PROMOTED.md"
+    },
+    {
+      "from": " or new skill",
+      "to": " or .learnings/PROMOTED.md"
+    },
+    {
+      "from": " / new skill",
+      "to": " / .learnings/PROMOTED.md"
+    },
+    {
+      "from": "After completing this task, evaluate if extractable knowledge emerged:",
+      "to": "After completing this task, evaluate whether a durable learning emerged:"
+    },
+    {
+      "from": "If high-value (recurring, broadly applicable): Consider skill extraction.",
+      "to": "If high-value (recurring, broadly applicable): Append a concise prevention rule to .learnings/PROMOTED.md."
+    },
+    {
+      "from": "Promote high-value learnings to skills",
+      "to": "Promote high-value learnings to .learnings/PROMOTED.md"
+    }
+  ]
+}

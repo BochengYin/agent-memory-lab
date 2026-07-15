@@ -150,6 +150,92 @@ def test_first_record_fsyncs_the_new_jsonl_name_in_its_parent_directory(
     assert stat.S_IFDIR in fsynced_file_types[first_file_fsync + 1 :]
 
 
+def test_recorder_rejects_preexisting_records_symlink_without_touching_target(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "outside.jsonl"
+    target.write_bytes(b"")
+    root = tmp_path / "run-records"
+    root.mkdir()
+    (root / "records.jsonl").symlink_to(target)
+
+    with pytest.raises(RunRecorderError, match="symbolic link"):
+        RunRecorder(root)
+
+    assert target.read_bytes() == b""
+
+
+def test_recorder_rejects_records_path_replacement_before_next_append(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-records"
+    recorder = recorder_with_resolved_policies(root)
+    original = root / "original-records.jsonl"
+    (root / "records.jsonl").rename(original)
+    replacement = root / "records.jsonl"
+    replacement.write_bytes(b"")
+
+    with pytest.raises(RunRecorderError, match="identity changed"):
+        recorder.open_position(1)
+
+    assert replacement.read_bytes() == b""
+    assert b"PositionReached" not in original.read_bytes()
+
+
+def test_recorder_rejects_records_file_mode_drift_before_append(tmp_path: Path) -> None:
+    root = tmp_path / "run-records"
+    recorder = recorder_with_resolved_policies(root)
+    record_file = root / "records.jsonl"
+    sealed_mode = stat.S_IMODE(record_file.lstat().st_mode)
+    record_file.chmod(sealed_mode ^ stat.S_IXUSR)
+
+    with pytest.raises(RunRecorderError, match="mode changed"):
+        recorder.open_position(1)
+
+
+def test_partial_record_write_irreversibly_poisons_the_recorder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "run-records"
+    recorder = recorder_with_resolved_policies(root)
+    real_write = recorder_module.os.write
+    write_calls = 0
+
+    def partial_then_fail(file_descriptor: int, payload: bytes | memoryview) -> int:
+        nonlocal write_calls
+        write_calls += 1
+        if write_calls == 1:
+            return real_write(file_descriptor, payload[:11])
+        raise OSError("synthetic partial write failure")
+
+    monkeypatch.setattr(recorder_module.os, "write", partial_then_fail)
+    with pytest.raises(OSError, match="synthetic partial write failure"):
+        recorder.open_position(1)
+
+    monkeypatch.setattr(recorder_module.os, "write", real_write)
+    with pytest.raises(RunRecorderError, match="persistence failed"):
+        recorder.open_position(1)
+
+    assert not recorder.position_reached(1)
+    assert len(recorder.envelopes) == 1
+
+
+def test_recorder_rejects_preexisting_group_or_other_readable_file(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-records"
+    root.mkdir()
+    record_file = root / "records.jsonl"
+    record_file.write_bytes(b"")
+    record_file.chmod(0o644)
+
+    with pytest.raises(RunRecorderError, match="private mode"):
+        RunRecorder(root)
+
+    assert record_file.read_bytes() == b""
+
+
 def test_finalization_evidence_requires_a_finalized_session_summary() -> None:
     with pytest.raises(ValueError, match="finalized session summary"):
         FinalizationEvidence(
@@ -1501,9 +1587,7 @@ def test_scenario_regression_ledger_is_one_append_only_run_record(tmp_path: Path
         closures=(),
         open_episode_ids=frozenset({episode.episode_id}),
         recovery_unknown_episode_ids=frozenset({episode.episode_id}),
-        coverage_incomplete_guards=(
-            RegressionCoverageGap("guard-1", GuardVisibility.VISIBLE),
-        ),
+        coverage_incomplete_guards=(RegressionCoverageGap("guard-1", GuardVisibility.VISIBLE),),
     )
 
     with pytest.raises(RunRecorderError, match="every reached position to be sealed"):
@@ -1515,9 +1599,7 @@ def test_scenario_regression_ledger_is_one_append_only_run_record(tmp_path: Path
     assert recorder.envelopes[-1].task_position is None
     assert recorder.envelopes[-1].payload is ledger
     persisted = json.loads(
-        (tmp_path / "run-records/records.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()[-1]
+        (tmp_path / "run-records/records.jsonl").read_text(encoding="utf-8").splitlines()[-1]
     )
     assert persisted["payload_type"] == "ScenarioRegressionLedger"
     assert persisted["payload"]["open_episode_ids"] == [episode.episode_id]

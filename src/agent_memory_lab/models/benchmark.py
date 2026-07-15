@@ -62,6 +62,24 @@ class AuthoritativeGuardDescriptor:
     role: GuardRole
     flaky_policy: FlakyPolicy
     expected_phase: ExpectedEvaluationPhase
+    active_task_positions: tuple[int, ...] | None = None
+
+    def __post_init__(self) -> None:
+        positions = self.active_task_positions
+        if positions is None:
+            return
+        if not isinstance(positions, tuple) or not positions:
+            raise ValueError("active_task_positions must be a non-empty tuple")
+        if any(
+            isinstance(position, bool) or not isinstance(position, int) or position <= 0
+            for position in positions
+        ):
+            raise ValueError("active_task_positions must contain positive integers")
+        if positions != tuple(sorted(set(positions))):
+            raise ValueError("active_task_positions must be sorted and unique")
+
+    def is_active_for_task(self, task_position: int) -> bool:
+        return self.active_task_positions is None or task_position in self.active_task_positions
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,19 @@ class RepositoryScenario:
     coding_tasks: tuple[CodingTask, ...]
     authoritative_guards: tuple[AuthoritativeGuardDescriptor, ...]
     evaluation_invocation_plan: EvaluationInvocationPlan
+    candidate_python_path: PurePosixPath = PurePosixPath(".")
+
+    def guards_for_task(self, task_position: int) -> tuple[AuthoritativeGuardDescriptor, ...]:
+        if task_position not in {task.position for task in self.coding_tasks}:
+            raise ValueError(f"unknown CodingTask position: {task_position}")
+        return tuple(
+            guard for guard in self.authoritative_guards if guard.is_active_for_task(task_position)
+        )
+
+    def evaluation_invocation_plan_for_task(self, task_position: int) -> EvaluationInvocationPlan:
+        from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
+
+        return EvaluationInvocationPlan.sequential(self.guards_for_task(task_position))
 
 
 @dataclass(frozen=True)

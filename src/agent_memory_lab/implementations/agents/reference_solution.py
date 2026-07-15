@@ -132,6 +132,8 @@ class _ReferenceSolutionSession(CodingTaskSession):
             termination_reason=termination,
             model_turn_count=0,
             tool_action_count=1 if performed_tool_action else 0,
+            model_turn_count_observed=True,
+            tool_action_count_observed=True,
             error_kind=(
                 AgentPhaseErrorKind.TRANSPORT
                 if termination is AgentPhaseTerminationReason.ERROR

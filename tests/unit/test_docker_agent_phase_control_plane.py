@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -9,6 +12,12 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 import agent_memory_lab.implementations.execution.docker as docker_module
+from agent_memory_lab.execution.bounded_subprocess import (
+    BoundedSubprocessEvidenceUnproven,
+    BoundedSubprocessResult,
+    BoundedSubprocessTimeoutExpired,
+    run_bounded_subprocess,
+)
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
 from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionEnvironment,
@@ -17,15 +26,20 @@ from agent_memory_lab.implementations.execution.docker import (
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
     AgentProcessDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
     CodingTaskEnvironmentOpenError,
     FinalizationDeadlineExceeded,
 )
 from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
+from agent_memory_lab.memory.state_store import RunMemoryStateStore
 from agent_memory_lab.models.agent import AgentProcessRequest
 from agent_memory_lab.models.execution import (
     AgentPhaseExitReason,
+    AgentProcessOutputEvidence,
+    AgentProcessStreamCaptureEvidence,
     AttemptGrantState,
     HarnessMemoryMountBinding,
+    HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -34,6 +48,14 @@ from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecycleTerminationReason,
+)
+from agent_memory_lab.models.memory import (
+    DeterministicFile,
+    DeterministicFileInitializer,
+    MemoryMountTarget,
+    MemoryStateMount,
+    MemoryStatePathPolicy,
+    MemoryStateScope,
 )
 from agent_memory_lab.models.outcomes import IncidentActor
 from agent_memory_lab.models.policies import (
@@ -140,6 +162,44 @@ class AgentControlPlaneRunner:
         self.clock[0] += self.advance_after_operation.get(operation, 0.0)
         return result
 
+    def run_agent_process(
+        self,
+        arguments: tuple[str, ...],
+        timeout: float,
+        output_limit_bytes: int,
+        termination_timeout_seconds: float,
+    ) -> BoundedSubprocessResult:
+        assert termination_timeout_seconds > 0
+        completed = self(arguments, timeout)
+        stdout_bytes = completed.stdout.encode("utf-8")
+        stderr_bytes = completed.stderr.encode("utf-8")
+        assert len(stdout_bytes) + len(stderr_bytes) <= output_limit_bytes
+        return BoundedSubprocessResult(
+            completed.returncode,
+            completed.stdout,
+            completed.stderr,
+            AgentProcessOutputEvidence(
+                output_limit_bytes=output_limit_bytes,
+                stdout=AgentProcessStreamCaptureEvidence(
+                    len(stdout_bytes),
+                    len(stdout_bytes),
+                    hashlib.sha256(stdout_bytes).hexdigest(),
+                    False,
+                ),
+                stderr=AgentProcessStreamCaptureEvidence(
+                    len(stderr_bytes),
+                    len(stderr_bytes),
+                    hashlib.sha256(stderr_bytes).hexdigest(),
+                    False,
+                ),
+                output_limit_exceeded=False,
+                termination_requested=False,
+                process_reaped=True,
+                streams_drained=True,
+                process_group_quiescent=True,
+            ),
+        )
+
     @staticmethod
     def _operation(arguments: tuple[str, ...]) -> str:
         operation = arguments[1]
@@ -166,6 +226,7 @@ def open_environment(
         evaluator_image="evaluator-image",
         evaluator=PytestEvaluator(),
         command_runner=runner,
+        agent_process_runner=runner.run_agent_process,
         monotonic_clock=monotonic_clock or (lambda: runner.clock[0]),
     ).open_coding_task_environment(
         coding_task_request(
@@ -203,6 +264,428 @@ def test_memory_mount_sources_are_validated_before_container_creation(tmp_path: 
     assert runner.calls == []
 
 
+def test_sealed_readonly_file_source_is_revalidated_before_container_creation(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    source = tmp_path / "staged-instructions"
+    source.write_bytes(b"expected\n")
+    source.chmod(0o444)
+    metadata = source.lstat()
+    seal = HarnessSourceFileSeal(
+        device=metadata.st_dev,
+        inode=metadata.st_ino,
+        mode=0o444,
+        content_sha256=hashlib.sha256(b"expected\n").hexdigest(),
+    )
+    binding = HarnessMemoryMountBinding(
+        source,
+        PurePosixPath("AGENTS.md"),
+        False,
+        source_file_seal=seal,
+    )
+    source.chmod(0o644)
+    source.write_bytes(b"changed\n")
+    source.chmod(0o444)
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="source seal") as raised:
+        DockerExecutionEnvironment(
+            agent_image="agent-image",
+            evaluator_image="evaluator-image",
+            evaluator=PytestEvaluator(),
+            command_runner=runner,
+        ).open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert runner.calls == []
+
+
+def test_sealed_readonly_file_mode_is_revalidated_before_container_creation(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    source = tmp_path / "staged-instructions"
+    source.write_bytes(b"expected\n")
+    source.chmod(0o444)
+    metadata = source.lstat()
+    binding = HarnessMemoryMountBinding(
+        source,
+        PurePosixPath("AGENTS.md"),
+        False,
+        source_file_seal=HarnessSourceFileSeal(
+            device=metadata.st_dev,
+            inode=metadata.st_ino,
+            mode=0o444,
+            content_sha256=hashlib.sha256(b"expected\n").hexdigest(),
+        ),
+    )
+    source.chmod(0o400)
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="source seal"):
+        DockerExecutionEnvironment(
+            agent_image="agent-image",
+            evaluator_image="evaluator-image",
+            evaluator=PytestEvaluator(),
+            command_runner=runner,
+        ).open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert runner.calls == []
+
+
+def test_sealed_readonly_source_drift_during_create_removes_container(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "staged-instructions"
+    source.write_bytes(b"expected\n")
+    source.chmod(0o444)
+    metadata = source.lstat()
+
+    class MutatingCreateRunner(AgentControlPlaneRunner):
+        def __call__(
+            self,
+            arguments: tuple[str, ...],
+            timeout: float | None,
+        ) -> subprocess.CompletedProcess[str]:
+            result = super().__call__(arguments, timeout)
+            if self._operation(arguments) == "create":
+                source.chmod(0o644)
+                source.write_bytes(b"changed during create\n")
+                source.chmod(0o444)
+            return result
+
+    runner = MutatingCreateRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    binding = HarnessMemoryMountBinding(
+        source,
+        PurePosixPath("AGENTS.md"),
+        False,
+        source_file_seal=HarnessSourceFileSeal(
+            device=metadata.st_dev,
+            inode=metadata.st_ino,
+            mode=0o444,
+            content_sha256=hashlib.sha256(b"expected\n").hexdigest(),
+        ),
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="source identity changed") as raised:
+        DockerExecutionEnvironment(
+            agent_image="agent-image",
+            evaluator_image="evaluator-image",
+            evaluator=PytestEvaluator(),
+            command_runner=runner,
+        ).open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTROYED
+    assert [runner._operation(call) for call in runner.calls] == ["create", "rm"]
+
+
+def test_sealed_readonly_source_drift_during_start_removes_container(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "staged-instructions"
+    source.write_bytes(b"expected\n")
+    source.chmod(0o444)
+    metadata = source.lstat()
+
+    class MutatingStartRunner(AgentControlPlaneRunner):
+        def __call__(
+            self,
+            arguments: tuple[str, ...],
+            timeout: float | None,
+        ) -> subprocess.CompletedProcess[str]:
+            result = super().__call__(arguments, timeout)
+            if self._operation(arguments) == "start":
+                source.chmod(0o644)
+                source.write_bytes(b"changed during start\n")
+                source.chmod(0o444)
+            return result
+
+    runner = MutatingStartRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    binding = HarnessMemoryMountBinding(
+        source,
+        PurePosixPath("AGENTS.md"),
+        False,
+        source_file_seal=HarnessSourceFileSeal(
+            device=metadata.st_dev,
+            inode=metadata.st_ino,
+            mode=0o444,
+            content_sha256=hashlib.sha256(b"expected\n").hexdigest(),
+        ),
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="source identity changed") as raised:
+        DockerExecutionEnvironment(
+            agent_image="agent-image",
+            evaluator_image="evaluator-image",
+            evaluator=PytestEvaluator(),
+            command_runner=runner,
+        ).open_coding_task_environment(
+            coding_task_request(candidate, memory_mount_bindings=(binding,))
+        )
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTROYED
+    assert [runner._operation(call) for call in runner.calls] == ["create", "start", "rm"]
+
+
+def test_sealed_readonly_source_drift_blocks_later_container_create(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "staged-instructions"
+    source.write_bytes(b"expected\n")
+    source.chmod(0o444)
+    metadata = source.lstat()
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        memory_mount_bindings=(
+            HarnessMemoryMountBinding(
+                source,
+                PurePosixPath("AGENTS.md"),
+                False,
+                source_file_seal=HarnessSourceFileSeal(
+                    device=metadata.st_dev,
+                    inode=metadata.st_ino,
+                    mode=0o444,
+                    content_sha256=hashlib.sha256(b"expected\n").hexdigest(),
+                ),
+            ),
+        ),
+    )
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+    source.chmod(0o644)
+    source.write_bytes(b"changed before finalization\n")
+    source.chmod(0o444)
+
+    try:
+        with pytest.raises(DockerExecutionError, match="source identity changed before"):
+            with environment.finalization_phase(finalization_request()):
+                pass
+        assert len([call for call in runner.calls if runner._operation(call) == "create"]) == 1
+    finally:
+        environment.close()
+
+
+def test_replaced_writable_sub_bind_source_blocks_later_container_create(
+    tmp_path: Path,
+) -> None:
+    state_root = tmp_path / "state"
+    state_root.mkdir()
+    writable_file = state_root / "index.md"
+    writable_file.write_text("initial\n", encoding="utf-8")
+    policy = MemoryStatePathPolicy(writable_files=(PurePosixPath("index.md"),))
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        memory_mount_bindings=(
+            HarnessMemoryMountBinding(
+                state_root,
+                PurePosixPath("ai-wiki"),
+                True,
+                path_policy=policy,
+            ),
+        ),
+    )
+    with environment.agent_phase(
+        OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+    ):
+        pass
+    replacement = state_root / "replacement.md"
+    replacement.write_text("replacement\n", encoding="utf-8")
+    os.replace(replacement, writable_file)
+
+    try:
+        with pytest.raises(DockerExecutionError, match="source identity changed before"):
+            with environment.finalization_phase(finalization_request()):
+                pass
+        assert len([call for call in runner.calls if runner._operation(call) == "create"]) == 1
+    finally:
+        environment.close()
+
+
+def test_state_path_policy_mounts_root_readonly_and_only_declared_paths_writable(
+    tmp_path: Path,
+) -> None:
+    store = RunMemoryStateStore(tmp_path / "run-state", benchmark_run_id="run-1")
+    policy = MemoryStatePathPolicy(
+        writable_files=(PurePosixPath("index.md"),),
+        writable_directories=(PurePosixPath("_toolkit/metrics"),),
+        package_managed_readonly_paths=(PurePosixPath("_toolkit/system.md"),),
+    )
+    scope = MemoryStateScope(
+        "state",
+        PurePosixPath("ai-wiki"),
+        writable=True,
+        path_policy=policy,
+    )
+    mount = MemoryStateMount(
+        contribution_id="state-mount",
+        owner="mechanism",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath("ai-wiki"),
+        initializer=DeterministicFileInitializer(
+            (
+                DeterministicFile(PurePosixPath("index.md"), b"index\n"),
+                DeterministicFile(
+                    PurePosixPath("_toolkit/system.md"),
+                    b"managed\n",
+                ),
+            )
+        ),
+    )
+    state_root = store.materialize_mount(scope, mount)
+    seals = store.verify_package_managed_paths(scope, mount)
+    runner = AgentControlPlaneRunner([0.0])
+
+    environment = open_environment(
+        tmp_path,
+        runner,
+        memory_mount_bindings=(
+            HarnessMemoryMountBinding(
+                state_root,
+                PurePosixPath("ai-wiki"),
+                True,
+                path_policy=policy,
+                package_managed_seals=seals,
+            ),
+        ),
+    )
+
+    create = next(call for call in runner.calls if runner._operation(call) == "create")
+    destination = "/workspace/ai-wiki"
+    assert f"type=bind,src={state_root.resolve()},dst={destination},readonly" in create
+    assert (
+        f"type=bind,src={state_root.resolve() / 'index.md'},"
+        f"dst={destination}/index.md" in create
+    )
+    assert (
+        f"type=bind,src={state_root.resolve() / '_toolkit/metrics'},"
+        f"dst={destination}/_toolkit/metrics" in create
+    )
+    assert not any("dst=/workspace/ai-wiki/_toolkit/system.md" in argument for argument in create)
+    environment.close()
+
+
+def test_package_managed_tamper_aborts_before_container_creation(
+    tmp_path: Path,
+) -> None:
+    store = RunMemoryStateStore(tmp_path / "run-state", benchmark_run_id="run-1")
+    policy = MemoryStatePathPolicy(
+        writable_files=(PurePosixPath("index.md"),),
+        package_managed_readonly_paths=(PurePosixPath("_toolkit/system.md"),),
+    )
+    scope = MemoryStateScope(
+        "state",
+        PurePosixPath("ai-wiki"),
+        writable=True,
+        path_policy=policy,
+    )
+    mount = MemoryStateMount(
+        contribution_id="state-mount",
+        owner="mechanism",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath("ai-wiki"),
+        initializer=DeterministicFileInitializer(
+            (
+                DeterministicFile(PurePosixPath("index.md"), b"index\n"),
+                DeterministicFile(
+                    PurePosixPath("_toolkit/system.md"),
+                    b"managed\n",
+                ),
+            )
+        ),
+    )
+    state_root = store.materialize_mount(scope, mount)
+    seals = store.verify_package_managed_paths(scope, mount)
+    (state_root / "_toolkit/system.md").write_text("tampered\n", encoding="utf-8")
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="path policy") as raised:
+        execution_environment.open_coding_task_environment(
+            coding_task_request(
+                candidate,
+                memory_mount_bindings=(
+                    HarnessMemoryMountBinding(
+                        state_root,
+                        PurePosixPath("ai-wiki"),
+                        True,
+                        path_policy=policy,
+                        package_managed_seals=seals,
+                    ),
+                ),
+            )
+        )
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert runner.calls == []
+
+
+def test_writable_state_path_symlink_escape_aborts_before_container_creation(
+    tmp_path: Path,
+) -> None:
+    state_root = tmp_path / "state"
+    outside = tmp_path / "outside"
+    state_root.mkdir()
+    outside.mkdir()
+    (state_root / "index.md").write_text("index\n", encoding="utf-8")
+    (state_root / "memory").symlink_to(outside, target_is_directory=True)
+    policy = MemoryStatePathPolicy(
+        writable_files=(PurePosixPath("index.md"),),
+        writable_directories=(PurePosixPath("memory"),),
+    )
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="path policy"):
+        execution_environment.open_coding_task_environment(
+            coding_task_request(
+                candidate,
+                memory_mount_bindings=(
+                    HarnessMemoryMountBinding(
+                        state_root,
+                        PurePosixPath("ai-wiki"),
+                        True,
+                        path_policy=policy,
+                    ),
+                ),
+            )
+        )
+
+    assert runner.calls == []
+
+
 def test_detach_memory_mount_bindings_releases_container_before_environment_close(
     tmp_path: Path,
 ) -> None:
@@ -223,9 +706,7 @@ def test_detach_memory_mount_bindings_releases_container_before_environment_clos
 
     environment.detach_memory_mount_bindings(deadline_monotonic=1.0)
 
-    remove_calls_after_detach = [
-        call for call in runner.calls if call[1:3] == ("rm", "-f")
-    ]
+    remove_calls_after_detach = [call for call in runner.calls if call[1:3] == ("rm", "-f")]
     assert len(remove_calls_after_detach) == 1
     close_result = environment.close()
     assert close_result.close_evidence.environment_closed is True
@@ -256,6 +737,48 @@ def test_memory_mount_source_cannot_inject_docker_mount_options(tmp_path: Path) 
             coding_task_request(candidate, memory_mount_bindings=(binding,))
         )
 
+    assert runner.calls == []
+
+
+def test_candidate_bind_source_cannot_inject_docker_mount_options(tmp_path: Path) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate,readonly"
+    candidate.mkdir()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="candidate bind source") as raised:
+        execution_environment.open_coding_task_environment(coding_task_request(candidate))
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert runner.calls == []
+
+
+def test_visible_guard_bind_source_cannot_inject_docker_mount_options(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    visible_guards = tmp_path / "visible,readonly"
+    visible_guards.mkdir()
+    execution_environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+    )
+
+    with pytest.raises(CodingTaskEnvironmentOpenError, match="visible guard bind source") as raised:
+        execution_environment.open_coding_task_environment(
+            coding_task_request(candidate, visible_guards)
+        )
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
     assert runner.calls == []
 
 
@@ -292,8 +815,10 @@ def test_initial_and_finalization_containers_reuse_resolved_memory_mounts(
     runner = AgentControlPlaneRunner([0.0])
     writable_state = tmp_path / "writable-state"
     readonly_overlay = tmp_path / "readonly-overlay"
+    home_state = tmp_path / "home-state"
     writable_state.mkdir()
     readonly_overlay.mkdir()
+    home_state.mkdir()
     bindings = (
         HarnessMemoryMountBinding(
             writable_state,
@@ -304,6 +829,12 @@ def test_initial_and_finalization_containers_reuse_resolved_memory_mounts(
             readonly_overlay,
             PurePosixPath(".agent-memory/overlay"),
             False,
+        ),
+        HarnessMemoryMountBinding(
+            home_state,
+            PurePosixPath("ai-wiki/system"),
+            True,
+            mount_target=MemoryMountTarget.AGENT_HOME,
         ),
     )
     environment = open_environment(
@@ -328,9 +859,11 @@ def test_initial_and_finalization_containers_reuse_resolved_memory_mounts(
         f"type=bind,src={readonly_overlay.resolve()},"
         "dst=/workspace/.agent-memory/overlay,readonly"
     )
+    home_mount = f"type=bind,src={home_state.resolve()},dst=/home/agent/ai-wiki/system"
     for create in create_commands:
         assert writable_mount in create
         assert readonly_mount in create
+        assert home_mount in create
         assert create[create.index("--tmpfs") + 1] == "/tmp:rw,noexec,nosuid,nodev,size=64m"
         assert "/home/agent:rw,nosuid,nodev,size=64m" in create
 
@@ -353,12 +886,14 @@ def test_watchdog_closes_phase_when_body_never_uses_transport(tmp_path: Path) ->
     )
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ) as lease:
-                clock[0] = 1.0
-                assert runner.pause_seen.wait(1.5)
+            ) as lease,
+        ):
+            clock[0] = 1.0
+            assert runner.pause_seen.wait(1.5)
 
         evidence = lease.evidence
         assert evidence.exit_reason is AgentPhaseExitReason.DEADLINE
@@ -384,11 +919,13 @@ def test_deadline_detected_before_yield_restores_quiescent_state(tmp_path: Path)
         attempt_policy=AttemptPolicy(1, 1),
     )
 
-    with pytest.raises(AgentPhaseDeadlineExceeded):
-        with environment.agent_phase(
+    with (
+        pytest.raises(AgentPhaseDeadlineExceeded),
+        environment.agent_phase(
             OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-        ):
-            pytest.fail("an already-expired phase must not yield a transport")
+        ),
+    ):
+        pytest.fail("an already-expired phase must not yield a transport")
 
     environment.close()
 
@@ -404,11 +941,13 @@ def test_agent_deadline_interrupts_a_stuck_local_adapter_body(tmp_path: Path) ->
     started = time.monotonic()
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ) as lease:
-                threading.Event().wait(3)
+            ) as lease,
+        ):
+            threading.Event().wait(3)
 
         assert time.monotonic() - started < 1.5
         assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
@@ -431,14 +970,16 @@ def test_agent_deadline_interrupt_cannot_be_swallowed_by_except_exception(
     started = time.monotonic()
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ):
-                try:
-                    threading.Event().wait(3)
-                except Exception:  # pragma: no cover - the deadline must bypass this
-                    caught_inside_adapter = True
+            ),
+        ):
+            try:
+                threading.Event().wait(3)
+            except Exception:  # pragma: no cover - the deadline must bypass this
+                caught_inside_adapter = True
 
         assert caught_inside_adapter is False
         assert time.monotonic() - started < 1.5
@@ -458,20 +999,22 @@ def test_watchdog_does_not_allow_a_new_grant_before_old_context_exits(
     )
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ):
-                try:
-                    threading.Event().wait(3)
-                except BaseException:
-                    assert runner.pause_seen.wait(1)
-                    with pytest.raises(DockerExecutionError, match="not quiescent"):
-                        with environment.agent_phase(
-                            OpenAgentPhaseRequest("attempt-2", AttemptPolicy(2, 5), deadlines())
-                        ):
-                            pass
-                    raise
+            ),
+        ):
+            try:
+                threading.Event().wait(3)
+            except BaseException:
+                assert runner.pause_seen.wait(1)
+                with pytest.raises(DockerExecutionError, match="not quiescent"):
+                    with environment.agent_phase(
+                        OpenAgentPhaseRequest("attempt-2", AttemptPolicy(2, 5), deadlines())
+                    ):
+                        pass
+                raise
     finally:
         environment.close()
 
@@ -479,7 +1022,41 @@ def test_watchdog_does_not_allow_a_new_grant_before_old_context_exits(
 def test_deadline_during_active_transport_still_decrements_before_seal(
     tmp_path: Path,
 ) -> None:
-    runner = AgentControlPlaneRunner([0.0])
+    class ProvenBlockingRunner(AgentControlPlaneRunner):
+        def run_agent_process(
+            self,
+            arguments: tuple[str, ...],
+            timeout: float,
+            output_limit_bytes: int,
+            termination_timeout_seconds: float,
+        ) -> BoundedSubprocessResult:
+            try:
+                return super().run_agent_process(
+                    arguments,
+                    timeout,
+                    output_limit_bytes,
+                    termination_timeout_seconds,
+                )
+            except BaseException as error:
+                empty_digest = hashlib.sha256(b"").hexdigest()
+                raise BoundedSubprocessTimeoutExpired(
+                    arguments,
+                    timeout,
+                    stdout="",
+                    stderr="",
+                    output_evidence=AgentProcessOutputEvidence(
+                        output_limit_bytes=output_limit_bytes,
+                        stdout=AgentProcessStreamCaptureEvidence(0, 0, empty_digest, False),
+                        stderr=AgentProcessStreamCaptureEvidence(0, 0, empty_digest, False),
+                        output_limit_exceeded=False,
+                        termination_requested=True,
+                        process_reaped=True,
+                        streams_drained=True,
+                        process_group_quiescent=True,
+                    ),
+                ) from error
+
+    runner = ProvenBlockingRunner([0.0])
     runner.block_agent_process = True
     environment = open_environment(
         tmp_path,
@@ -489,11 +1066,13 @@ def test_deadline_during_active_transport_still_decrements_before_seal(
     )
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ) as lease:
-                lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
+            ) as lease,
+        ):
+            lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
 
         assert lease.evidence.active_request_count_at_seal == 0
         assert lease.evidence.grant_state is AttemptGrantState.REVOKED
@@ -518,12 +1097,52 @@ def test_process_deadline_preserves_bounded_partial_stdout_for_session_continuit
                         '{"type":"thread.started","thread_id":"thread-partial"}\n'
                         + "x" * AgentProcessDeadlineExceeded.max_partial_stream_characters
                     ),
-                    stderr=(
-                        "y"
-                        * (AgentProcessDeadlineExceeded.max_partial_stream_characters + 1)
-                    ),
+                    stderr=("y" * (AgentProcessDeadlineExceeded.max_partial_stream_characters + 1)),
                 )
             return super().__call__(arguments, timeout)
+
+        def run_agent_process(
+            self,
+            arguments: tuple[str, ...],
+            timeout: float,
+            output_limit_bytes: int,
+            termination_timeout_seconds: float,
+        ) -> BoundedSubprocessResult:
+            del termination_timeout_seconds
+            try:
+                completed = self(arguments, timeout)
+            except subprocess.TimeoutExpired as error:
+                stdout = str(error.stdout)
+                stderr = str(error.stderr)
+                stdout_bytes = stdout.encode("utf-8")
+                stderr_bytes = stderr.encode("utf-8")
+                raise BoundedSubprocessTimeoutExpired(
+                    arguments,
+                    timeout,
+                    stdout=stdout,
+                    stderr=stderr,
+                    output_evidence=AgentProcessOutputEvidence(
+                        output_limit_bytes=output_limit_bytes,
+                        stdout=AgentProcessStreamCaptureEvidence(
+                            len(stdout_bytes),
+                            len(stdout_bytes),
+                            hashlib.sha256(stdout_bytes).hexdigest(),
+                            True,
+                        ),
+                        stderr=AgentProcessStreamCaptureEvidence(
+                            len(stderr_bytes),
+                            len(stderr_bytes),
+                            hashlib.sha256(stderr_bytes).hexdigest(),
+                            True,
+                        ),
+                        output_limit_exceeded=False,
+                        termination_requested=True,
+                        process_reaped=True,
+                        streams_drained=True,
+                        process_group_quiescent=True,
+                    ),
+                ) from error
+            raise AssertionError(f"unexpected completed process: {completed}")
 
     runner = PartialOutputDeadlineRunner([0.0])
     environment = open_environment(
@@ -533,11 +1152,13 @@ def test_process_deadline_preserves_bounded_partial_stdout_for_session_continuit
     )
 
     try:
-        with pytest.raises(AgentProcessDeadlineExceeded) as raised:
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentProcessDeadlineExceeded) as raised,
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ) as lease:
-                lease.execute_agent_process(AgentProcessRequest(("codex", "exec")))
+            ) as lease,
+        ):
+            lease.execute_agent_process(AgentProcessRequest(("codex", "exec")))
 
         assert raised.value.partial_stdout.startswith(
             '{"type":"thread.started","thread_id":"thread-partial"}\n'
@@ -554,6 +1175,121 @@ def test_process_deadline_preserves_bounded_partial_stdout_for_session_continuit
         assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
     finally:
         environment.close()
+
+
+def test_agent_output_quota_terminates_process_and_seals_bounded_stream_evidence(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+
+    def output_flood_runner(
+        arguments: tuple[str, ...],
+        timeout_seconds: float,
+        output_limit_bytes: int,
+        termination_timeout_seconds: float,
+    ):
+        del arguments
+        assert termination_timeout_seconds == deadlines().agent_phase_close_timeout_seconds
+        return run_bounded_subprocess(
+            (
+                sys.executable,
+                "-c",
+                "import os\nwhile True: os.write(1, b'x' * 65536)",
+            ),
+            timeout_seconds=timeout_seconds,
+            termination_timeout_seconds=termination_timeout_seconds,
+            output_limit_bytes=output_limit_bytes,
+        )
+
+    environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        agent_process_runner=output_flood_runner,
+        agent_process_output_limit_bytes=4_096,
+        monotonic_clock=lambda: runner.clock[0],
+    ).open_coding_task_environment(coding_task_request(candidate))
+
+    try:
+        with (
+            pytest.raises(AgentProcessOutputLimitExceeded) as raised,
+            environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+            ) as lease,
+        ):
+            lease.execute_agent_process(AgentProcessRequest(("codex", "exec")))
+
+        evidence = raised.value.output_evidence
+        transcript = lease.evidence.process_transcript[0]
+        assert raised.value.partial_stdout == "x" * 4_096
+        assert evidence.output_limit_exceeded
+        assert evidence.termination_requested
+        assert evidence.process_reaped
+        assert evidence.streams_drained
+        assert evidence.process_group_quiescent
+        assert evidence.stdout.observed_bytes >= 4_097
+        assert evidence.stdout.captured_bytes == 4_096
+        assert evidence.stdout.truncated
+        assert not evidence.stderr.truncated
+        assert transcript.error_kind == "output_limit"
+        assert transcript.stdout == raised.value.partial_stdout
+        assert transcript.output_evidence == evidence
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
+    finally:
+        environment.close()
+
+
+def test_unproven_agent_process_lifecycle_invalidates_the_close_barrier(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    empty_digest = hashlib.sha256(b"").hexdigest()
+    evidence = AgentProcessOutputEvidence(
+        output_limit_bytes=4_096,
+        stdout=AgentProcessStreamCaptureEvidence(0, 0, empty_digest, True),
+        stderr=AgentProcessStreamCaptureEvidence(0, 0, empty_digest, True),
+        output_limit_exceeded=False,
+        termination_requested=True,
+        process_reaped=True,
+        streams_drained=False,
+        process_group_quiescent=True,
+    )
+
+    def unproven_process_runner(
+        arguments: tuple[str, ...],
+        timeout_seconds: float,
+        output_limit_bytes: int,
+        termination_timeout_seconds: float,
+    ) -> BoundedSubprocessResult:
+        del arguments, timeout_seconds, output_limit_bytes, termination_timeout_seconds
+        raise BoundedSubprocessEvidenceUnproven(
+            stdout="",
+            stderr="",
+            output_evidence=evidence,
+        )
+
+    environment = DockerExecutionEnvironment(
+        agent_image="agent-image",
+        evaluator_image="evaluator-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        agent_process_runner=unproven_process_runner,
+        monotonic_clock=lambda: runner.clock[0],
+    ).open_coding_task_environment(coding_task_request(candidate))
+
+    with pytest.raises(DockerExecutionError, match="lifecycle evidence") as raised:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as lease:
+            lease.execute_agent_process(AgentProcessRequest(("codex", "exec")))
+
+    assert raised.value.evidence_integrity is False
+    assert any(call[1:3] == ("rm", "-f") for call in runner.calls)
 
 
 def test_signal_setup_failure_restores_handler_and_closes_phase(
@@ -599,11 +1335,13 @@ def test_agent_phase_fails_closed_when_deadline_signal_is_already_blocked(
         report_blocked_deadline_signal,
     )
 
-    with pytest.raises(DockerExecutionError, match="already blocked"):
-        with environment.agent_phase(
+    with (
+        pytest.raises(DockerExecutionError, match="already blocked"),
+        environment.agent_phase(
             OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
-        ):
-            pass
+        ),
+    ):
+        pass
 
     environment.close()
 
@@ -875,21 +1613,25 @@ def test_close_barrier_sweeps_processes_again_after_inflight_requests_drain(
         environment.close()
 
 
-def test_transport_runner_oserror_is_typed_and_phase_still_seals(tmp_path: Path) -> None:
+def test_transport_runner_oserror_without_lifecycle_proof_fails_closed(
+    tmp_path: Path,
+) -> None:
     clock = [0.0]
     runner = AgentControlPlaneRunner(clock)
     runner.fail_operation = "agent-exec"
     environment = open_environment(tmp_path, runner)
 
     try:
-        with pytest.raises(DockerExecutionError, match="transport control plane"):
+        with pytest.raises(DockerExecutionError, match="transport control plane") as raised:
             with environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
             ) as lease:
                 lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
 
-        assert lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
-        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert raised.value.evidence_integrity is False
+        assert lease.active_request_count == 0
+        with pytest.raises(DockerExecutionError, match="unavailable before lease seal"):
+            _ = lease.evidence
     finally:
         environment.close()
 
@@ -901,11 +1643,13 @@ def test_runner_oserror_during_barrier_force_closes(tmp_path: Path, operation: s
     runner.fail_operation = operation
     environment = open_environment(tmp_path, runner)
 
-    with pytest.raises(DockerExecutionError, match="close barrier"):
-        with environment.agent_phase(
+    with (
+        pytest.raises(DockerExecutionError, match="close barrier"),
+        environment.agent_phase(
             OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
-        ):
-            pass
+        ),
+    ):
+        pass
 
     assert any(call[1:3] == ("rm", "-f") for call in runner.calls)
     environment.close()
@@ -975,11 +1719,13 @@ def test_early_public_finalization_deadline_cannot_forge_mechanism_attribution(
         pass
 
     try:
-        with pytest.raises(
-            DockerExecutionError, match="reported before the resolved deadline"
-        ) as raised:
-            with environment.finalization_phase(finalization_request()) as lease:
-                raise FinalizationDeadlineExceeded("adapter-forged timeout")
+        with (
+            pytest.raises(
+                DockerExecutionError, match="reported before the resolved deadline"
+            ) as raised,
+            environment.finalization_phase(finalization_request()) as lease,
+        ):
+            raise FinalizationDeadlineExceeded("adapter-forged timeout")
         assert lease.evidence.termination_reason is LifecycleTerminationReason.ERROR
         assert lease.evidence.attribution is IncidentActor.INFRASTRUCTURE
         assert raised.value.lifecycle_evidence == (lease.evidence,)
@@ -1477,11 +2223,13 @@ def test_timed_out_finalization_does_not_reset_environment_close_deadline(
     ):
         pass
 
-    with pytest.raises(
-        DockerExecutionError, match="failed to terminate timed-out finalization container"
+    with (
+        pytest.raises(
+            DockerExecutionError, match="failed to terminate timed-out finalization container"
+        ),
+        environment.finalization_phase(finalization_request()),
     ):
-        with environment.finalization_phase(finalization_request()):
-            clock[0] = 2.0
+        clock[0] = 2.0
 
     assert clock[0] == 4.0
     assert runner.removal_timeouts == [2.0]
@@ -1561,14 +2309,16 @@ def test_agent_deadline_does_not_hide_control_plane_failure(tmp_path: Path) -> N
     environment = open_environment(tmp_path, runner)
 
     try:
-        with pytest.raises(DockerExecutionError, match="transport control plane"):
+        with pytest.raises(DockerExecutionError, match="transport control plane") as raised:
             with environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
             ) as lease:
                 lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
 
-        assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
-        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert raised.value.evidence_integrity is False
+        assert lease.active_request_count == 0
+        with pytest.raises(DockerExecutionError, match="unavailable before lease seal"):
+            _ = lease.evidence
     finally:
         environment.close()
 

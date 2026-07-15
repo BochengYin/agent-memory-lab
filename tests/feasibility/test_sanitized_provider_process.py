@@ -425,9 +425,7 @@ time.sleep(10)
     "encoded_secret",
     (
         base64.b64encode(b"synthetic-encoded-token-1234567890").decode("ascii"),
-        base64.urlsafe_b64encode(b"synthetic-encoded-token-1234567890").decode(
-            "ascii"
-        ),
+        base64.urlsafe_b64encode(b"synthetic-encoded-token-1234567890").decode("ascii"),
         b"synthetic-encoded-token-1234567890".hex(),
     ),
 )

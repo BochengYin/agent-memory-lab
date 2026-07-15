@@ -4,19 +4,24 @@ from pathlib import PurePosixPath
 
 import pytest
 
+from agent_memory_lab.implementations.agents.claude_code.agent import ClaudeCodeAgent
 from agent_memory_lab.implementations.agents.claude_code.renderer import (
     ClaudeCodeAgentSetupRenderer,
 )
+from agent_memory_lab.implementations.agents.codex.agent import CodexCodingAgent
 from agent_memory_lab.implementations.agents.codex.renderer import CodexAgentSetupRenderer
 from agent_memory_lab.interfaces.agent_setup_renderer import AgentSetupRenderError
+from agent_memory_lab.models.agent import AgentCapability
 from agent_memory_lab.models.agent_setup import (
     AgentHook,
     AgentHookBundle,
     AgentHookEvent,
     AgentInstructions,
     LocalHookHandler,
+    SkillBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.memory import DeterministicFile
 
 
 def local_handler(
@@ -29,6 +34,32 @@ def local_handler(
         content=content,
         timeout_seconds=30,
     )
+
+
+def test_production_agents_expose_their_setup_renderer_and_admitted_capabilities() -> None:
+    claude = ClaudeCodeAgent()
+    codex = CodexCodingAgent()
+
+    assert isinstance(claude.setup_renderer, ClaudeCodeAgentSetupRenderer)
+    assert claude.capabilities == frozenset(
+        {
+            AgentCapability.INSTRUCTIONS,
+            AgentCapability.SKILLS,
+            AgentCapability.HOOKS,
+            AgentCapability.DURABLE_STATE,
+        }
+    )
+    assert isinstance(codex.setup_renderer, CodexAgentSetupRenderer)
+    assert codex.capabilities == frozenset(
+        {
+            AgentCapability.INSTRUCTIONS,
+            AgentCapability.SKILLS,
+            AgentCapability.DURABLE_STATE,
+        }
+    )
+    assert AgentCapability.TOOLS in ClaudeCodeAgent(externally_sandboxed=True).capabilities
+    assert AgentCapability.TOOLS in CodexCodingAgent(externally_sandboxed=True).capabilities
+    assert AgentCapability.HOOKS not in CodexCodingAgent(externally_sandboxed=True).capabilities
 
 
 @pytest.mark.parametrize(
@@ -79,16 +110,61 @@ def test_instruction_marker_identity_includes_the_unique_contribution_id() -> No
 def test_instruction_marker_encoding_is_injective_when_ids_contain_colons() -> None:
     renderer = CodexAgentSetupRenderer()
 
-    first = renderer.render_instructions(
-        AgentInstructions("a:b", "mechanism", "c", "First.")
-    )
-    second = renderer.render_instructions(
-        AgentInstructions("a", "mechanism", "b:c", "Second.")
-    )
+    first = renderer.render_instructions(AgentInstructions("a:b", "mechanism", "c", "First."))
+    second = renderer.render_instructions(AgentInstructions("a", "mechanism", "b:c", "Second."))
 
     assert first.content != second.content
     assert b"agent-memory-lab:a%3Ab:c" in first.content
     assert b"agent-memory-lab:a:b%3Ac" in second.content
+
+
+@pytest.mark.parametrize(
+    ("renderer", "provider_id", "skill_root"),
+    (
+        (
+            ClaudeCodeAgentSetupRenderer(),
+            "claude-code",
+            PurePosixPath(".claude/skills"),
+        ),
+        (
+            CodexAgentSetupRenderer(),
+            "codex",
+            PurePosixPath(".agents/skills"),
+        ),
+    ),
+)
+def test_skill_bundle_resolves_below_the_selected_agent_skill_root(
+    renderer: ClaudeCodeAgentSetupRenderer | CodexAgentSetupRenderer,
+    provider_id: str,
+    skill_root: PurePosixPath,
+) -> None:
+    contribution = SkillBundle(
+        contribution_id="memory-skills",
+        owner="memory-mechanism",
+        files=(
+            DeterministicFile(
+                PurePosixPath("remember/SKILL.md"),
+                b"# Remember\n",
+            ),
+            DeterministicFile(
+                PurePosixPath("remember/references/policy.md"),
+                b"Only use declared state.\n",
+            ),
+        ),
+    )
+
+    rendered = renderer.render_skill_bundle(contribution)
+
+    assert rendered.contribution_id == contribution.contribution_id
+    assert rendered.owner == contribution.owner
+    assert rendered.provider_id == provider_id
+    assert rendered.files == (
+        DeterministicFile(skill_root / "remember/SKILL.md", b"# Remember\n"),
+        DeterministicFile(
+            skill_root / "remember/references/policy.md",
+            b"Only use declared state.\n",
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -226,8 +302,7 @@ def test_rendered_hook_bundle_carries_an_exact_hash_for_every_owned_handler(
     rendered = renderer.render_hook_bundle(contribution)
 
     assert tuple(
-        (hook.hook_id, hook.handler_content_sha256)
-        for hook in rendered.resolved_hooks
+        (hook.hook_id, hook.handler_content_sha256) for hook in rendered.resolved_hooks
     ) == (
         (
             "pre-flight",

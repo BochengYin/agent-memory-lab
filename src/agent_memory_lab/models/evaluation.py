@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from agent_memory_lab.models.benchmark import (
     AuthoritativeGuardDescriptor,
@@ -77,6 +77,14 @@ class EvaluationInvocationPlan:
     required_partitions: frozenset[GuardVisibility]
 
     def __post_init__(self) -> None:
+        if type(self.invocations) is not tuple or any(
+            type(invocation) is not EvaluationInvocation for invocation in self.invocations
+        ):
+            raise ValueError("invocations must be a tuple of EvaluationInvocation values")
+        if type(self.required_partitions) is not frozenset or any(
+            type(partition) is not GuardVisibility for partition in self.required_partitions
+        ):
+            raise ValueError("required_partitions must be a frozenset of GuardVisibility values")
         invocation_ids = [invocation.invocation_id for invocation in self.invocations]
         guard_ids = [invocation.guard_id for invocation in self.invocations]
         if len(invocation_ids) != len(set(invocation_ids)) or len(guard_ids) != len(set(guard_ids)):
@@ -169,13 +177,19 @@ class EvaluationSnapshot:
     observations: tuple[TestObservation, ...]
 
     def __post_init__(self) -> None:
-        if not self.snapshot_id:
-            raise ValueError("snapshot_id must not be empty")
-        if isinstance(self.task_position, bool) or self.task_position <= 0:
-            raise ValueError("task_position must be positive")
+        if type(self.snapshot_id) is not str or not self.snapshot_id:
+            raise ValueError("snapshot_id must be a non-empty string")
+        if type(self.phase) is not EvaluationPhase:
+            raise ValueError("phase must be an EvaluationPhase")
+        if type(self.task_position) is not int or self.task_position <= 0:
+            raise ValueError("task_position must be a positive integer")
+        if type(self.observations) is not tuple or any(
+            type(observation) is not TestObservation for observation in self.observations
+        ):
+            raise ValueError("observations must be a tuple of TestObservation values")
         if self.phase is EvaluationPhase.ATTEMPT:
-            if self.attempt_number is None or self.attempt_number <= 0:
-                raise ValueError("attempt snapshot requires a positive attempt_number")
+            if type(self.attempt_number) is not int or self.attempt_number <= 0:
+                raise ValueError("attempt_number must be an exact positive integer")
         elif self.attempt_number is not None:
             raise ValueError("only attempt snapshots can have attempt_number")
         invocation_ids = [observation.invocation_id for observation in self.observations]
@@ -192,12 +206,29 @@ class PrivateTestDetail:
     stdout: str
     stderr: str
 
+    def __post_init__(self) -> None:
+        if type(self.invocation_id) is not str or not self.invocation_id:
+            raise ValueError("invocation_id must be a non-empty string")
+        for field_name in ("stdout", "stderr"):
+            if type(getattr(self, field_name)) is not str:
+                raise ValueError(f"{field_name} must be a string")
+
 
 @dataclass(frozen=True)
 class PrivateEvaluationResult:
     snapshot: EvaluationSnapshot
     correctness: TaskCorrectnessVerdict
     details: tuple[PrivateTestDetail, ...]
+
+    def __post_init__(self) -> None:
+        if type(self.snapshot) is not EvaluationSnapshot:
+            raise ValueError("snapshot must be an EvaluationSnapshot")
+        if type(self.correctness) is not TaskCorrectnessVerdict:
+            raise ValueError("correctness must be a TaskCorrectnessVerdict")
+        if type(self.details) is not tuple or any(
+            type(detail) is not PrivateTestDetail for detail in self.details
+        ):
+            raise ValueError("details must be a tuple of PrivateTestDetail values")
 
 
 @dataclass(frozen=True)
@@ -210,16 +241,23 @@ class EvaluationExecutionResult:
     infrastructure_failure_reason: str | None = None
 
     def __post_init__(self) -> None:
+        if type(self.private_result) is not PrivateEvaluationResult:
+            raise ValueError("private_result must be a PrivateEvaluationResult")
         for field_name in ("guard_assets_verified", "evaluator_containers_removed"):
-            if not isinstance(getattr(self, field_name), bool):
+            if type(getattr(self, field_name)) is not bool:
                 raise ValueError(f"{field_name} must be a bool")
-        if not isinstance(self.phase_evidence_id, str) or not self.phase_evidence_id:
+        if type(self.phase_evidence_id) is not str or not self.phase_evidence_id:
             raise ValueError("phase_evidence_id must be a non-empty string")
-        if any(
-            not isinstance(evidence_id, str) or not evidence_id
+        if type(self.invocation_evidence_ids) is not tuple or any(
+            type(evidence_id) is not str or not evidence_id
             for evidence_id in self.invocation_evidence_ids
         ):
-            raise ValueError("invocation_evidence_ids must contain non-empty strings")
+            raise ValueError("invocation_evidence_ids must be a tuple of non-empty strings")
+        if self.infrastructure_failure_reason is not None and (
+            type(self.infrastructure_failure_reason) is not str
+            or not self.infrastructure_failure_reason
+        ):
+            raise ValueError("infrastructure_failure_reason must be a non-empty string or None")
         if len(self.invocation_evidence_ids) != len(set(self.invocation_evidence_ids)):
             raise ValueError("invocation_evidence_ids must be unique")
         if self.phase_evidence_id in self.invocation_evidence_ids:
@@ -269,12 +307,19 @@ class EvaluationPhaseRequest:
     invocation_plan: EvaluationInvocationPlan
     policy_resolution_id: str
     policies: ResolvedPolicies
+    candidate_python_path: PurePosixPath = PurePosixPath(".")
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy_resolution_id, str) or not self.policy_resolution_id:
             raise ValueError("policy_resolution_id must be a non-empty string")
         if not isinstance(self.policies, ResolvedPolicies):
             raise ValueError("policies must be ResolvedPolicies")
+        if (
+            not isinstance(self.candidate_python_path, PurePosixPath)
+            or self.candidate_python_path.is_absolute()
+            or ".." in self.candidate_python_path.parts
+        ):
+            raise ValueError("candidate_python_path must be a normalized relative path")
         if (
             isinstance(self.task_position, bool)
             or not isinstance(self.task_position, int)
@@ -381,8 +426,14 @@ class GuardAssetDivergenceEvidence:
     evidence_integrity: bool = True
 
     def __post_init__(self) -> None:
-        if not self.reason:
-            raise ValueError("guard asset divergence reason must not be empty")
+        if type(self.reason) is not str or not self.reason:
+            raise ValueError("reason must be a non-empty string")
+        if type(self.origin) is not GuardAssetDivergenceOrigin:
+            raise ValueError("origin must be a GuardAssetDivergenceOrigin")
+        if type(self.actor) is not IncidentActor:
+            raise ValueError("actor must be an IncidentActor")
+        if type(self.evidence_integrity) is not bool:
+            raise ValueError("evidence_integrity must be a bool")
         if self.origin is GuardAssetDivergenceOrigin.PRISTINE_BUNDLE:
             if self.actor is not IncidentActor.BENCHMARK:
                 raise ValueError("pristine bundle divergence must be benchmark-attributed")

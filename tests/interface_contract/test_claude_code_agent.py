@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 
@@ -11,7 +12,10 @@ from agent_memory_lab.interfaces.coding_agent import (
     AgentSessionContinuityError,
     AgentTransportError,
 )
-from agent_memory_lab.interfaces.execution_environment import AgentPhaseDeadlineExceeded
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentPhaseDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
+)
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
     AgentPhaseRequest,
@@ -20,6 +24,10 @@ from agent_memory_lab.models.agent import (
     AgentProcessResult,
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
+)
+from agent_memory_lab.models.execution import (
+    AgentProcessOutputEvidence,
+    AgentProcessStreamCaptureEvidence,
 )
 from agent_memory_lab.models.policies import AttemptPolicy
 
@@ -44,9 +52,7 @@ def claude_output(session_id: str, *, tool_actions: int = 0) -> str:
 
 
 def claude_init_output(session_id: str) -> str:
-    return json.dumps(
-        {"type": "system", "subtype": "init", "session_id": session_id}
-    ) + "\n"
+    return json.dumps({"type": "system", "subtype": "init", "session_id": session_id}) + "\n"
 
 
 class SequencedTransport(AgentProcessTransport):
@@ -93,13 +99,39 @@ def phase(attempt_id: str, input_text: str) -> AgentPhaseRequest:
     return AgentPhaseRequest(attempt_id, input_text, AttemptPolicy())
 
 
+def output_limit_error() -> AgentProcessOutputLimitExceeded:
+    return AgentProcessOutputLimitExceeded(
+        "synthetic output limit",
+        partial_stdout="x",
+        partial_stderr="",
+        output_evidence=AgentProcessOutputEvidence(
+            output_limit_bytes=1,
+            stdout=AgentProcessStreamCaptureEvidence(
+                2,
+                1,
+                hashlib.sha256(b"xx").hexdigest(),
+                True,
+            ),
+            stderr=AgentProcessStreamCaptureEvidence(
+                0,
+                0,
+                hashlib.sha256(b"").hexdigest(),
+                True,
+            ),
+            output_limit_exceeded=True,
+            termination_requested=True,
+            process_reaped=True,
+            streams_drained=True,
+            process_group_quiescent=True,
+        ),
+    )
+
+
 def test_claude_code_uses_one_provider_session_across_two_headless_attempts() -> None:
     agent = ClaudeCodeAgent(executable="claude-fixture", model="claude-test")
     session = start_session(agent)
 
-    def echo_provider_session(
-        request: AgentProcessRequest, call_index: int
-    ) -> AgentProcessResult:
+    def echo_provider_session(request: AgentProcessRequest, call_index: int) -> AgentProcessResult:
         flag = "--session-id" if call_index == 0 else "--resume"
         provider_session_id = request.arguments[request.arguments.index(flag) + 1]
         return AgentProcessResult(
@@ -167,9 +199,7 @@ def test_claude_code_treats_leading_dash_inputs_as_prompts_on_start_and_resume()
         initial_input="--help",
     )
 
-    def echo_provider_session(
-        request: AgentProcessRequest, call_index: int
-    ) -> AgentProcessResult:
+    def echo_provider_session(request: AgentProcessRequest, call_index: int) -> AgentProcessResult:
         flag = "--session-id" if call_index == 0 else "--resume"
         provider_session_id = request.arguments[request.arguments.index(flag) + 1]
         return AgentProcessResult(0, claude_output(provider_session_id), "")
@@ -184,9 +214,7 @@ def test_claude_code_treats_leading_dash_inputs_as_prompts_on_start_and_resume()
 
 
 def test_claude_code_permission_bypass_requires_an_external_sandbox() -> None:
-    session = start_session(
-        ClaudeCodeAgent(executable="claude-fixture", externally_sandboxed=True)
-    )
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture", externally_sandboxed=True))
     transport = RespondingTransport(
         lambda request, call_index: AgentProcessResult(
             0,
@@ -223,9 +251,7 @@ def test_claude_code_maps_malformed_output_and_failed_process_to_typed_errors() 
     parser_transport = RespondingTransport(
         lambda request, call_index: AgentProcessResult(
             0,
-            claude_init_output(
-                request.arguments[request.arguments.index("--session-id") + 1]
-            )
+            claude_init_output(request.arguments[request.arguments.index("--session-id") + 1])
             + "not-json\n",
             "",
         )
@@ -255,9 +281,7 @@ def test_claude_code_maps_malformed_output_and_failed_process_to_typed_errors() 
 
 def test_claude_code_fails_closed_when_a_process_result_has_no_provider_session() -> None:
     session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
-    transport = SequencedTransport(
-        [AgentProcessResult(17, "", "sensitive provider stderr")]
-    )
+    transport = SequencedTransport([AgentProcessResult(17, "", "sensitive provider stderr")])
 
     with pytest.raises(
         AgentSessionContinuityError,
@@ -292,9 +316,7 @@ def test_claude_code_fails_closed_when_transport_cannot_return_session_evidence(
 def test_claude_code_preserves_typed_agent_phase_deadline() -> None:
     session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
     deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
-    transport = RespondingTransport(
-        lambda request, call_index: (_ for _ in ()).throw(deadline)
-    )
+    transport = RespondingTransport(lambda request, call_index: (_ for _ in ()).throw(deadline))
 
     with pytest.raises(AgentPhaseDeadlineExceeded) as raised:
         session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
@@ -306,14 +328,10 @@ def test_claude_code_resumes_its_preallocated_session_after_the_first_deadline()
     session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
     deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
 
-    def deadline_then_resume(
-        request: AgentProcessRequest, call_index: int
-    ) -> AgentProcessResult:
+    def deadline_then_resume(request: AgentProcessRequest, call_index: int) -> AgentProcessResult:
         if call_index == 0:
             raise deadline
-        provider_session_id = request.arguments[
-            request.arguments.index("--resume") + 1
-        ]
+        provider_session_id = request.arguments[request.arguments.index("--resume") + 1]
         return AgentProcessResult(0, claude_output(provider_session_id), "")
 
     transport = RespondingTransport(deadline_then_resume)
@@ -347,6 +365,30 @@ def test_claude_code_resumes_an_observed_session_after_a_nonzero_exit() -> None:
         session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
     session.run_agent_phase(phase("attempt-2", "Resume after provider error."), transport)
 
+    assert "--resume" in transport.requests[1].arguments
+
+
+def test_claude_code_preserves_typed_output_limit_for_scored_agent_failure() -> None:
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
+    error = output_limit_error()
+
+    def output_limit_then_success(
+        request: AgentProcessRequest,
+        call_index: int,
+    ) -> AgentProcessResult:
+        if call_index == 0:
+            raise error
+        provider_session_id = request.arguments[request.arguments.index("--resume") + 1]
+        return AgentProcessResult(0, claude_output(provider_session_id), "")
+
+    transport = RespondingTransport(output_limit_then_success)
+
+    with pytest.raises(AgentProcessOutputLimitExceeded) as raised:
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    session.run_agent_phase(phase("attempt-2", "Continue after the limit."), transport)
+
+    assert raised.value is error
+    assert "--session-id" in transport.requests[0].arguments
     assert "--resume" in transport.requests[1].arguments
 
 

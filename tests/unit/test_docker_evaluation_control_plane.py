@@ -9,7 +9,10 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
-from agent_memory_lab.implementations.execution.docker import DockerExecutionEnvironment
+from agent_memory_lab.implementations.execution.docker import (
+    DockerExecutionEnvironment,
+    DockerExecutionError,
+)
 from agent_memory_lab.models.benchmark import (
     AuthoritativeGuardDescriptor,
     ExpectedEvaluationPhase,
@@ -23,8 +26,8 @@ from agent_memory_lab.models.evaluation import (
     EvaluationPhase,
     EvaluationPhaseRequest,
     GuardAssetDivergence,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
@@ -57,10 +60,12 @@ class ScriptedDockerRunner:
         self.advances = advances or {}
         self.wait_exit_codes = wait_exit_codes or [0]
         self.wait_count = 0
+        self.calls: list[tuple[str, ...]] = []
 
     def __call__(
         self, arguments: tuple[str, ...], timeout: float | None
     ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(arguments)
         operation = arguments[1]
         self.clock[0] += self.advances.get(operation, 0.0)
         if operation == "create":
@@ -84,6 +89,32 @@ class ScriptedDockerRunner:
                 arguments, 1 if self.fail_remove else 0, "", "remove failed"
             )
         raise AssertionError(arguments)
+
+
+class GuardInspectingDockerRunner(ScriptedDockerRunner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.materialized_guard_sha256: str | None = None
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if arguments[1] == "create":
+            authoritative_mount = next(
+                arguments[index + 1]
+                for index, argument in enumerate(arguments[:-1])
+                if argument == "--mount" and "dst=/authoritative" in arguments[index + 1]
+            )
+            source_field = next(
+                field for field in authoritative_mount.split(",") if field.startswith("src=")
+            )
+            materialized_guard = Path(source_field.removeprefix("src=")) / "visible/test_guard.py"
+            with materialized_guard.open("rb") as stream:
+                self.materialized_guard_sha256 = hashlib.file_digest(
+                    stream,
+                    "sha256",
+                ).hexdigest()
+        return super().__call__(arguments, timeout)
 
 
 class UncertainEvaluatorCreateRunner:
@@ -213,6 +244,51 @@ def test_evaluator_removal_failure_is_infrastructure_not_pass(tmp_path: Path) ->
     assert execution.invocation_evidence[0].attribution is None
     assert execution.phase_evidence.termination_reason is LifecycleTerminationReason.ERROR
     assert execution.phase_evidence.attribution is IncidentActor.INFRASTRUCTURE
+
+
+def test_evaluator_uses_the_scenario_candidate_python_path(tmp_path: Path) -> None:
+    request = evaluation_request(tmp_path)
+    (request.candidate_snapshot / "src").mkdir()
+    request = replace(request, candidate_python_path=PurePosixPath("src"))
+    runner = ScriptedDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="pytest-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    execution = environment.run_evaluation_phase(request)
+
+    create = next(call for call in runner.calls if call[1] == "create")
+    environment_values = tuple(
+        create[index + 1] for index, argument in enumerate(create) if argument == "--env"
+    )
+    assert "PYTHONPATH=/workspace/src" in environment_values
+    assert execution.result.passed is True
+
+
+def test_evaluator_candidate_bind_source_rejects_mount_grammar_comma(
+    tmp_path: Path,
+) -> None:
+    request = evaluation_request(tmp_path)
+    unsafe_candidate = tmp_path / "candidate,readonly"
+    request.candidate_snapshot.rename(unsafe_candidate)
+    request = replace(request, candidate_snapshot=unsafe_candidate)
+    runner = ScriptedDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="pytest-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    with pytest.raises(DockerExecutionError, match="candidate bind source"):
+        environment.run_evaluation_phase(request)
+
+    assert runner.calls == []
 
 
 def test_evaluator_create_timeout_uses_stable_identity_and_close_budget(
@@ -418,6 +494,58 @@ def test_guard_divergence_carries_sealed_evaluation_phase_evidence(tmp_path: Pat
     assert evidence.phase_instance_id == "attempt-1:evaluation"
     assert evidence.termination_reason is LifecycleTerminationReason.ERROR
     assert evidence.attribution is IncidentActor.BENCHMARK
+
+
+def test_guard_verification_and_copy_do_not_reopen_the_source_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = evaluation_request(tmp_path)
+    guard = request.authoritative_guards[0]
+    source = request.scenario_bundle_root / Path(*guard.source_path.parts)
+    real_read_bytes = Path.read_bytes
+
+    def replace_after_separate_hash(observed_path: Path) -> bytes:
+        content = real_read_bytes(observed_path)
+        if observed_path == source:
+            source.write_bytes(b"def test_guard():\n    assert False\n")
+        return content
+
+    monkeypatch.setattr(Path, "read_bytes", replace_after_separate_hash)
+    runner = GuardInspectingDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="pytest-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    environment.run_evaluation_phase(request)
+
+    assert runner.materialized_guard_sha256 == guard.content_sha256
+
+
+def test_guard_materialization_rejects_a_symbolic_link_source(tmp_path: Path) -> None:
+    request = evaluation_request(tmp_path)
+    guard = request.authoritative_guards[0]
+    source = request.scenario_bundle_root / Path(*guard.source_path.parts)
+    real_source = source.with_name("real_guard.py")
+    source.rename(real_source)
+    source.symlink_to(real_source.name)
+    runner = ScriptedDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="pytest-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    with pytest.raises(GuardAssetDivergence, match="unavailable"):
+        environment.run_evaluation_phase(request)
+
+    assert runner.calls == []
 
 
 def test_parent_phase_deadline_includes_container_start_overhead(tmp_path: Path) -> None:

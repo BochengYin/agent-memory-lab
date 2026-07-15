@@ -139,6 +139,8 @@ class RegressionThenSolutionSession(CodingTaskSession):
                 else AgentPhaseTerminationReason.ERROR
             ),
             tool_action_count=1,
+            model_turn_count_observed=True,
+            tool_action_count_observed=True,
         )
 
     def finalize(
@@ -213,6 +215,8 @@ class StateContinuitySession(CodingTaskSession):
             attempt_id=request.attempt_id,
             termination_reason=AgentPhaseTerminationReason.COMPLETED,
             tool_action_count=1,
+            model_turn_count_observed=True,
+            tool_action_count_observed=True,
         )
 
     def finalize(

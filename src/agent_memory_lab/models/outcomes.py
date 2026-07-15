@@ -80,7 +80,7 @@ class MechanismFailed:
     phase: MechanismFailurePhase
 
     def __post_init__(self) -> None:
-        if not isinstance(self.phase, MechanismFailurePhase):
+        if type(self.phase) is not MechanismFailurePhase:
             raise TypeError("phase must be a MechanismFailurePhase")
 
 
@@ -90,14 +90,14 @@ class ProtocolFailed:
     reason: str
 
     def __post_init__(self) -> None:
-        if self.actor not in {
+        if type(self.actor) is not IncidentActor or self.actor not in {
             ProtocolActor.CANDIDATE,
             ProtocolActor.MECHANISM,
             ProtocolActor.UNKNOWN,
         }:
             raise ValueError("ProtocolFailed actor must be candidate, mechanism, or unknown")
-        if not self.reason:
-            raise ValueError("ProtocolFailed reason must not be empty")
+        if type(self.reason) is not str or not self.reason:
+            raise ValueError("ProtocolFailed reason must be a non-empty string")
 
 
 @dataclass(frozen=True)
@@ -109,6 +109,9 @@ CodingTaskOutcome: TypeAlias = Completed | Exhausted | MechanismFailed | Protoco
 EffectiveCodingTaskOutcome: TypeAlias = CodingTaskOutcome
 TerminalCodingTaskFailure: TypeAlias = Exhausted | MechanismFailed | ProtocolFailed
 
+_CODING_TASK_OUTCOME_TYPES = (Completed, Exhausted, MechanismFailed, ProtocolFailed, NotReached)
+_TERMINAL_CODING_TASK_FAILURE_TYPES = (Exhausted, MechanismFailed, ProtocolFailed)
+
 
 @dataclass(frozen=True)
 class TerminalCodingTaskFailureEvent:
@@ -117,10 +120,9 @@ class TerminalCodingTaskFailureEvent:
     failure: TerminalCodingTaskFailure
 
     def __post_init__(self) -> None:
-        if not self.event_id:
-            raise ValueError("event_id must not be empty")
+        _require_nonempty_string("event_id", self.event_id)
         _positive_position("sequence_number", self.sequence_number)
-        if not isinstance(self.failure, (Exhausted, MechanismFailed, ProtocolFailed)):
+        if type(self.failure) not in _TERMINAL_CODING_TASK_FAILURE_TYPES:
             raise TypeError("terminal failure events cannot contain ordinary Attempt failures")
 
 
@@ -142,11 +144,15 @@ class CodingTaskResult:
         _positive_position("task_position", self.task_position)
         if self.first_green_attempt is not None:
             _positive_position("first_green_attempt", self.first_green_attempt)
-        if isinstance(self.outcome, Completed) and self.first_green_attempt is None:
+        if type(self.outcome) not in _CODING_TASK_OUTCOME_TYPES:
+            raise TypeError("outcome must be a canonical CodingTaskOutcome")
+        if self.primary_failure_event_id is not None:
+            _require_nonempty_string("primary_failure_event_id", self.primary_failure_event_id)
+        if type(self.outcome) is Completed and self.first_green_attempt is None:
             raise ValueError("Completed requires first_green_attempt")
-        if isinstance(self.outcome, NotReached) and self.first_green_attempt is not None:
+        if type(self.outcome) is NotReached and self.first_green_attempt is not None:
             raise ValueError("NotReached cannot have first_green_attempt")
-        if isinstance(self.outcome, (Exhausted, MechanismFailed, ProtocolFailed)):
+        if type(self.outcome) in _TERMINAL_CODING_TASK_FAILURE_TYPES:
             if self.primary_failure_event_id is None:
                 raise ValueError("terminal failure outcome requires primary_failure_event_id")
         elif self.primary_failure_event_id is not None:
@@ -163,7 +169,9 @@ class EffectiveCodingTaskResult:
         _positive_position("task_position", self.task_position)
         if self.first_green_attempt is not None:
             _positive_position("first_green_attempt", self.first_green_attempt)
-        if isinstance(self.outcome, NotReached) and self.first_green_attempt is not None:
+        if type(self.outcome) not in _CODING_TASK_OUTCOME_TYPES:
+            raise TypeError("outcome must be a canonical EffectiveCodingTaskOutcome")
+        if type(self.outcome) is NotReached and self.first_green_attempt is not None:
             raise ValueError("effective NotReached cannot have first_green_attempt")
 
 
@@ -176,6 +184,12 @@ class RunAbort:
     evidence_integrity: bool
 
     def __post_init__(self) -> None:
+        if type(self.phase) is not RunPhase:
+            raise ValueError("phase must be a RunPhase")
+        if type(self.partial_state) is not RunPartialState:
+            raise ValueError("partial_state must be a RunPartialState")
+        if type(self.evidence_integrity) is not bool:
+            raise ValueError("evidence_integrity must be a bool")
         for name, position in (
             ("target_task_position", self.target_task_position),
             ("reached_task_position", self.reached_task_position),
@@ -198,8 +212,15 @@ class BenchmarkRunIncident:
     evidence_integrity: bool
 
     def __post_init__(self) -> None:
-        if not self.incident_id or not self.reason:
-            raise ValueError("incident_id and reason must not be empty")
+        for name in ("incident_id", "reason"):
+            if type(getattr(self, name)) is not str or not getattr(self, name):
+                raise ValueError(f"{name} must be a non-empty string")
+        if type(self.kind) is not IncidentKind:
+            raise ValueError("kind must be an IncidentKind")
+        if type(self.actor) is not IncidentActor:
+            raise ValueError("actor must be an IncidentActor")
+        if type(self.evidence_integrity) is not bool:
+            raise ValueError("evidence_integrity must be a bool")
         if self.earliest_affected_task_position is not None:
             _positive_position(
                 "earliest_affected_task_position", self.earliest_affected_task_position
@@ -218,8 +239,8 @@ class FailedAt:
 
     def __post_init__(self) -> None:
         _positive_position("task_position", self.task_position)
-        if isinstance(self.outcome, (Completed, NotReached)):
-            raise ValueError("FailedAt requires a terminal failure outcome")
+        if type(self.outcome) not in _TERMINAL_CODING_TASK_FAILURE_TYPES:
+            raise ValueError("FailedAt requires a canonical terminal failure outcome")
 
 
 @dataclass(frozen=True)
@@ -233,8 +254,7 @@ class FailedBetweenPositions:
         _positive_position("before_task_position", self.before_task_position)
         if self.before_task_position != self.after_task_position + 1:
             raise ValueError("FailedBetweenPositions positions must be adjacent")
-        if not self.incident_id:
-            raise ValueError("incident_id must not be empty")
+        _require_nonempty_string("incident_id", self.incident_id)
 
 
 BenchmarkRunOutcome: TypeAlias = CompletedBenchmarkRun | FailedAt | FailedBetweenPositions
@@ -252,8 +272,8 @@ class EffectiveFailedAt:
 
     def __post_init__(self) -> None:
         _positive_position("task_position", self.task_position)
-        if isinstance(self.outcome, (Completed, NotReached)):
-            raise ValueError("EffectiveFailedAt requires a terminal failure outcome")
+        if type(self.outcome) not in _TERMINAL_CODING_TASK_FAILURE_TYPES:
+            raise ValueError("EffectiveFailedAt requires a canonical terminal failure outcome")
 
 
 EffectiveBenchmarkRunOutcome: TypeAlias = EffectiveCompletedBenchmarkRun | EffectiveFailedAt
@@ -339,5 +359,10 @@ def derive_effective_benchmark_run_outcome(
 
 
 def _positive_position(name: str, value: int) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+    if type(value) is not int or value <= 0:
         raise ValueError(f"{name} must be a positive integer")
+
+
+def _require_nonempty_string(name: str, value: str) -> None:
+    if type(value) is not str or not value:
+        raise ValueError(f"{name} must be a non-empty string")

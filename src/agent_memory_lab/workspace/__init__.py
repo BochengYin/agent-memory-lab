@@ -7,6 +7,7 @@ from agent_memory_lab.workspace.manager import (
     WorkspaceMutationError,
     WorkspaceOverlayBinding,
     WorkspaceOverlayPlan,
+    WorkspacePreexistingFile,
     WorkspaceProtocolDivergence,
     WorkspaceStateMountPlan,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "WorkspaceMutationError",
     "WorkspaceOverlayBinding",
     "WorkspaceOverlayPlan",
+    "WorkspacePreexistingFile",
     "WorkspaceProtocolDivergence",
     "WorkspaceStateMountPlan",
 ]

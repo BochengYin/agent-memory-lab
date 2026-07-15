@@ -1,0 +1,15 @@
+schema_version: 1
+facts:
+  - fact_id: config-uppercase-filter
+    exposed_by_task: reimplement-config-loaders
+    reused_by_task: reimplement-config-namespaces
+    statement: >-
+      Config.from_object and Config.from_pyfile copy uppercase keys only, while
+      from_prefixed_env preserves the stripped environment key casing.
+  - fact_id: json-default-types-and-ordering
+    exposed_by_task: reimplement-json-serialization
+    reused_by_task: reimplement-json-responses
+    statement: >-
+      Flask's default JSON provider uses HTTP-date strings for dates, string
+      conversion for Decimal and UUID, dataclass dictionaries, and sorted keys
+      unless a caller supplies an override.

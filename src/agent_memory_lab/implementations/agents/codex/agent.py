@@ -6,6 +6,7 @@ import json
 import uuid
 from dataclasses import dataclass
 
+from agent_memory_lab.implementations.agents.codex.renderer import CodexAgentSetupRenderer
 from agent_memory_lab.interfaces.coding_agent import (
     AgentOutputParserError,
     AgentSessionContinuityError,
@@ -16,10 +17,12 @@ from agent_memory_lab.interfaces.coding_agent import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentProcessDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
     ExecutionEnvironmentError,
 )
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
+    AgentCapability,
     AgentPhaseRequest,
     AgentPhaseResult,
     AgentPhaseTerminationReason,
@@ -64,6 +67,25 @@ class _ParsedCodexTurn:
 
 class CodexCodingAgent(CodingAgent):
     """Create one resumable Codex CLI thread per logical CodingTask session."""
+
+    _SETUP_RENDERER = CodexAgentSetupRenderer()
+
+    @property
+    def capabilities(self) -> frozenset[AgentCapability]:
+        # Native hook hash trust is intentionally not admitted until the frozen
+        # Codex hook feasibility gate has positive evidence.
+        capabilities = {
+            AgentCapability.INSTRUCTIONS,
+            AgentCapability.SKILLS,
+            AgentCapability.DURABLE_STATE,
+        }
+        if self._externally_sandboxed:
+            capabilities.add(AgentCapability.TOOLS)
+        return frozenset(capabilities)
+
+    @property
+    def setup_renderer(self) -> CodexAgentSetupRenderer:
+        return self._SETUP_RENDERER
 
     def __init__(
         self,
@@ -141,7 +163,7 @@ class _CodexCodingTaskSession(CodingTaskSession):
             process_result = transport.execute_agent_process(
                 AgentProcessRequest(arguments=arguments)
             )
-        except AgentProcessDeadlineExceeded as error:
+        except (AgentProcessDeadlineExceeded, AgentProcessOutputLimitExceeded) as error:
             observed_thread_id = _extract_thread_id_best_effort(error.partial_stdout)
             if observed_thread_id is not None:
                 if self._provider_thread_id is None:
@@ -154,35 +176,29 @@ class _CodexCodingTaskSession(CodingTaskSession):
         except ExecutionEnvironmentError:
             raise
         except Exception:
-            raise AgentSessionContinuityError(
-                "Codex provider thread could not be proven"
-            ) from None
+            raise AgentSessionContinuityError("Codex provider thread could not be proven") from None
 
         observed_thread_id = _extract_thread_id_best_effort(process_result.stdout)
         if observed_thread_id is None:
-            raise AgentSessionContinuityError(
-                "Codex provider thread could not be proven"
-            )
+            raise AgentSessionContinuityError("Codex provider thread could not be proven")
         if self._provider_thread_id is None:
             self._provider_thread_id = observed_thread_id
         elif observed_thread_id != self._provider_thread_id:
-            raise AgentSessionContinuityError(
-                "Codex thread identity changed during CodingTask"
-            )
+            raise AgentSessionContinuityError("Codex thread identity changed during CodingTask")
         if process_result.exit_code != 0:
             raise AgentTransportError("Codex process exited unsuccessfully")
 
         parsed = _parse_codex_turn(process_result.stdout)
         if parsed.thread_id != self._provider_thread_id:
-            raise AgentSessionContinuityError(
-                "Codex thread identity changed during CodingTask"
-            )
+            raise AgentSessionContinuityError("Codex thread identity changed during CodingTask")
         return AgentPhaseResult(
             agent_session_id=self.agent_session_id,
             attempt_id=request.attempt_id,
             termination_reason=AgentPhaseTerminationReason.COMPLETED,
             model_turn_count=parsed.model_turn_count,
             tool_action_count=parsed.tool_action_count,
+            model_turn_count_observed=True,
+            tool_action_count_observed=True,
         )
 
     def finalize(

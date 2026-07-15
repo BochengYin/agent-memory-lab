@@ -8,10 +8,11 @@ import json
 import os
 import stat
 from base64 import b64encode, urlsafe_b64encode
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO
 from urllib.parse import quote_from_bytes
 
 
@@ -269,11 +270,7 @@ def open_credential_material(
 ) -> Iterator[CredentialMaterial]:
     """Open one allowlisted source and prove it remains unchanged through use."""
 
-    if (
-        isinstance(maximum_bytes, bool)
-        or not isinstance(maximum_bytes, int)
-        or maximum_bytes <= 0
-    ):
+    if isinstance(maximum_bytes, bool) or not isinstance(maximum_bytes, int) or maximum_bytes <= 0:
         raise ValueError("maximum_bytes must be a positive integer")
     path = Path(source_path)
     descriptor, identity, content = _open_private_source(path, maximum_bytes)

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import shlex
+from collections.abc import Mapping
 from pathlib import PurePosixPath
-from typing import Mapping
 from urllib.parse import quote
 
 from agent_memory_lab.interfaces.agent_setup_renderer import AgentSetupRenderError
@@ -15,10 +15,31 @@ from agent_memory_lab.models.agent_setup import (
     AgentInstructions,
     RenderedAgentHookBundle,
     RenderedAgentInstructions,
+    RenderedSkillBundle,
     ResolvedAgentHook,
+    SkillBundle,
     ToolCategory,
 )
 from agent_memory_lab.models.memory import DeterministicFile
+
+
+def render_skill_bundle(
+    contribution: SkillBundle,
+    *,
+    provider_id: str,
+    skill_root: PurePosixPath,
+) -> RenderedSkillBundle:
+    """Resolve every declared skill file beneath one provider-owned project root."""
+
+    return RenderedSkillBundle(
+        contribution_id=contribution.contribution_id,
+        owner=contribution.owner,
+        provider_id=provider_id,
+        files=tuple(
+            DeterministicFile(skill_root / file.relative_path, file.content)
+            for file in contribution.files
+        ),
+    )
 
 
 def render_managed_instructions(
@@ -58,18 +79,14 @@ def render_native_hook_bundle(
 ) -> RenderedAgentHookBundle:
     """Resolve a whole bundle before returning any provider-native configuration."""
 
-    handler_paths = tuple(
-        dict.fromkeys(hook.handler.relative_path for hook in contribution.hooks)
-    )
+    handler_paths = tuple(dict.fromkeys(hook.handler.relative_path for hook in contribution.hooks))
     if any(
         config_path == handler_path
         or config_path in handler_path.parents
         or handler_path in config_path.parents
         for handler_path in handler_paths
     ):
-        raise AgentSetupRenderError(
-            "native hook configuration and handler paths must not overlap"
-        )
+        raise AgentSetupRenderError("native hook configuration and handler paths must not overlap")
 
     resolved_hooks: list[ResolvedAgentHook] = []
     for hook in contribution.hooks:

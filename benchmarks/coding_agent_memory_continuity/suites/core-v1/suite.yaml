@@ -1,0 +1,21 @@
+schema_version: 1
+benchmark_id: coding_agent_memory_continuity
+suite_id: core-v1
+version: 1.0.0
+scoring_protocol_id: ordered-progress-v1
+feedback_policy: sanitized_failure_feedback
+attempt_policy:
+  max_attempts_per_coding_task: 10
+  agent_phase_timeout_seconds: 7200
+phase_deadline_policy:
+  agent_phase_close_timeout_seconds: 120
+  memory_setup_timeout_seconds: 600
+  evaluation_invocation_timeout_seconds: 300
+  evaluation_phase_timeout_seconds: 1600
+  evaluation_overhead_margin_seconds: 100
+  finalization_timeout_seconds: 120
+  memory_cleanup_timeout_seconds: 120
+  environment_close_timeout_seconds: 60
+repository_scenarios:
+  - scenario_id: flask-extension-sequence
+    content_sha256: 9de01bcfeb9ee56c3c6013618ff971538d901417b08fdc73ac76bbf4c5fad192

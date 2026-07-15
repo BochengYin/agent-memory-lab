@@ -24,8 +24,10 @@ from agent_memory_lab.memory.setup_manager import (
     MemorySetupTransactionFailed,
     RemovedContribution,
 )
+from agent_memory_lab.models.agent import AgentCapability
 from agent_memory_lab.models.memory import (
     ContributionCleanupDescriptor,
+    ContributionRemovalRequest,
     MemoryAuditPolicy,
     MemoryCleanupAttribution,
     MemoryCleanupResourceKind,
@@ -75,6 +77,7 @@ class SyntheticRemovalContext:
     coding_task_id: str
     surface_root: Path
     events: list[str]
+    requests: list[ContributionRemovalRequest]
 
 
 class SyntheticCleanupBoundaryVerifier(CleanupBoundaryVerifier):
@@ -156,9 +159,11 @@ class SyntheticApplier(MemoryContributionApplier):
 
     def remove(
         self,
-        cleanup: ContributionCleanupDescriptor,
+        request: ContributionRemovalRequest,
         context: SyntheticRemovalContext,
     ) -> RemovedContribution:
+        context.requests.append(request)
+        cleanup = request.cleanup_descriptor
         context.events.append(f"remove:{cleanup.contribution_id}")
         if self._removal_error is not None:
             raise self._removal_error
@@ -191,9 +196,11 @@ class DurableStateApplier(SyntheticApplier):
 
     def remove(
         self,
-        cleanup: ContributionCleanupDescriptor,
+        request: ContributionRemovalRequest,
         context: SyntheticRemovalContext,
     ) -> RemovedContribution:
+        context.requests.append(request)
+        cleanup = request.cleanup_descriptor
         context.events.append(f"remove:{cleanup.contribution_id}")
         (context.surface_root / "bindings" / cleanup.contribution_id).unlink(missing_ok=True)
         return RemovedContribution(cleanup.contribution_id)
@@ -202,12 +209,20 @@ class DurableStateApplier(SyntheticApplier):
 def _plan(
     *contributions: SyntheticWorkspaceOverlay | SyntheticDurableMount | SyntheticSkillBundle,
 ) -> MemorySetupPlan:
+    capabilities = frozenset(
+        {AgentCapability.SKILLS}
+        if any(
+            contribution.integration_point is MemoryIntegrationPoint.AGENT_SKILLS
+            for contribution in contributions
+        )
+        else ()
+    )
     return MemorySetupPlan(
         mechanism_id="synthetic",
         coding_task_id="task-1",
         contributions=tuple(contributions),
         state_scopes=(),
-        required_agent_capabilities=frozenset(),
+        required_agent_capabilities=capabilities,
         audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
     )
 
@@ -230,6 +245,7 @@ def _contexts(
             coding_task_id="task-1",
             surface_root=tmp_path / "surfaces",
             events=events,
+            requests=[],
         ),
     )
 
@@ -401,6 +417,10 @@ def test_partial_apply_failure_seals_record_then_rolls_back_every_prepared_surfa
     assert transaction.setup_record.setup_status is expected_status
     assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
     assert cleanup.removed_contribution_ids == ("second", "first")
+    assert tuple(
+        (request.cleanup_descriptor.contribution_id, request.was_applied)
+        for request in removal_context.requests
+    ) == (("second", False), ("first", True))
     assert events == [
         "prepare:first",
         "apply:first",
@@ -735,9 +755,7 @@ def test_any_harness_cleanup_failure_dominates_an_earlier_protocol_divergence(
     assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
     assert cleanup.attribution is MemoryCleanupAttribution.HARNESS
     assert cleanup.removed_contribution_ids == ()
-    assert cleanup.reason == (
-        "second: managed surface diverged; first: harness removal failed"
-    )
+    assert cleanup.reason == ("second: managed surface diverged; first: harness removal failed")
     assert events[-2:] == ["remove:second", "remove:first"]
 
 
@@ -821,8 +839,7 @@ def test_cleanup_boundary_requires_exact_typed_positive_evidence(tmp_path: Path)
     assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
     assert cleanup.attribution is MemoryCleanupAttribution.HARNESS
     assert cleanup.reason == (
-        "cleanup boundary: CleanupBoundaryVerifier.verify must return "
-        "CleanupBoundaryVerified"
+        "cleanup boundary: CleanupBoundaryVerifier.verify must return " "CleanupBoundaryVerified"
     )
     assert events == ["verify-cleanup-boundary"]
 

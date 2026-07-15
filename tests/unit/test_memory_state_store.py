@@ -13,6 +13,7 @@ from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
 from agent_memory_lab.memory import state_store as state_store_module
 from agent_memory_lab.memory.state_store import (
     MemoryStateContentViolation,
+    MemoryStatePackageTampered,
     MemoryStateStoreError,
     RunMemoryStateStore,
 )
@@ -22,8 +23,10 @@ from agent_memory_lab.models.memory import (
     DeterministicFileInitializer,
     MemoryAuditPolicy,
     MemoryIntegrationPoint,
+    MemoryMountTarget,
     MemorySetupPlan,
     MemoryStateMount,
+    MemoryStatePathPolicy,
     MemoryStateScope,
     MemoryStateScopeView,
     MemoryStateView,
@@ -71,6 +74,18 @@ def _mount_with_two_initial_files() -> MemoryStateMount:
     )
 
 
+@pytest.mark.parametrize("reserved", (".codex", ".claude/hooks"))
+def test_agent_home_memory_mount_rejects_provider_control_namespaces(reserved: str) -> None:
+    with pytest.raises(ValueError, match="provider control namespace"):
+        MemoryStateMount(
+            contribution_id="unsafe-home-mount",
+            owner="mechanism",
+            state_scope_id="state",
+            mount_path=PurePosixPath(reserved),
+            mount_target=MemoryMountTarget.AGENT_HOME,
+        )
+
+
 def test_run_state_store_initializes_once_and_preserves_state_across_task_views(
     tmp_path: Path,
 ) -> None:
@@ -90,6 +105,82 @@ def test_run_state_store_initializes_once_and_preserves_state_across_task_views(
     assert same_root == state_root
     assert (same_root / "index.md").read_bytes() == b"captured during task 1\n"
     assert first_view.scopes[0].content_sha256 != second_view.scopes[0].content_sha256
+
+
+def test_package_managed_state_is_sealed_from_initializer_and_tamper_fails_closed(
+    tmp_path: Path,
+) -> None:
+    store = RunMemoryStateStore(tmp_path, benchmark_run_id="run-a")
+    scope = MemoryStateScope(
+        scope_id="repo-memory",
+        relative_path=PurePosixPath("repo/ai-wiki"),
+        writable=True,
+        path_policy=MemoryStatePathPolicy(
+            writable_files=(PurePosixPath("index.md"),),
+            package_managed_readonly_paths=(PurePosixPath("_toolkit"),),
+        ),
+    )
+    mount = MemoryStateMount(
+        contribution_id="repo-memory-mount",
+        owner="ai-wiki@0.1.40",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath("ai-wiki"),
+        initializer=DeterministicFileInitializer(
+            files=(
+                DeterministicFile(PurePosixPath("index.md"), b"user-owned\n"),
+                DeterministicFile(
+                    PurePosixPath("_toolkit/system.md"),
+                    b"package-owned\n",
+                ),
+            )
+        ),
+    )
+
+    state_root = store.materialize_mount(scope, mount)
+    seals = store.verify_package_managed_paths(scope, mount)
+    (state_root / "index.md").write_bytes(b"updated by agent\n")
+    assert store.verify_package_managed_paths(scope, mount) == seals
+
+    (state_root / "_toolkit/system.md").write_bytes(b"tampered\n")
+    with pytest.raises(MemoryStatePackageTampered, match="package-managed"):
+        store.verify_package_managed_paths(scope, mount)
+
+
+def test_state_store_creates_only_declared_writable_directories(
+    tmp_path: Path,
+) -> None:
+    store = RunMemoryStateStore(tmp_path, benchmark_run_id="run-a")
+    scope = MemoryStateScope(
+        scope_id="repo-memory",
+        relative_path=PurePosixPath("repo/ai-wiki"),
+        writable=True,
+        path_policy=MemoryStatePathPolicy(
+            writable_files=(PurePosixPath("index.md"),),
+            writable_directories=(PurePosixPath("_toolkit/metrics"),),
+            package_managed_readonly_paths=(PurePosixPath("_toolkit/system.md"),),
+        ),
+    )
+    mount = MemoryStateMount(
+        contribution_id="repo-memory-mount",
+        owner="ai-wiki@0.1.40",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath("ai-wiki"),
+        initializer=DeterministicFileInitializer(
+            files=(
+                DeterministicFile(PurePosixPath("index.md"), b"user-owned\n"),
+                DeterministicFile(
+                    PurePosixPath("_toolkit/system.md"),
+                    b"package-owned\n",
+                ),
+            )
+        ),
+    )
+
+    state_root = store.materialize_mount(scope, mount)
+
+    assert (state_root / "_toolkit/metrics").is_dir()
+    assert tuple((state_root / "_toolkit/metrics").iterdir()) == ()
+    assert not (state_root / "undeclared").exists()
 
 
 @pytest.mark.parametrize(
@@ -406,9 +497,117 @@ def test_file_sets_reject_duplicate_and_parent_child_file_paths() -> None:
         )
 
 
+def test_state_path_policy_rejects_duplicate_overlapping_and_ambiguous_paths() -> None:
+    with pytest.raises(ValueError, match="tuple"):
+        MemoryStatePathPolicy(  # type: ignore[arg-type]
+            writable_files=[PurePosixPath("memory")],
+            package_managed_readonly_paths=(),
+        )
+    with pytest.raises(ValueError, match="unique"):
+        MemoryStatePathPolicy(
+            writable_files=(PurePosixPath("memory"), PurePosixPath("memory")),
+            package_managed_readonly_paths=(),
+        )
+    with pytest.raises(ValueError, match="overlap"):
+        MemoryStatePathPolicy(
+            writable_directories=(PurePosixPath("memory"),),
+            package_managed_readonly_paths=(PurePosixPath("memory/_toolkit"),),
+        )
+    with pytest.raises(ValueError, match="comma"):
+        MemoryStatePathPolicy(
+            writable_files=(PurePosixPath("index.md,readonly"),),
+        )
+
+
+def test_setup_plan_rejects_initializer_outside_the_state_path_policy() -> None:
+    scope = MemoryStateScope(
+        scope_id="repo-memory",
+        relative_path=PurePosixPath("repo-memory"),
+        writable=True,
+        path_policy=MemoryStatePathPolicy(
+            writable_files=(PurePosixPath("index.md"),),
+            package_managed_readonly_paths=(PurePosixPath("_toolkit"),),
+        ),
+    )
+    mount = MemoryStateMount(
+        contribution_id="repo-memory-mount",
+        owner="mechanism",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath("ai-wiki"),
+        initializer=DeterministicFileInitializer(
+            files=(
+                DeterministicFile(PurePosixPath("index.md"), b"index\n"),
+                DeterministicFile(
+                    PurePosixPath("_toolkit/system.md"),
+                    b"managed\n",
+                ),
+                DeterministicFile(PurePosixPath("undeclared.md"), b"unsafe\n"),
+            )
+        ),
+    )
+
+    with pytest.raises(ValueError, match="initializer.*path policy"):
+        MemorySetupPlan(
+            mechanism_id="mechanism",
+            coding_task_id="task-1",
+            contributions=(mount,),
+            state_scopes=(scope,),
+            required_agent_capabilities=frozenset(),
+            audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+        )
+
+
+def test_setup_plan_requires_initializer_content_for_each_package_managed_path() -> None:
+    scope = MemoryStateScope(
+        scope_id="repo-memory",
+        relative_path=PurePosixPath("repo-memory"),
+        writable=True,
+        path_policy=MemoryStatePathPolicy(
+            writable_files=(PurePosixPath("index.md"),),
+            package_managed_readonly_paths=(PurePosixPath("_toolkit/system.md"),),
+        ),
+    )
+    mount = MemoryStateMount(
+        contribution_id="repo-memory-mount",
+        owner="mechanism",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath("ai-wiki"),
+        initializer=DeterministicFileInitializer(
+            files=(DeterministicFile(PurePosixPath("index.md"), b"index\n"),)
+        ),
+    )
+
+    with pytest.raises(ValueError, match="package-managed.*initializer"):
+        MemorySetupPlan(
+            mechanism_id="mechanism",
+            coding_task_id="task-1",
+            contributions=(mount,),
+            state_scopes=(scope,),
+            required_agent_capabilities=frozenset(),
+            audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+        )
+
+
 def test_state_scope_and_view_validate_exact_types_hashes_and_unique_ids() -> None:
     with pytest.raises(ValueError, match="writable"):
         MemoryStateScope("scope", PurePosixPath("state"), writable=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="path_policy"):
+        MemoryStateScope(
+            "scope",
+            PurePosixPath("state"),
+            writable=True,
+            path_policy=True,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="readonly scope"):
+        MemoryStateScope(
+            "scope",
+            PurePosixPath("state"),
+            writable=False,
+            path_policy=MemoryStatePathPolicy(
+                writable_directories=(PurePosixPath("memory"),),
+                package_managed_readonly_paths=(),
+            ),
+        )
     with pytest.raises(ValueError, match="content_sha256"):
         MemoryStateScopeView("scope", "ABC")
     with pytest.raises(ValueError, match="unique"):

@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import BinaryIO, Generic, TypeVar
@@ -323,10 +324,8 @@ def _kill_process_group_and_drain(
     _close_output_selector(output_selector)
     if process.poll() is None:
         process.kill()
-        try:
+        with suppress(subprocess.TimeoutExpired):
             process.wait(timeout=0.25)
-        except subprocess.TimeoutExpired:
-            pass
     if writer is not None:
         writer.join(0.25)
     return (
@@ -342,10 +341,8 @@ def _close_registered_output(
     stream: BinaryIO,
 ) -> bool:
     close_failed = False
-    try:
+    with suppress(KeyError, ValueError):
         output_selector.unregister(stream)
-    except (KeyError, ValueError):
-        pass
     try:
         stream.close()
     except OSError:

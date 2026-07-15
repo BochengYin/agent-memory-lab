@@ -3,13 +3,13 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import subprocess
 from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
 
 import agent_memory_lab.workspace.manager as workspace_manager_module
-
 from agent_memory_lab.models.evaluation import (
     GuardAssetDivergence,
     GuardAssetDivergenceOrigin,
@@ -21,6 +21,7 @@ from agent_memory_lab.workspace import (
     WorkspaceMutationError,
     WorkspaceOverlayBinding,
     WorkspaceOverlayPlan,
+    WorkspacePreexistingFile,
     WorkspaceProtocolDivergence,
     WorkspaceStateMountPlan,
 )
@@ -97,6 +98,78 @@ def test_continue_materialization_seeds_the_next_task_from_the_previous_candidat
     assert second.specification_file.read_text(encoding="utf-8") == "Complete task two.\n"
 
 
+def test_continue_materialization_refuses_missing_harness_git_metadata(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="continue")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    first = manager.materialize_coding_task(task_position=1)
+    first.candidate_source.joinpath(".git").rename(tmp_path / "removed-git")
+
+    with pytest.raises(WorkspaceProtocolDivergence, match="Git metadata is unavailable"):
+        manager.materialize_coding_task(task_position=2)
+
+    assert not (tmp_path / "run/coding-tasks/position-2/materialized-task").exists()
+
+
+def test_materialization_creates_a_clean_git_baseline_without_host_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    synthetic_host_home = tmp_path / "synthetic-host-home"
+    synthetic_host_home.mkdir()
+    (synthetic_host_home / ".gitconfig").write_text(
+        "[user]\n\tname = must-not-be-copied\n\temail = host-secret@example.invalid\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(synthetic_host_home))
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+
+    materialized = WorkspaceManager(
+        scenario=scenario,
+        work_root=tmp_path / "run",
+    ).materialize_coding_task(task_position=1)
+
+    assert (materialized.candidate_source / ".git").is_dir()
+    environment = {
+        "PATH": os.defpath,
+        "HOME": str(tmp_path / "inspection-home"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "LC_ALL": "C",
+    }
+    status = subprocess.run(
+        ["git", "status", "--short"],
+        cwd=materialized.candidate_source,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    author = subprocess.run(
+        ["git", "log", "-1", "--format=%an <%ae>"],
+        cwd=materialized.candidate_source,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert status.returncode == 0
+    assert status.stdout == ""
+    assert author.returncode == 0
+    assert author.stdout.strip() == ("Agent Memory Lab <benchmark-agent@agent-memory-lab.invalid>")
+    assert "must-not-be-copied" not in (materialized.candidate_source / ".git/config").read_text(
+        encoding="utf-8"
+    )
+
+
 def test_reset_materialization_discards_the_previous_candidate_changes(tmp_path: Path) -> None:
     scenario = load_repository_scenario(
         _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
@@ -111,9 +184,34 @@ def test_reset_materialization_discards_the_previous_candidate_changes(tmp_path:
     second = manager.materialize_coding_task(task_position=2)
 
     assert not (second.candidate_source / "task-one-only.py").exists()
-    assert (second.candidate_source / "product.py").read_text(encoding="utf-8") == (
-        "VALUE = 1\n"
+    assert (second.candidate_source / "product.py").read_text(encoding="utf-8") == ("VALUE = 1\n")
+
+
+def test_materialization_exposes_only_visible_guards_active_for_the_coding_task(
+    tmp_path: Path,
+) -> None:
+    scenario_root = _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["authoritative_guards"][0]["active_task_positions"] = [1]
+    second_guard = dict(manifest["authoritative_guards"][0])
+    second_guard.update(
+        {
+            "guard_id": "second-visible-product",
+            "evaluator_mount_path": "/authoritative/visible/test_second_product.py",
+            "active_task_positions": [2],
+        }
     )
+    manifest["authoritative_guards"].append(second_guard)
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+    scenario = load_repository_scenario(scenario_root)
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+
+    first = manager.materialize_coding_task(task_position=1)
+    second = manager.materialize_coding_task(task_position=2)
+
+    assert {path.parent.name for path in first.visible_guard_files} == {"visible-product"}
+    assert {path.parent.name for path in second.visible_guard_files} == {"second-visible-product"}
 
 
 def test_materialization_refuses_a_dangling_destination_symlink(tmp_path: Path) -> None:
@@ -213,11 +311,70 @@ def test_workspace_overlay_install_and_remove_are_owned_by_the_manager(
     assert stat.S_IMODE(mount_point.stat().st_mode) == 0o444
     assert manager.resolved_workspace_bindings == (binding,)
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=True)
 
     assert not mount_point.exists()
     assert not (materialized.candidate_source / ".agent-memory").exists()
     assert manager.resolved_workspace_bindings == ()
+
+
+def test_overlay_binds_over_only_an_exact_preexisting_file_and_preserves_it(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath("product.py")
+    target = materialized.candidate_source / relative_path
+    original = target.read_bytes()
+    target_mode = stat.S_IMODE(target.stat().st_mode)
+
+    with pytest.raises(WorkspaceMutationError, match="content changed"):
+        manager.prepare_workspace_overlay(
+            contribution_id="wrong-prior-state",
+            target_paths=(relative_path,),
+            preexisting_files=(WorkspacePreexistingFile(relative_path, "0" * 64, target_mode),),
+        )
+
+    staged_source = tmp_path / "task-surfaces/product.py"
+    staged_source.parent.mkdir()
+    staged_source.write_bytes(b"VALUE = 2\n")
+    staged_source.chmod(0o444)
+    plan = manager.prepare_workspace_overlay(
+        contribution_id="exact-prior-state",
+        target_paths=(relative_path,),
+        preexisting_files=(
+            WorkspacePreexistingFile(
+                relative_path,
+                hashlib.sha256(original).hexdigest(),
+                target_mode,
+            ),
+        ),
+    )
+    manager.install_workspace_overlay(
+        plan,
+        bindings=(
+            WorkspaceOverlayBinding(
+                contribution_id=plan.contribution_id,
+                source_path=staged_source,
+                workspace_relative_target=relative_path,
+                content_sha256=hashlib.sha256(staged_source.read_bytes()).hexdigest(),
+            ),
+        ),
+    )
+
+    snapshot = manager.freeze_evaluation_snapshot(
+        destination=tmp_path / "run/snapshots/preexisting-overlay",
+    )
+    assert target.read_bytes() == original
+    assert (snapshot / relative_path).read_bytes() == b"VALUE = 2\n"
+
+    manager.remove_workspace_overlay(plan, was_applied=True)
+
+    assert target.read_bytes() == original
+    assert stat.S_IMODE(target.stat().st_mode) == target_mode
 
 
 def test_overlay_cleanup_owns_a_placeholder_when_parent_fsync_fails(
@@ -258,7 +415,7 @@ def test_overlay_cleanup_owns_a_placeholder_when_parent_fsync_fails(
     assert placeholder.exists()
     assert manager.unresolved_task_surface_ids == (plan.contribution_id,)
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=False)
 
     assert not placeholder.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -295,9 +452,7 @@ def test_overlay_cleanup_owns_a_placeholder_when_identity_capture_fails_under_re
             patch.setattr(
                 workspace_manager_module,
                 "_owned_path_identity",
-                lambda _metadata: (_ for _ in ()).throw(
-                    OSError("identity unavailable")
-                ),
+                lambda _metadata: (_ for _ in ()).throw(OSError("identity unavailable")),
             )
             with pytest.raises(OSError, match="identity unavailable"):
                 manager.install_workspace_overlay(plan, bindings=(binding,))
@@ -307,7 +462,7 @@ def test_overlay_cleanup_owns_a_placeholder_when_identity_capture_fails_under_re
     placeholder = materialized.candidate_source / relative_path
     assert placeholder.exists()
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=False)
 
     assert not placeholder.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -356,7 +511,7 @@ def test_overlay_cleanup_removes_a_provisional_mode_after_fchmod_fails(
     placeholder = materialized.candidate_source / relative_path
     assert stat.S_IMODE(placeholder.stat().st_mode) == 0o400
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=False)
 
     assert not placeholder.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -405,7 +560,7 @@ def test_overlay_cleanup_removes_an_unreadable_placeholder_after_fchmod_fails(
     placeholder = materialized.candidate_source / relative_path
     assert stat.S_IMODE(placeholder.stat().st_mode) == 0o000
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=False)
 
     assert not placeholder.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -448,7 +603,7 @@ def test_overlay_cleanup_owns_a_created_parent_when_identity_capture_fails(
     created_parent = materialized.candidate_source / "nested"
     assert created_parent.is_dir()
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=False)
 
     assert not created_parent.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -474,10 +629,53 @@ def test_memory_state_mount_placeholder_install_and_remove_are_owned_by_the_mana
     assert mount_point.is_dir()
     assert tuple(mount_point.iterdir()) == ()
 
-    manager.remove_memory_state_mount(plan)
+    manager.remove_memory_state_mount(plan, was_applied=True)
 
     assert not mount_point.exists()
     assert not (materialized.candidate_source / ".memory").exists()
+
+
+def test_applied_state_mount_cleanup_fails_before_removing_parent_when_target_is_missing(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath(".memory/repo")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="missing-applied-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    mount_point = materialized.candidate_source / relative_path
+    mount_point.rmdir()
+
+    with pytest.raises(WorkspaceProtocolDivergence, match="disappeared"):
+        manager.remove_memory_state_mount(plan, was_applied=True)
+
+    assert mount_point.parent.is_dir()
+    assert manager.unresolved_task_surface_ids == (plan.contribution_id,)
+
+
+def test_unapplied_state_mount_cleanup_allows_a_fully_absent_placeholder(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="never-applied-mount",
+        target_path=PurePosixPath(".memory/repo"),
+    )
+
+    manager.remove_memory_state_mount(plan, was_applied=False)
+
+    assert not (materialized.candidate_source / ".memory").exists()
+    assert manager.unresolved_task_surface_ids == ()
 
 
 def test_state_mount_cleanup_owns_the_mount_when_parent_fsync_fails(
@@ -508,7 +706,7 @@ def test_state_mount_cleanup_owns_the_mount_when_parent_fsync_fails(
     assert mount_point.is_dir()
     assert manager.unresolved_task_surface_ids == (plan.contribution_id,)
 
-    manager.remove_memory_state_mount(plan)
+    manager.remove_memory_state_mount(plan, was_applied=False)
 
     assert not mount_point.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -541,7 +739,7 @@ def test_state_mount_cleanup_owns_the_mount_when_identity_capture_fails(
     mount_point = materialized.candidate_source / relative_path
     assert mount_point.is_dir()
 
-    manager.remove_memory_state_mount(plan)
+    manager.remove_memory_state_mount(plan, was_applied=False)
 
     assert not mount_point.exists()
     assert manager.unresolved_task_surface_ids == ()
@@ -606,10 +804,7 @@ def test_freeze_rejects_a_replaced_candidate_root(tmp_path: Path) -> None:
             destination=tmp_path / "run/snapshots/task-entry",
         )
 
-    assert (
-        raised.value.evidence.origin
-        is GuardAssetDivergenceOrigin.PROTECTED_CANDIDATE_SURFACE
-    )
+    assert raised.value.evidence.origin is GuardAssetDivergenceOrigin.PROTECTED_CANDIDATE_SURFACE
     assert not (tmp_path / "run/snapshots/task-entry").exists()
 
 
@@ -646,10 +841,7 @@ def test_freeze_rejects_a_writable_overlay_placeholder(tmp_path: Path) -> None:
             destination=tmp_path / "run/snapshots/task-entry",
         )
 
-    assert (
-        raised.value.evidence.origin
-        is GuardAssetDivergenceOrigin.PROTECTED_CANDIDATE_SURFACE
-    )
+    assert raised.value.evidence.origin is GuardAssetDivergenceOrigin.PROTECTED_CANDIDATE_SURFACE
 
 
 def test_overlay_install_rejects_a_parent_replaced_by_an_external_symlink(
@@ -736,10 +928,7 @@ def test_post_setup_freeze_rejects_a_changed_protected_visible_guard(tmp_path: P
             destination=tmp_path / "run/snapshots/task-entry",
         )
 
-    assert (
-        raised.value.evidence.origin
-        is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE
-    )
+    assert raised.value.evidence.origin is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE
 
 
 def test_pre_setup_freeze_classifies_changed_visible_copy_as_protected_surface(
@@ -762,10 +951,7 @@ def test_pre_setup_freeze_classifies_changed_visible_copy_as_protected_surface(
             destination=tmp_path / "run/snapshots/pre-setup",
         )
 
-    assert (
-        raised.value.evidence.origin
-        is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE
-    )
+    assert raised.value.evidence.origin is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE
 
 
 def test_freeze_rejects_a_visible_guard_root_replaced_by_an_external_symlink(
@@ -796,10 +982,7 @@ def test_freeze_rejects_a_visible_guard_root_replaced_by_an_external_symlink(
             destination=tmp_path / "run/snapshots/task-entry",
         )
 
-    assert (
-        raised.value.evidence.origin
-        is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE
-    )
+    assert raised.value.evidence.origin is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE
     assert not (tmp_path / "run/snapshots/task-entry").exists()
 
 
@@ -853,7 +1036,7 @@ def test_forged_overlay_cleanup_plan_cannot_delete_an_unowned_empty_file(
     )
 
     with pytest.raises(WorkspaceProtocolDivergence, match="not prepared"):
-        manager.remove_workspace_overlay(forged_plan)
+        manager.remove_workspace_overlay(forged_plan, was_applied=False)
 
     assert unowned.exists()
 
@@ -924,7 +1107,7 @@ def test_partial_overlay_install_cleanup_preserves_an_unowned_empty_collision(
     with pytest.raises(WorkspaceMutationError, match="collided"):
         manager.install_workspace_overlay(plan, bindings=tuple(bindings))
 
-    manager.remove_workspace_overlay(plan)
+    manager.remove_workspace_overlay(plan, was_applied=False)
 
     assert not (materialized.candidate_source / targets[0]).exists()
     assert unowned_collision.exists()
@@ -948,7 +1131,7 @@ def test_forged_state_mount_cleanup_plan_cannot_delete_an_unowned_empty_director
     )
 
     with pytest.raises(WorkspaceProtocolDivergence, match="not prepared"):
-        manager.remove_memory_state_mount(forged_plan)
+        manager.remove_memory_state_mount(forged_plan, was_applied=False)
 
     assert unowned.is_dir()
 
@@ -983,6 +1166,6 @@ def test_overlay_cleanup_rejects_a_writable_owned_placeholder(tmp_path: Path) ->
     placeholder.chmod(0o644)
 
     with pytest.raises(WorkspaceProtocolDivergence, match="permissions changed"):
-        manager.remove_workspace_overlay(plan)
+        manager.remove_workspace_overlay(plan, was_applied=True)
 
     assert placeholder.exists()

@@ -23,11 +23,9 @@ from agent_memory_lab.models.evaluation import (
     PrivateEvaluationResult,
     PrivateTestDetail,
     TaskCorrectnessVerdict,
-)
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
-from agent_memory_lab.models.evaluation import (
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
     validate_evaluation_result_for_request,
 )
 from agent_memory_lab.models.feedback import FeedbackPolicy
@@ -320,6 +318,23 @@ def test_evaluation_result_contract_accepts_the_exact_phase_plan() -> None:
     request, result = evaluation_contract_fixture()
 
     validate_evaluation_result_for_request(result, request)
+
+
+@pytest.mark.parametrize(
+    "candidate_python_path",
+    (
+        "src",
+        PurePosixPath("/workspace/src"),
+        PurePosixPath("src/../outside"),
+    ),
+)
+def test_evaluation_request_rejects_invalid_candidate_python_paths(
+    candidate_python_path: object,
+) -> None:
+    request, _ = evaluation_contract_fixture()
+
+    with pytest.raises(ValueError, match="candidate_python_path"):
+        replace(request, candidate_python_path=candidate_python_path)
 
 
 @pytest.mark.parametrize(

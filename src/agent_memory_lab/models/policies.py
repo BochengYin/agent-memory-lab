@@ -76,6 +76,19 @@ class ResolvedPolicies:
     comparative: bool
 
     def __post_init__(self) -> None:
+        for field_name, expected_type in (
+            ("attempt_policy", AttemptPolicy),
+            ("phase_deadline_policy", PhaseDeadlinePolicy),
+            ("feedback_policy", FeedbackPolicy),
+            ("suite_attempt_policy", AttemptPolicy),
+            ("suite_phase_deadline_policy", PhaseDeadlinePolicy),
+            ("source", PolicySource),
+        ):
+            if type(getattr(self, field_name)) is not expected_type:
+                raise ValueError(f"{field_name} must be an exact {expected_type.__name__}")
+        for field_name in ("canonical", "comparative"):
+            if type(getattr(self, field_name)) is not bool:
+                raise ValueError(f"{field_name} must be a bool")
         if self.source is PolicySource.SUITE_CANONICAL:
             if not self.canonical or not self.comparative:
                 raise ValueError("suite-owned canonical policies must be canonical and comparative")
@@ -90,5 +103,5 @@ class ResolvedPolicies:
 
 
 def _require_positive(name: str, value: int) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+    if type(value) is not int or value <= 0:
         raise ValueError(f"{name} must be a positive integer")

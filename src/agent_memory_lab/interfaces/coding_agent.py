@@ -1,15 +1,22 @@
 """CodingAgent and per-CodingTask session contracts."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
+    AgentCapability,
     AgentPhaseRequest,
     AgentPhaseResult,
     CodingTaskSessionSummary,
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
+
+if TYPE_CHECKING:
+    from agent_memory_lab.interfaces.agent_setup_renderer import AgentSetupRenderer
 
 
 class CodingAgentError(RuntimeError):
@@ -48,6 +55,18 @@ class CodingTaskSession(ABC):
 
 
 class CodingAgent(ABC):
+    @property
+    def capabilities(self) -> frozenset[AgentCapability]:
+        """Return setup capabilities that this concrete Agent can actually consume."""
+
+        return frozenset()
+
+    @property
+    def setup_renderer(self) -> AgentSetupRenderer | None:
+        """Return the provider renderer, or None for setup-neutral diagnostic Agents."""
+
+        return None
+
     @abstractmethod
     def start_coding_task_session(
         self, request: StartCodingTaskSessionRequest

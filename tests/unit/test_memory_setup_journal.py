@@ -73,8 +73,7 @@ def _read_events(path: Path) -> list[dict[str, object]]:
 def _write_events(path: Path, events: list[dict[str, object]]) -> None:
     path.write_text(
         "".join(
-            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
-            for event in events
+            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n" for event in events
         ),
         encoding="utf-8",
     )
@@ -147,9 +146,7 @@ def test_seal_rejects_an_empty_phase_evidence_id_without_appending(tmp_path: Pat
     with pytest.raises(MemorySetupJournalError, match="phase_evidence_id"):
         journal.seal(MemorySetupStatus.COMPLETE, phase_evidence_id="")
 
-    assert [event["event_type"] for event in _read_events(journal_path)] == [
-        "SetupJournalOpened"
-    ]
+    assert [event["event_type"] for event in _read_events(journal_path)] == ["SetupJournalOpened"]
 
 
 def test_subprocess_crash_open_journal_is_sealed_partial_and_recovery_is_idempotent(

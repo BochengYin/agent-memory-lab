@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import agent_memory_lab.workspace.manager as workspace_manager_module
 from agent_memory_lab.benchmark_suite.expansion import expand_benchmark_suite
 from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
 from agent_memory_lab.execution.host_deadline import HostDeadlineControlError
@@ -42,10 +43,10 @@ from agent_memory_lab.models.evaluation import (
     PrivateEvaluationResult,
     PrivateTestDetail,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
@@ -1228,6 +1229,42 @@ def test_workspace_materialization_io_failure_is_infrastructure_not_benchmark_in
     assert incident.kind is IncidentKind.INFRASTRUCTURE
     assert isinstance(abort, RunAbort)
     assert abort.phase is RunPhase.WORKSPACE_PREPARE
+    assert abort.reached_task_position is None
+    assert disposition is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_missing_git_bootstrap_is_infrastructure_before_position_reached(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+    monkeypatch.setattr(workspace_manager_module.shutil, "which", lambda *args, **kwargs: None)
+
+    with pytest.raises(DiagnosticRunError, match="Git is required"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "workspace-git-bootstrap-missing",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                FailingEvaluationEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    assert recorder.reached_positions == ()
+    assert not any(isinstance(envelope.payload, PositionReached) for envelope in recorder.envelopes)
+    incident, abort, disposition = [envelope.payload for envelope in recorder.envelopes[-3:]]
+    assert isinstance(incident, BenchmarkRunIncident)
+    assert incident.kind is IncidentKind.INFRASTRUCTURE
+    assert isinstance(abort, RunAbort)
+    assert abort.phase is RunPhase.WORKSPACE_PREPARE
+    assert abort.target_task_position == 1
     assert abort.reached_task_position is None
     assert disposition is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 

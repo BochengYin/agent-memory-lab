@@ -6,9 +6,12 @@ from pathlib import PurePosixPath
 import pytest
 
 from agent_memory_lab.models.agent import (
+    AgentCapability,
     AgentPhaseErrorKind,
+    AgentPhaseRequest,
     AgentPhaseResult,
     AgentPhaseTerminationReason,
+    AgentProcessResult,
     CodingTaskSessionSummary,
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
@@ -23,10 +26,10 @@ from agent_memory_lab.models.evaluation import (
     GuardAssetDivergenceOrigin,
     PrivateEvaluationResult,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
@@ -35,6 +38,7 @@ from agent_memory_lab.models.execution import (
 )
 from agent_memory_lab.models.feedback import PublicFeedback
 from agent_memory_lab.models.outcomes import IncidentActor
+from agent_memory_lab.models.policies import AttemptPolicy
 from agent_memory_lab.models.regressions import (
     BehaviorRegression,
     RegressionKind,
@@ -274,11 +278,13 @@ def test_agent_phase_result_requires_exact_typed_values(
     ("overrides", "expected_error"),
     (
         ({"benchmark_run_id": ""}, "benchmark_run_id"),
+        ({"benchmark_run_id": 1}, "benchmark_run_id"),
         ({"scenario_id": ""}, "scenario_id"),
         ({"coding_task_id": ""}, "coding_task_id"),
         ({"task_position": 0}, "task_position"),
         ({"task_position": True}, "task_position"),
         ({"initial_input": ""}, "initial_input"),
+        ({"initial_input": 1}, "initial_input"),
     ),
 )
 def test_start_coding_task_session_request_requires_complete_identity(
@@ -297,15 +303,102 @@ def test_start_coding_task_session_request_requires_complete_identity(
         StartCodingTaskSessionRequest(**values)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "capabilities",
+    (
+        set(),
+        frozenset({"instructions"}),
+    ),
+)
+def test_start_coding_task_session_request_requires_typed_frozen_capabilities(
+    capabilities: object,
+) -> None:
+    with pytest.raises(ValueError, match="agent_capabilities"):
+        StartCodingTaskSessionRequest(
+            benchmark_run_id="run-1",
+            scenario_id="scenario-1",
+            coding_task_id="task-1",
+            task_position=1,
+            initial_input="Fix the task",
+            agent_capabilities=capabilities,  # type: ignore[arg-type]
+        )
+
+    assert StartCodingTaskSessionRequest(
+        benchmark_run_id="run-1",
+        scenario_id="scenario-1",
+        coding_task_id="task-1",
+        task_position=1,
+        initial_input="Fix the task",
+        agent_capabilities=frozenset({AgentCapability.INSTRUCTIONS}),
+    ).agent_capabilities == frozenset({AgentCapability.INSTRUCTIONS})
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value"),
+    (
+        ("task_position", 1.0),
+        ("attempt_number", 1.0),
+        ("attempt_id", 1),
+        ("policy_resolution_id", 1),
+    ),
+)
+def test_attempt_record_requires_exact_identity_types(
+    field_name: str,
+    invalid_value: object,
+) -> None:
+    with pytest.raises(ValueError, match=field_name):
+        replace(attempt_record(), **{field_name: invalid_value})
+
+
 def test_finalize_request_and_session_summary_require_nonempty_identity() -> None:
     with pytest.raises(ValueError, match="coding_task_id"):
         FinalizeCodingTaskSessionRequest("")
+
+    with pytest.raises(ValueError, match="coding_task_id"):
+        FinalizeCodingTaskSessionRequest(1)  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match="agent_session_id"):
         CodingTaskSessionSummary("", "task-1", True, 0)
 
     with pytest.raises(ValueError, match="coding_task_id"):
         CodingTaskSessionSummary("session-1", "", True, 0)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_error"),
+    (
+        ({"attempt_id": 1}, "attempt_id"),
+        ({"input_text": 1}, "input_text"),
+        ({"attempt_policy": "policy"}, "attempt_policy"),
+        ({"public_feedback": "feedback"}, "public_feedback"),
+    ),
+)
+def test_agent_phase_request_requires_exact_transport_types(
+    overrides: dict[str, object], expected_error: str
+) -> None:
+    values: dict[str, object] = {
+        "attempt_id": "attempt-1",
+        "input_text": "Fix the task",
+        "attempt_policy": AttemptPolicy(),
+        "public_feedback": None,
+    }
+    values.update(overrides)
+
+    with pytest.raises(ValueError, match=expected_error):
+        AgentPhaseRequest(**values)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "build",
+    (
+        lambda: AgentProcessResult(True, "", ""),
+        lambda: AgentProcessResult(0, [], ""),  # type: ignore[arg-type]
+        lambda: AgentProcessResult(0, "", 7),  # type: ignore[arg-type]
+    ),
+)
+def test_agent_process_result_requires_exact_transport_types(build) -> None:
+    with pytest.raises(ValueError):
+        build()
 
 
 def test_regression_timeline_requires_every_unrecovered_attempt_regression_to_remain_open() -> None:

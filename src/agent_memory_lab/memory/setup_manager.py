@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable, NoReturn, Protocol
+from typing import NoReturn, Protocol
 
 from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
 from agent_memory_lab.memory.setup_journal import (
@@ -16,7 +17,7 @@ from agent_memory_lab.memory.setup_journal import (
 )
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
-    ContributionCleanupDescriptor,
+    ContributionRemovalRequest,
     MemoryCleanupAttribution,
     MemoryCleanupRecord,
     MemoryCleanupResourceKind,
@@ -153,7 +154,7 @@ class MemoryContributionApplier(ABC):
     @abstractmethod
     def remove(
         self,
-        cleanup: ContributionCleanupDescriptor,
+        request: ContributionRemovalRequest,
         context: ContributionRemovalContext,
     ) -> RemovedContribution:
         """Remove the task binding/surface described by durable cleanup evidence."""
@@ -181,9 +182,7 @@ class _CleanupFailure:
                     "contribution cleanup failure requires a contribution id"
                 )
         elif self.contribution_id is not None:
-            raise MemorySetupManagerError(
-                "cleanup boundary failure cannot carry a contribution id"
-            )
+            raise MemorySetupManagerError("cleanup boundary failure cannot carry a contribution id")
 
     @classmethod
     def for_contribution(
@@ -518,7 +517,8 @@ class MemorySetupManager:
         removed: list[str] = []
         failures: list[_CleanupFailure] = []
         removal_deadline_expired = False
-        for cleanup in setup.cleanup_order:
+        for request in setup.removal_order:
+            cleanup = request.cleanup_descriptor
             applier = self._by_cleanup_key.get((cleanup.integration_point, cleanup.resource_kind))
             if applier is None:
                 failures.append(
@@ -533,7 +533,7 @@ class MemorySetupManager:
                 )
                 continue
             try:
-                result = applier.remove(cleanup, removal_context)
+                result = applier.remove(request, removal_context)
                 if not isinstance(result, RemovedContribution):
                     raise MemorySetupManagerError(
                         "MemoryContributionApplier.remove must return RemovedContribution"
@@ -575,8 +575,7 @@ class MemorySetupManager:
                 verification = self._cleanup_boundary_verifier.verify(removal_context)
                 if type(verification) is not CleanupBoundaryVerified:
                     raise MemorySetupManagerError(
-                        "CleanupBoundaryVerifier.verify must return "
-                        "CleanupBoundaryVerified"
+                        "CleanupBoundaryVerifier.verify must return " "CleanupBoundaryVerified"
                     )
             except MemoryContributionRemovalError as failure:
                 failures.append(
@@ -616,9 +615,7 @@ class MemorySetupManager:
                 removed_contribution_ids=tuple(removed),
                 attribution=authoritative_attribution,
                 phase_evidence_id=phase_evidence_id,
-                reason="; ".join(
-                    f"{failure.label}: {failure.reason}" for failure in failures
-                ),
+                reason="; ".join(f"{failure.label}: {failure.reason}" for failure in failures),
             )
         return MemoryCleanupRecord(
             mechanism_id=setup.mechanism_id,

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import os
+import stat
 import threading
 import uuid
+import weakref
 from collections.abc import Callable
-from dataclasses import fields, is_dataclass
+from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import Enum
 from math import isclose
-from pathlib import Path, PurePath
-from typing import Any
+from pathlib import Path
 
 from agent_memory_lab.models.audit import MemoryAuditBoundaryEvidence, MemoryAuditVerdict
 from agent_memory_lab.models.evaluation import (
@@ -58,6 +58,7 @@ from agent_memory_lab.models.outcomes import (
 from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
+    BenchmarkRunSummaryCommitment,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
     PartialAttemptRecord,
@@ -67,6 +68,8 @@ from agent_memory_lab.models.run_records import (
     RunRecordEnvelope,
     RunRecordPayload,
 )
+from agent_memory_lab.run_records.encoding import encode_run_record_envelope
+from agent_memory_lab.run_records.source_seal import build_run_record_source_seal
 
 
 class RunRecorderError(RuntimeError):
@@ -79,6 +82,25 @@ class PositionJournalStateError(RunRecorderError):
 
 class PositionJournalSealedError(PositionJournalStateError):
     pass
+
+
+@dataclass(frozen=True)
+class _RecordFileSeal:
+    device: int
+    inode: int
+    file_type: int
+    mode: int
+    owner: int
+
+    @classmethod
+    def from_metadata(cls, metadata: os.stat_result) -> _RecordFileSeal:
+        return cls(
+            metadata.st_dev,
+            metadata.st_ino,
+            stat.S_IFMT(metadata.st_mode),
+            stat.S_IMODE(metadata.st_mode),
+            metadata.st_uid,
+        )
 
 
 class CodingTaskPositionJournal:
@@ -683,8 +705,17 @@ class RunRecorder:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self._record_file = self.root / "records.jsonl"
-        if self._record_file.exists() and self._record_file.stat().st_size:
-            raise RunRecorderError("refusing to append without recovering an existing recorder")
+        (
+            self._record_file_descriptor,
+            self._record_file_seal,
+            self._record_file_name_needs_fsync,
+        ) = _open_sealed_record_file(self._record_file)
+        self._record_file_finalizer = weakref.finalize(
+            self,
+            os.close,
+            self._record_file_descriptor,
+        )
+        self._persistence_failed = False
         self._clock = clock or (lambda: datetime.now(UTC))
         self._record_id_factory = record_id_factory or (lambda: str(uuid.uuid4()))
         self._lock = threading.Lock()
@@ -695,6 +726,7 @@ class RunRecorder:
         self._required_abort_disposition: BenchmarkRunDisposition | None = None
         self._disposition: BenchmarkRunDisposition | None = None
         self._memory_audit_verdict: MemoryAuditVerdict | None = None
+        self._summary_commitment: BenchmarkRunSummaryCommitment | None = None
         self._scenario_regression_ledger: ScenarioRegressionLedger | None = None
         self._policy_resolution_record: PolicyResolutionRecord | None = None
         self._lifecycle_evidence: dict[str, LifecyclePhaseEvidence] = {}
@@ -716,6 +748,12 @@ class RunRecorder:
         return task_position in self._journals
 
     def open_position(self, task_position: int) -> CodingTaskPositionJournal:
+        if (
+            isinstance(task_position, bool)
+            or not isinstance(task_position, int)
+            or task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
         if self._scenario_regression_ledger is not None:
             raise PositionJournalStateError(
                 "ScenarioRegressionLedger prevents reaching another position"
@@ -1034,6 +1072,8 @@ class RunRecorder:
                     )
 
     def record_disposition(self, disposition: BenchmarkRunDisposition) -> None:
+        if type(disposition) is not BenchmarkRunDisposition:
+            raise ValueError("disposition must be a BenchmarkRunDisposition")
         if self._disposition is not None:
             raise RunRecorderError("BenchmarkRunDisposition is already recorded")
         if self._raw_benchmark_run_outcome is None and self._run_abort is None:
@@ -1054,12 +1094,45 @@ class RunRecorder:
     def record_memory_audit(self, verdict: MemoryAuditVerdict) -> None:
         if self._disposition is None:
             raise RunRecorderError("MemoryAudit requires a sealed run disposition")
+        if verdict.disposition is not self._disposition:
+            raise RunRecorderError("MemoryAudit disposition must match the sealed run disposition")
         if any(not journal.sealed for journal in self._journals.values()):
             raise RunRecorderError("MemoryAudit requires every reached position to be sealed")
         if self._memory_audit_verdict is not None:
             raise RunRecorderError("MemoryAuditVerdict is already recorded")
         self._append(verdict, task_position=None)
         self._memory_audit_verdict = verdict
+
+    def record_summary_commitment(
+        self,
+        commitment: BenchmarkRunSummaryCommitment,
+    ) -> None:
+        """Fsync the one terminal summary commitment after all run facts are sealed."""
+
+        if type(commitment) is not BenchmarkRunSummaryCommitment:
+            raise TypeError("commitment must be a BenchmarkRunSummaryCommitment")
+        with self._lock:
+            if self._summary_commitment is not None:
+                raise RunRecorderError("BenchmarkRunSummaryCommitment is already recorded")
+            if self._disposition is None:
+                raise RunRecorderError("summary commitment requires a sealed disposition")
+            if self._memory_audit_verdict is None:
+                raise RunRecorderError("summary commitment requires a sealed MemoryAudit")
+            if any(not journal.sealed for journal in self._journals.values()):
+                raise RunRecorderError(
+                    "summary commitment requires every reached position to be sealed"
+                )
+            prefix = build_run_record_source_seal(tuple(self._envelopes))
+            if (
+                commitment.prefix_sha256 != prefix.sha256
+                or commitment.prefix_byte_count != prefix.byte_count
+                or commitment.prefix_record_count != prefix.record_count
+            ):
+                raise RunRecorderError(
+                    "summary commitment prefix does not match current run records"
+                )
+            self._persist_envelope_locked(commitment, task_position=None)
+            self._summary_commitment = commitment
 
     def record_scenario_regression_ledger(self, ledger: ScenarioRegressionLedger) -> None:
         if any(not journal.sealed for journal in self._journals.values()):
@@ -1145,9 +1218,7 @@ class RunRecorder:
         if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
             raise PositionJournalStateError("run already has BenchmarkRunOutcome or RunAbort")
         excluded_incidents = tuple(
-            incident
-            for incident in incidents
-            if incident.kind is not IncidentKind.PROTOCOL
+            incident for incident in incidents if incident.kind is not IncidentKind.PROTOCOL
         )
         if not excluded_incidents:
             raise PositionJournalStateError(
@@ -1205,6 +1276,22 @@ class RunRecorder:
         return required_disposition
 
     def _append_locked(self, payload: RunRecordPayload, *, task_position: int | None) -> None:
+        if self._summary_commitment is not None:
+            raise RunRecorderError("summary commitment rejects every later record append")
+        if isinstance(payload, BenchmarkRunSummaryCommitment):
+            raise RunRecorderError(
+                "BenchmarkRunSummaryCommitment must use record_summary_commitment"
+            )
+        self._persist_envelope_locked(payload, task_position=task_position)
+
+    def _persist_envelope_locked(
+        self,
+        payload: RunRecordPayload,
+        *,
+        task_position: int | None,
+    ) -> None:
+        if self._persistence_failed:
+            raise RunRecorderError("record persistence failed; recorder rejects every later append")
         envelope = RunRecordEnvelope(
             schema_version=1,
             record_id=self._record_id_factory(),
@@ -1213,16 +1300,121 @@ class RunRecorder:
             task_position=task_position,
             payload=payload,
         )
-        encoded = json.dumps(_envelope_json(envelope), sort_keys=True, separators=(",", ":"))
-        record_file_existed = self._record_file.exists()
-        with self._record_file.open("a", encoding="utf-8") as stream:
-            stream.write(encoded)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        if not record_file_existed:
-            _fsync_directory(self._record_file.parent)
+        encoded_envelope = encode_run_record_envelope(envelope)
+        try:
+            _require_record_file_seal(
+                self._record_file,
+                self._record_file_descriptor,
+                self._record_file_seal,
+            )
+            _write_all(
+                self._record_file_descriptor,
+                encoded_envelope,
+            )
+            os.fsync(self._record_file_descriptor)
+            _require_record_file_seal(
+                self._record_file,
+                self._record_file_descriptor,
+                self._record_file_seal,
+            )
+            if self._record_file_name_needs_fsync:
+                _fsync_directory(self._record_file.parent)
+                self._record_file_name_needs_fsync = False
+        except BaseException:
+            self._persistence_failed = True
+            if self._record_file_finalizer.alive:
+                with suppress(OSError):
+                    self._record_file_finalizer()
+            raise
         self._envelopes.append(envelope)
+
+
+def _open_sealed_record_file(path: Path) -> tuple[int, _RecordFileSeal, bool]:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    if no_follow is None:
+        raise RunRecorderError("records.jsonl requires O_NOFOLLOW support")
+    existing_metadata: os.stat_result | None
+    try:
+        existing_metadata = path.lstat()
+    except FileNotFoundError:
+        existing_metadata = None
+    if existing_metadata is not None:
+        if stat.S_ISLNK(existing_metadata.st_mode):
+            raise RunRecorderError("records.jsonl must not be a symbolic link")
+        if not stat.S_ISREG(existing_metadata.st_mode):
+            raise RunRecorderError("records.jsonl must be a regular file")
+        if existing_metadata.st_size:
+            raise RunRecorderError("refusing to append without recovering an existing recorder")
+
+    flags = os.O_WRONLY | os.O_APPEND | no_follow
+    if existing_metadata is None:
+        flags |= os.O_CREAT | os.O_EXCL
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError as error:
+        raise RunRecorderError(
+            "records.jsonl could not be opened without link following"
+        ) from error
+    try:
+        opened_metadata = os.fstat(descriptor)
+        path_metadata = path.lstat()
+        seal = _RecordFileSeal.from_metadata(opened_metadata)
+        if seal.file_type != stat.S_IFREG:
+            raise RunRecorderError("records.jsonl must be a regular file")
+        if seal.owner != os.geteuid():
+            raise RunRecorderError("records.jsonl must be owned by the recorder process user")
+        if seal.mode & 0o077:
+            raise RunRecorderError("records.jsonl must use a private mode")
+        if opened_metadata.st_size:
+            raise RunRecorderError("refusing to append without recovering an existing recorder")
+        if (
+            existing_metadata is not None
+            and _RecordFileSeal.from_metadata(existing_metadata) != seal
+        ):
+            raise RunRecorderError("records.jsonl identity changed while opening")
+        if _RecordFileSeal.from_metadata(path_metadata) != seal:
+            raise RunRecorderError("records.jsonl identity changed while opening")
+        return descriptor, seal, existing_metadata is None
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _require_record_file_seal(
+    path: Path,
+    descriptor: int,
+    expected: _RecordFileSeal,
+) -> None:
+    try:
+        path_metadata = path.lstat()
+        opened_metadata = os.fstat(descriptor)
+    except OSError as error:
+        raise RunRecorderError(
+            "records.jsonl identity changed after recorder initialization"
+        ) from error
+    path_seal = _RecordFileSeal.from_metadata(path_metadata)
+    opened_seal = _RecordFileSeal.from_metadata(opened_metadata)
+    if path_seal.file_type != stat.S_IFREG or (
+        path_seal.device != expected.device
+        or path_seal.inode != expected.inode
+        or opened_seal.device != expected.device
+        or opened_seal.inode != expected.inode
+        or opened_seal.file_type != stat.S_IFREG
+    ):
+        raise RunRecorderError("records.jsonl identity changed after recorder initialization")
+    if path_seal.mode != expected.mode or opened_seal.mode != expected.mode:
+        raise RunRecorderError("records.jsonl mode changed after recorder initialization")
+    if path_seal.owner != expected.owner or opened_seal.owner != expected.owner:
+        raise RunRecorderError("records.jsonl owner changed after recorder initialization")
+
+
+def _write_all(descriptor: int, payload: bytes) -> None:
+    remaining = memoryview(payload)
+    while remaining:
+        written = os.write(descriptor, remaining)
+        if written <= 0:
+            raise RunRecorderError("records.jsonl stopped accepting append bytes")
+        remaining = remaining[written:]
 
 
 def _fsync_directory(path: Path) -> None:
@@ -1231,33 +1423,3 @@ def _fsync_directory(path: Path) -> None:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
-
-
-def _envelope_json(envelope: RunRecordEnvelope) -> dict[str, Any]:
-    return {
-        "schema_version": envelope.schema_version,
-        "record_id": envelope.record_id,
-        "sequence_number": envelope.sequence_number,
-        "recorded_at_utc": envelope.recorded_at_utc.isoformat(),
-        "task_position": envelope.task_position,
-        "payload_type": envelope.payload_type,
-        "payload": _json_value(envelope.payload),
-    }
-
-
-def _json_value(value: Any) -> Any:
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, PurePath):
-        return str(value)
-    if is_dataclass(value):
-        return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)}
-    if isinstance(value, tuple):
-        return [_json_value(item) for item in value]
-    if isinstance(value, frozenset):
-        return sorted(_json_value(item) for item in value)
-    if isinstance(value, dict):
-        return {str(key): _json_value(item) for key, item in value.items()}
-    return value

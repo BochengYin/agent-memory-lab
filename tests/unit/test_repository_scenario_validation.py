@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
@@ -65,6 +65,7 @@ def test_repository_scenario_builds_ordered_tasks_and_verified_guards(tmp_path: 
 
     assert scenario.scenario_id == "minimal-sequence"
     assert scenario.code_state_policy is CodeStatePolicy.RESET
+    assert scenario.candidate_python_path == PurePosixPath(".")
     assert [(task.position, task.coding_task_id) for task in scenario.coding_tasks] == [
         (1, "keep-answer")
     ]
@@ -79,6 +80,120 @@ def test_repository_scenario_builds_ordered_tasks_and_verified_guards(tmp_path: 
             (scenario_root / "public/visible_guards/test_answer.py").read_bytes()
         ).hexdigest()
     )
+
+
+def test_repository_scenario_validates_candidate_python_path_inside_repository(
+    tmp_path: Path,
+) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    (scenario_root / "public/repository/src").mkdir()
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["candidate_python_path"] = "src"
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    scenario = load_repository_scenario(scenario_root)
+
+    assert scenario.candidate_python_path == PurePosixPath("src")
+
+
+@pytest.mark.parametrize("candidate_python_path", ("missing", "../private"))
+def test_repository_scenario_rejects_unsafe_or_missing_candidate_python_path(
+    tmp_path: Path,
+    candidate_python_path: str,
+) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["candidate_python_path"] = candidate_python_path
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(RepositoryScenarioValidationError, match="candidate_python_path"):
+        load_repository_scenario(scenario_root)
+
+
+def test_repository_scenario_selects_only_guards_active_for_the_coding_task(
+    tmp_path: Path,
+) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    second_specification = scenario_root / "public/coding_tasks/task-two.md"
+    second_specification.write_text("Complete task two.\n", encoding="utf-8")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["coding_tasks"].append(
+        {
+            "coding_task_id": "task-two",
+            "position": 2,
+            "specification_path": "public/coding_tasks/task-two.md",
+        }
+    )
+    task_two_guard = dict(manifest["authoritative_guards"][0])
+    task_two_guard.update(
+        {
+            "guard_id": "task-two-visible",
+            "evaluator_mount_path": "/authoritative/visible/test_task_two.py",
+            "active_task_positions": [2],
+        }
+    )
+    manifest["authoritative_guards"].append(task_two_guard)
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    scenario = load_repository_scenario(scenario_root)
+
+    assert scenario.authoritative_guards[1].active_task_positions == (2,)
+    assert [guard.guard_id for guard in scenario.guards_for_task(1)] == ["visible-answer"]
+    assert [guard.guard_id for guard in scenario.guards_for_task(2)] == [
+        "visible-answer",
+        "task-two-visible",
+    ]
+    assert [
+        invocation.guard_id
+        for invocation in scenario.evaluation_invocation_plan_for_task(2).invocations
+    ] == ["visible-answer", "task-two-visible"]
+
+
+@pytest.mark.parametrize("active_task_positions", ([2], [1, 1], [True]))
+def test_repository_scenario_rejects_invalid_active_task_positions(
+    tmp_path: Path,
+    active_task_positions: list[object],
+) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["authoritative_guards"][0]["active_task_positions"] = active_task_positions
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(
+        RepositoryScenarioValidationError,
+        match="active_task_positions",
+    ):
+        load_repository_scenario(scenario_root)
+
+
+def test_repository_scenario_rejects_a_reactivated_guard_identity(
+    tmp_path: Path,
+) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    for position in (2, 3):
+        specification = scenario_root / f"public/coding_tasks/task-{position}.md"
+        specification.write_text(f"Complete task {position}.\n", encoding="utf-8")
+        manifest["coding_tasks"].append(
+            {
+                "coding_task_id": f"task-{position}",
+                "position": position,
+                "specification_path": f"public/coding_tasks/task-{position}.md",
+            }
+        )
+    manifest["authoritative_guards"][0]["active_task_positions"] = [1, 3]
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(
+        RepositoryScenarioValidationError,
+        match="active_task_positions must be contiguous",
+    ):
+        load_repository_scenario(scenario_root)
 
 
 def test_repository_scenario_rejects_guard_content_changed_after_manifest(tmp_path: Path) -> None:

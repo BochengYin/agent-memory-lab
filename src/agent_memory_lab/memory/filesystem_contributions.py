@@ -13,6 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from agent_memory_lab._filesystem_safety import (
+    hash_regular_file as _hash_regular_file,
+    is_provisional_readonly_mode as _is_provisional_readonly_mode,
+)
+from agent_memory_lab.interfaces.agent_setup_renderer import AgentSetupRenderer
 from agent_memory_lab.memory.setup_manager import (
     AppliedContributionResult,
     CleanupBoundaryVerified,
@@ -26,16 +31,21 @@ from agent_memory_lab.memory.setup_manager import (
     RemovedContribution,
 )
 from agent_memory_lab.memory.state_store import RunMemoryStateStore
+from agent_memory_lab.models.agent_setup import ResolvedToolArtifact
 from agent_memory_lab.models.benchmark import RepositoryScenario
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     ContributionCleanupDescriptor,
+    ContributionRemovalRequest,
     DeterministicFile,
     DeterministicFileInitializer,
     MemoryCleanupAttribution,
     MemoryCleanupResourceKind,
     MemoryIntegrationPoint,
+    MemoryMountTarget,
     MemoryStateMount,
+    MemoryStatePackageSeal,
+    MemoryStatePathPolicy,
     MemoryStateScope,
     PreparedContributionRecordEntry,
     WorkspaceOverlay,
@@ -58,6 +68,8 @@ class FilesystemContributionError(MemoryContributionSetupError):
 
 _WORKSPACE_OVERLAY_STAGING_NAMESPACE = "workspace-overlays"
 _WORKSPACE_OVERLAY_PROVISIONAL_NAMESPACE = "workspace-overlay-provisional"
+_AGENT_HOME_STATE_BINDING_NAMESPACE = "agent-home-state-bindings"
+_AGENT_HOME_STATE_BINDING_FILENAME = "binding.json"
 
 
 class FilesystemCleanupBoundaryVerifier(CleanupBoundaryVerifier):
@@ -78,8 +90,11 @@ class ResolvedMemoryStateBinding:
     contribution_id: str
     state_scope_id: str
     source_root: Path
-    workspace_relative_target: PurePosixPath
+    relative_target: PurePosixPath
     writable: bool
+    path_policy: MemoryStatePathPolicy | None
+    package_managed_seals: tuple[MemoryStatePackageSeal, ...]
+    mount_target: MemoryMountTarget = MemoryMountTarget.WORKSPACE
 
 
 @dataclass
@@ -92,6 +107,8 @@ class FilesystemContributionContext(ContributionApplyContext, ContributionRemova
     task_surface_root: Path
     memory_state_store: RunMemoryStateStore
     state_scopes: tuple[MemoryStateScope, ...]
+    agent_setup_renderer: AgentSetupRenderer | None = None
+    verified_tool_artifacts: tuple[ResolvedToolArtifact, ...] = ()
     task_position: int = field(init=False)
     _state_bindings: dict[str, ResolvedMemoryStateBinding] = field(
         init=False,
@@ -99,6 +116,11 @@ class FilesystemContributionContext(ContributionApplyContext, ContributionRemova
         repr=False,
     )
     _observation_surfaces: dict[tuple[str, Path], HarnessOwnedMemorySurface] = field(
+        init=False,
+        default_factory=dict,
+        repr=False,
+    )
+    _agent_setup_bindings: dict[str, tuple[WorkspaceOverlayBinding, ...]] = field(
         init=False,
         default_factory=dict,
         repr=False,
@@ -111,9 +133,7 @@ class FilesystemContributionContext(ContributionApplyContext, ContributionRemova
         if not isinstance(self.workspace_manager, WorkspaceManager):
             raise ValueError("workspace_manager must be a WorkspaceManager")
         if self.workspace_manager.coding_task_id != self.coding_task_id:
-            raise FilesystemContributionError(
-                "workspace manager belongs to a different CodingTask"
-            )
+            raise FilesystemContributionError("workspace manager belongs to a different CodingTask")
         self.task_position = self.workspace_manager.task_position
         if self.candidate_source.is_symlink() or not self.candidate_source.is_dir():
             raise FilesystemContributionError("candidate_source must be a real directory")
@@ -146,6 +166,24 @@ class FilesystemContributionContext(ContributionApplyContext, ContributionRemova
         scope_ids = tuple(scope.scope_id for scope in self.state_scopes)
         if len(scope_ids) != len(set(scope_ids)):
             raise FilesystemContributionError("declared memory state scope ids must be unique")
+        if self.agent_setup_renderer is not None and not isinstance(
+            self.agent_setup_renderer,
+            AgentSetupRenderer,
+        ):
+            raise ValueError("agent_setup_renderer must be an AgentSetupRenderer or None")
+        if type(self.verified_tool_artifacts) is not tuple or any(
+            type(artifact) is not ResolvedToolArtifact for artifact in self.verified_tool_artifacts
+        ):
+            raise ValueError(
+                "verified_tool_artifacts must be a tuple of ResolvedToolArtifact values"
+            )
+        artifact_executables = tuple(
+            artifact.executable for artifact in self.verified_tool_artifacts
+        )
+        if len(artifact_executables) != len(set(artifact_executables)):
+            raise FilesystemContributionError(
+                "verified tool artifact executable names must be unique"
+            )
 
     @property
     def resolved_mount_bindings(self) -> tuple[ResolvedMemoryStateBinding, ...]:
@@ -154,6 +192,12 @@ class FilesystemContributionContext(ContributionApplyContext, ContributionRemova
     @property
     def resolved_workspace_bindings(self) -> tuple[WorkspaceOverlayBinding, ...]:
         return self.workspace_manager.resolved_workspace_bindings
+
+    @property
+    def resolved_agent_setup_bindings(self) -> tuple[WorkspaceOverlayBinding, ...]:
+        return tuple(
+            binding for bindings in self._agent_setup_bindings.values() for binding in bindings
+        )
 
     @property
     def candidate_source(self) -> Path:
@@ -186,7 +230,46 @@ class FilesystemContributionContext(ContributionApplyContext, ContributionRemova
     def _record_state_binding(self, binding: ResolvedMemoryStateBinding) -> None:
         if binding.contribution_id in self._state_bindings:
             raise FilesystemContributionError("memory state binding is already resolved")
+        if binding.mount_target is MemoryMountTarget.WORKSPACE and any(
+            existing.workspace_relative_target == binding.relative_target
+            or existing.workspace_relative_target in binding.relative_target.parents
+            or binding.relative_target in existing.workspace_relative_target.parents
+            for existing in self.resolved_workspace_bindings
+        ):
+            raise FilesystemContributionError(
+                "memory state binding target overlaps another workspace surface"
+            )
         self._state_bindings[binding.contribution_id] = binding
+
+    def _record_agent_setup_bindings(
+        self,
+        contribution_id: str,
+        bindings: tuple[WorkspaceOverlayBinding, ...],
+    ) -> None:
+        if contribution_id in self._agent_setup_bindings:
+            raise FilesystemContributionError("agent setup binding is already resolved")
+        if not bindings or any(binding.contribution_id != contribution_id for binding in bindings):
+            raise FilesystemContributionError("agent setup bindings have inconsistent identity")
+        existing_targets = tuple(
+            binding.workspace_relative_target
+            for binding in self.resolved_workspace_bindings
+            if binding.contribution_id != contribution_id
+        ) + tuple(
+            binding.relative_target
+            for binding in self.resolved_mount_bindings
+            if binding.mount_target is MemoryMountTarget.WORKSPACE
+        )
+        new_targets = tuple(binding.workspace_relative_target for binding in bindings)
+        if len(new_targets) != len(set(new_targets)) or any(
+            first == second or first in second.parents or second in first.parents
+            for first in existing_targets
+            for second in new_targets
+        ):
+            raise FilesystemContributionError("agent setup binding target overlaps another surface")
+        self._agent_setup_bindings[contribution_id] = bindings
+
+    def _forget_agent_setup_bindings(self, contribution_id: str) -> None:
+        self._agent_setup_bindings.pop(contribution_id, None)
 
     def _forget_state_binding(self, contribution_id: str) -> None:
         self._state_bindings.pop(contribution_id, None)
@@ -216,6 +299,7 @@ class _WorkspaceOverlayManifest:
 class _MemoryStateMountManifest:
     state_scope_id: str
     mount_path: PurePosixPath
+    mount_target: MemoryMountTarget
     initializer_files: tuple[_OverlayFile, ...]
     created_parents: tuple[PurePosixPath, ...]
 
@@ -246,9 +330,7 @@ class WorkspaceOverlayApplier(MemoryContributionApplier):
             ),
         )
         if os.path.lexists(staging_root) or os.path.lexists(provisional_root):
-            raise FilesystemContributionError(
-                "workspace overlay staging root already exists"
-            )
+            raise FilesystemContributionError("workspace overlay staging root already exists")
         files: list[_OverlayFile] = []
         for declared_file in contribution.files:
             files.append(
@@ -345,10 +427,11 @@ class WorkspaceOverlayApplier(MemoryContributionApplier):
 
     def remove(
         self,
-        cleanup: ContributionCleanupDescriptor,
+        request: ContributionRemovalRequest,
         context: FilesystemContributionContext,
     ) -> RemovedContribution:
         _require_context(context)
+        cleanup = request.cleanup_descriptor
         manifest = _decode_overlay_manifest(cleanup.resource_id)
         _require_overlay_manifest_contribution(manifest, cleanup.contribution_id)
         staging_root = _task_surface_path(context, manifest.staging_relative_root)
@@ -356,7 +439,13 @@ class WorkspaceOverlayApplier(MemoryContributionApplier):
         for entry in manifest.files:
             source = staging_root.joinpath(*entry.relative_path.parts)
             _validate_real_path_below_root(source.parent, root=context.task_surface_root)
-            if os.path.lexists(source):
+            if not os.path.lexists(source):
+                if request.was_applied:
+                    raise _protocol_divergence(
+                        f"applied workspace overlay staging file disappeared: "
+                        f"{entry.relative_path}"
+                    )
+            else:
                 try:
                     source_mode = source.lstat().st_mode
                 except OSError as error:
@@ -389,7 +478,8 @@ class WorkspaceOverlayApplier(MemoryContributionApplier):
                     task_position=context.task_position,
                     target_paths=tuple(entry.relative_path for entry in manifest.files),
                     created_parent_paths=manifest.created_parents,
-                )
+                ),
+                was_applied=request.was_applied,
             )
         except WorkspaceProtocolDivergence as error:
             raise _protocol_divergence(str(error)) from error
@@ -423,13 +513,16 @@ class MemoryStateMountApplier(MemoryContributionApplier):
     ) -> PreparedContributionRecordEntry:
         _require_context(context)
         context._scope(contribution.state_scope_id)
-        try:
-            workspace_plan = context.workspace_manager.prepare_memory_state_mount(
-                contribution_id=contribution.contribution_id,
-                target_path=contribution.mount_path,
-            )
-        except WorkspaceMutationError as error:
-            raise FilesystemContributionError(str(error)) from error
+        created_parents: tuple[PurePosixPath, ...] = ()
+        if contribution.mount_target is MemoryMountTarget.WORKSPACE:
+            try:
+                workspace_plan = context.workspace_manager.prepare_memory_state_mount(
+                    contribution_id=contribution.contribution_id,
+                    target_path=contribution.mount_path,
+                )
+            except WorkspaceMutationError as error:
+                raise FilesystemContributionError(str(error)) from error
+            created_parents = workspace_plan.created_parent_paths
         initializer_files = ()
         if contribution.initializer is not None:
             initializer_files = tuple(
@@ -443,8 +536,9 @@ class MemoryStateMountApplier(MemoryContributionApplier):
         manifest = _MemoryStateMountManifest(
             state_scope_id=contribution.state_scope_id,
             mount_path=contribution.mount_path,
+            mount_target=contribution.mount_target,
             initializer_files=initializer_files,
-            created_parents=workspace_plan.created_parent_paths,
+            created_parents=created_parents,
         )
         return PreparedContributionRecordEntry(
             contribution_id=contribution.contribution_id,
@@ -482,33 +576,64 @@ class MemoryStateMountApplier(MemoryContributionApplier):
             state_scope_id=manifest.state_scope_id,
             mount_path=manifest.mount_path,
             initializer=initializer,
+            mount_target=manifest.mount_target,
         )
         state_root = context.memory_state_store.materialize_mount(scope, mount)
-        try:
-            context.workspace_manager.install_memory_state_mount(
-                WorkspaceStateMountPlan(
-                    contribution_id=prepared.contribution_id,
-                    task_position=context.task_position,
-                    target_path=manifest.mount_path,
-                    created_parent_paths=manifest.created_parents,
+        package_managed_seals = context.memory_state_store.verify_package_managed_paths(
+            scope,
+            mount,
+        )
+        if manifest.mount_target is MemoryMountTarget.WORKSPACE:
+            try:
+                context.workspace_manager.install_memory_state_mount(
+                    WorkspaceStateMountPlan(
+                        contribution_id=prepared.contribution_id,
+                        task_position=context.task_position,
+                        target_path=manifest.mount_path,
+                        created_parent_paths=manifest.created_parents,
+                    )
                 )
+            except WorkspaceMutationError as error:
+                raise FilesystemContributionError(str(error)) from error
+        else:
+            evidence_root = _create_staging_root(
+                context,
+                _agent_home_binding_evidence_relative_root(prepared.contribution_id),
             )
-        except WorkspaceMutationError as error:
-            raise FilesystemContributionError(str(error)) from error
+            _write_new_readonly_file(
+                evidence_root / _AGENT_HOME_STATE_BINDING_FILENAME,
+                _agent_home_binding_evidence_content(
+                    prepared.contribution_id,
+                    manifest,
+                ),
+            )
         context._record_state_binding(
             ResolvedMemoryStateBinding(
                 contribution_id=prepared.contribution_id,
                 state_scope_id=manifest.state_scope_id,
                 source_root=state_root,
-                workspace_relative_target=manifest.mount_path,
+                relative_target=manifest.mount_path,
                 writable=scope.writable,
+                path_policy=scope.path_policy,
+                package_managed_seals=package_managed_seals,
+                mount_target=manifest.mount_target,
             )
         )
-        context._record_observation_surface(
-            contribution_id=prepared.contribution_id,
-            integration_point=self.integration_point,
-            path=context.workspace_manager.observe_candidate_path(manifest.mount_path),
-        )
+        if manifest.mount_target is MemoryMountTarget.WORKSPACE:
+            context._record_observation_surface(
+                contribution_id=prepared.contribution_id,
+                integration_point=self.integration_point,
+                path=context.workspace_manager.observe_candidate_path(manifest.mount_path),
+            )
+        else:
+            context._record_observation_surface(
+                contribution_id=prepared.contribution_id,
+                integration_point=self.integration_point,
+                path=_agent_home_binding_evidence_path(
+                    context,
+                    prepared.contribution_id,
+                ),
+            )
         (scope_view,) = context.memory_state_store.build_view((scope,)).scopes
         return AppliedContributionResult(
             contribution_id=prepared.contribution_id,
@@ -517,37 +642,61 @@ class MemoryStateMountApplier(MemoryContributionApplier):
 
     def remove(
         self,
-        cleanup: ContributionCleanupDescriptor,
+        request: ContributionRemovalRequest,
         context: FilesystemContributionContext,
     ) -> RemovedContribution:
         _require_context(context)
+        cleanup = request.cleanup_descriptor
         manifest = _decode_state_mount_manifest(cleanup.resource_id)
         context._scope(manifest.state_scope_id)
-        try:
-            context.workspace_manager.remove_memory_state_mount(
-                WorkspaceStateMountPlan(
-                    contribution_id=cleanup.contribution_id,
-                    task_position=context.task_position,
-                    target_path=manifest.mount_path,
-                    created_parent_paths=manifest.created_parents,
+        if manifest.mount_target is MemoryMountTarget.WORKSPACE:
+            try:
+                context.workspace_manager.remove_memory_state_mount(
+                    WorkspaceStateMountPlan(
+                        contribution_id=cleanup.contribution_id,
+                        task_position=context.task_position,
+                        target_path=manifest.mount_path,
+                        created_parent_paths=manifest.created_parents,
+                    ),
+                    was_applied=request.was_applied,
                 )
+            except WorkspaceProtocolDivergence as error:
+                raise _protocol_divergence(str(error)) from error
+            except WorkspaceMutationError as error:
+                raise MemoryContributionRemovalError(
+                    str(error),
+                    attribution=MemoryCleanupAttribution.HARNESS,
+                ) from error
+        else:
+            _remove_agent_home_binding_evidence(
+                context,
+                contribution_id=cleanup.contribution_id,
+                manifest=manifest,
+                was_applied=request.was_applied,
             )
-        except WorkspaceProtocolDivergence as error:
-            raise _protocol_divergence(str(error)) from error
-        except WorkspaceMutationError as error:
-            raise MemoryContributionRemovalError(
-                str(error),
-                attribution=MemoryCleanupAttribution.HARNESS,
-            ) from error
         context._forget_state_binding(cleanup.contribution_id)
         return RemovedContribution(cleanup.contribution_id)
 
 
 def create_filesystem_memory_setup_manager() -> MemorySetupManager:
-    """Compose the two credential-free filesystem contribution appliers."""
+    """Compose credential-free filesystem and provider-rendered setup appliers."""
+
+    from agent_memory_lab.memory.agent_setup_contributions import (
+        AgentHookBundleApplier,
+        AgentInstructionsApplier,
+        SkillBundleApplier,
+        ToolBundleApplier,
+    )
 
     return MemorySetupManager(
-        (WorkspaceOverlayApplier(), MemoryStateMountApplier()),
+        (
+            WorkspaceOverlayApplier(),
+            MemoryStateMountApplier(),
+            AgentInstructionsApplier(),
+            SkillBundleApplier(),
+            ToolBundleApplier(),
+            AgentHookBundleApplier(),
+        ),
         cleanup_boundary_verifier=FilesystemCleanupBoundaryVerifier(),
     )
 
@@ -560,6 +709,10 @@ def recover_workspace_manager_for_cleanup(
     setup_record: AppliedMemorySetupRecord,
 ) -> WorkspaceManager:
     """Decode trusted WAL evidence and attach a cleanup-only canonical workspace owner."""
+
+    from agent_memory_lab.memory.agent_setup_contributions import (
+        recover_agent_setup_workspace_plan,
+    )
 
     if not isinstance(setup_record, AppliedMemorySetupRecord):
         raise ValueError("setup_record must be an AppliedMemorySetupRecord")
@@ -589,20 +742,31 @@ def recover_workspace_manager_for_cleanup(
                     created_parent_paths=manifest.created_parents,
                 )
             )
-        elif entry.integration_point is MemoryIntegrationPoint.DURABLE_STATE:
-            if descriptor.resource_kind is not MemoryCleanupResourceKind.MOUNT:
-                raise FilesystemContributionError(
-                    "recovered state mount cleanup kind is invalid"
-                )
-            manifest = _decode_state_mount_manifest(descriptor.resource_id)
-            state_mount_plans.append(
-                WorkspaceStateMountPlan(
-                    contribution_id=entry.contribution_id,
+        elif entry.integration_point in (
+            MemoryIntegrationPoint.AGENT_INSTRUCTIONS,
+            MemoryIntegrationPoint.AGENT_SKILLS,
+            MemoryIntegrationPoint.AGENT_TOOLS,
+            MemoryIntegrationPoint.AGENT_NATIVE_HOOKS,
+        ):
+            overlay_plans.append(
+                recover_agent_setup_workspace_plan(
+                    descriptor,
                     task_position=task_position,
-                    target_path=manifest.mount_path,
-                    created_parent_paths=manifest.created_parents,
                 )
             )
+        elif entry.integration_point is MemoryIntegrationPoint.DURABLE_STATE:
+            if descriptor.resource_kind is not MemoryCleanupResourceKind.MOUNT:
+                raise FilesystemContributionError("recovered state mount cleanup kind is invalid")
+            manifest = _decode_state_mount_manifest(descriptor.resource_id)
+            if manifest.mount_target is MemoryMountTarget.WORKSPACE:
+                state_mount_plans.append(
+                    WorkspaceStateMountPlan(
+                        contribution_id=entry.contribution_id,
+                        task_position=task_position,
+                        target_path=manifest.mount_path,
+                        created_parent_paths=manifest.created_parents,
+                    )
+                )
     return WorkspaceManager._attach_existing_for_cleanup(
         scenario=scenario,
         work_root=work_root,
@@ -627,6 +791,100 @@ def _task_surface_path(
 ) -> Path:
     validate_strict_relative_path("task surface relative path", relative_path)
     return context.task_surface_root.joinpath(*relative_path.parts)
+
+
+def _agent_home_binding_evidence_relative_root(
+    contribution_id: str,
+) -> PurePosixPath:
+    return PurePosixPath(
+        _AGENT_HOME_STATE_BINDING_NAMESPACE,
+        contribution_id,
+    )
+
+
+def _agent_home_binding_evidence_path(
+    context: FilesystemContributionContext,
+    contribution_id: str,
+) -> Path:
+    return (
+        _task_surface_path(
+            context,
+            _agent_home_binding_evidence_relative_root(contribution_id),
+        )
+        / _AGENT_HOME_STATE_BINDING_FILENAME
+    )
+
+
+def _agent_home_binding_evidence_content(
+    contribution_id: str,
+    manifest: _MemoryStateMountManifest,
+) -> bytes:
+    if manifest.mount_target is not MemoryMountTarget.AGENT_HOME:
+        raise FilesystemContributionError(
+            "agent-home binding evidence requires an agent-home mount"
+        )
+    return (
+        json.dumps(
+            {
+                "contribution_id": contribution_id,
+                "mount_target": manifest.mount_target.value,
+                "relative_target": str(manifest.mount_path),
+                "state_scope_id": manifest.state_scope_id,
+                "version": 1,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def _remove_agent_home_binding_evidence(
+    context: FilesystemContributionContext,
+    *,
+    contribution_id: str,
+    manifest: _MemoryStateMountManifest,
+    was_applied: bool,
+) -> None:
+    evidence_root = _task_surface_path(
+        context,
+        _agent_home_binding_evidence_relative_root(contribution_id),
+    )
+    evidence_path = evidence_root / _AGENT_HOME_STATE_BINDING_FILENAME
+    if was_applied and not os.path.lexists(evidence_path):
+        raise _protocol_divergence("applied agent-home binding evidence disappeared")
+    if os.path.lexists(evidence_path):
+        _validate_real_path_below_root(
+            evidence_path.parent,
+            root=context.task_surface_root,
+        )
+        try:
+            mode = evidence_path.lstat().st_mode
+        except OSError as error:
+            raise _protocol_divergence(
+                "agent-home binding evidence could not be observed"
+            ) from error
+        expected_content = _agent_home_binding_evidence_content(
+            contribution_id,
+            manifest,
+        )
+        if (
+            stat.S_ISLNK(mode)
+            or not stat.S_ISREG(mode)
+            or stat.S_IMODE(mode) != 0o444
+            or _hash_regular_file(evidence_path) != hashlib.sha256(expected_content).hexdigest()
+        ):
+            raise _protocol_divergence("agent-home binding evidence changed")
+        evidence_path.unlink()
+        _fsync_directory(evidence_path.parent)
+    _remove_staging_directory_set(
+        {
+            evidence_root,
+            evidence_root.parent,
+            context.task_surface_root,
+        },
+        contribution_root=evidence_root,
+    )
 
 
 def _create_staging_root(
@@ -720,9 +978,7 @@ def _write_new_readonly_file(destination: Path, content: bytes) -> None:
 
 def _publish_complete_staging_file(provisional_source: Path, destination: Path) -> None:
     if os.path.lexists(destination):
-        raise FilesystemContributionError(
-            "workspace overlay staging path collided during publish"
-        )
+        raise FilesystemContributionError("workspace overlay staging path collided during publish")
     try:
         os.link(provisional_source, destination, follow_symlinks=False)
     except FileExistsError as error:
@@ -773,13 +1029,10 @@ def _validate_provisional_staging_tree(
     )
     root_mode = provisional_root.lstat().st_mode
     if stat.S_ISLNK(root_mode) or not stat.S_ISDIR(root_mode):
-        raise _protocol_divergence(
-            "workspace overlay provisional staging root changed type"
-        )
+        raise _protocol_divergence("workspace overlay provisional staging root changed type")
 
     expected_files = {
-        provisional_root.joinpath(*entry.relative_path.parts)
-        for entry in manifest.files
+        provisional_root.joinpath(*entry.relative_path.parts) for entry in manifest.files
     }
     expected_directories = {provisional_root}
     for source in expected_files:
@@ -909,9 +1162,7 @@ def _validate_task_surface_namespace_ownership(
     if stat.S_ISLNK(root_mode) or not stat.S_ISDIR(root_mode):
         raise _protocol_divergence("task surface root changed type")
 
-    allowed_contribution_ids = set(
-        context.workspace_manager.unresolved_workspace_overlay_ids
-    )
+    allowed_contribution_ids = set(context.workspace_manager.unresolved_workspace_overlay_ids)
     if not allowed_contribution_ids:
         raise _protocol_divergence("task surface root remained after cleanup")
     allowed_namespaces = {
@@ -926,9 +1177,7 @@ def _validate_task_surface_namespace_ownership(
                     or namespace_entry.is_symlink()
                     or not namespace_entry.is_dir(follow_symlinks=False)
                 ):
-                    raise _protocol_divergence(
-                        "task surface root contains an unauthorized path"
-                    )
+                    raise _protocol_divergence("task surface root contains an unauthorized path")
                 with os.scandir(namespace_entry.path) as contributions:
                     for contribution_entry in contributions:
                         if (
@@ -940,26 +1189,7 @@ def _validate_task_surface_namespace_ownership(
                                 "task surface namespace contains an unauthorized path"
                             )
     except OSError as error:
-        raise _protocol_divergence(
-            "task surface namespace could not be observed"
-        ) from error
-
-
-def _is_provisional_readonly_mode(mode: int) -> bool:
-    permissions = stat.S_IMODE(mode)
-    return permissions & ~0o444 == 0
-
-
-def _hash_regular_file(path: Path) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags)
-    try:
-        digest = hashlib.sha256()
-        while chunk := os.read(descriptor, 1024 * 1024):
-            digest.update(chunk)
-        return digest.hexdigest()
-    finally:
-        os.close(descriptor)
+        raise _protocol_divergence("task surface namespace could not be observed") from error
 
 
 def _hash_overlay(files: tuple[_OverlayFile, ...]) -> str:
@@ -1026,9 +1256,7 @@ def _decode_overlay_manifest(resource_id: str) -> _WorkspaceOverlayManifest:
         len(staging_relative_root.parts) != 2
         or staging_relative_root.parts[0] != _WORKSPACE_OVERLAY_STAGING_NAMESPACE
     ):
-        raise FilesystemContributionError(
-            "workspace overlay staging root is outside its namespace"
-        )
+        raise FilesystemContributionError("workspace overlay staging root is outside its namespace")
     return _WorkspaceOverlayManifest(tuple(files), created_parents, staging_relative_root)
 
 
@@ -1046,25 +1274,37 @@ def _encode_state_mount_manifest(manifest: _MemoryStateMountManifest) -> str:
             ],
             "kind": "memory_state_mount",
             "mount_path": str(manifest.mount_path),
+            "mount_target": manifest.mount_target.value,
             "state_scope_id": manifest.state_scope_id,
-            "version": 1,
+            "version": 2,
         }
     )
 
 
 def _decode_state_mount_manifest(resource_id: str) -> _MemoryStateMountManifest:
     payload = _decode_manifest(resource_id)
-    if set(payload) != {
+    required_keys = {
         "created_parents",
         "initializer_files",
         "kind",
         "mount_path",
         "state_scope_id",
         "version",
-    }:
+    }
+    if payload.get("version") == 2:
+        required_keys.add("mount_target")
+    if set(payload) != required_keys:
         raise FilesystemContributionError("memory state mount cleanup descriptor is malformed")
-    if payload["kind"] != "memory_state_mount" or payload["version"] != 1:
+    if payload["kind"] != "memory_state_mount" or payload["version"] not in (1, 2):
         raise FilesystemContributionError("memory state mount cleanup descriptor kind is invalid")
+    try:
+        mount_target = (
+            MemoryMountTarget.WORKSPACE
+            if payload["version"] == 1
+            else MemoryMountTarget(payload["mount_target"])
+        )
+    except (KeyError, ValueError) as error:
+        raise FilesystemContributionError("memory state mount target is invalid") from error
     scope_id = payload["state_scope_id"]
     if not isinstance(scope_id, str) or not scope_id:
         raise FilesystemContributionError("memory state mount scope id is invalid")
@@ -1095,6 +1335,7 @@ def _decode_state_mount_manifest(resource_id: str) -> _MemoryStateMountManifest:
     return _MemoryStateMountManifest(
         state_scope_id=scope_id,
         mount_path=_parse_relative_path(payload["mount_path"]),
+        mount_target=mount_target,
         initializer_files=tuple(initializer_files),
         created_parents=created_parents,
     )

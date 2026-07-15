@@ -251,6 +251,21 @@ class ScenarioRegressionLedger:
     coverage_incomplete_guards: tuple[RegressionCoverageGap, ...]
 
     def __post_init__(self) -> None:
+        for name, member_type in (
+            ("episodes", RegressionEpisode),
+            ("recoveries", RegressionEpisodeRecovery),
+            ("closures", RegressionEpisodeClosure),
+            ("coverage_incomplete_guards", RegressionCoverageGap),
+        ):
+            values = getattr(self, name)
+            if type(values) is not tuple or any(type(value) is not member_type for value in values):
+                raise ValueError(f"{name} must be an immutable tuple of typed evidence")
+        for name in ("open_episode_ids", "recovery_unknown_episode_ids"):
+            values = getattr(self, name)
+            if type(values) is not frozenset or any(
+                type(value) is not str or not value for value in values
+            ):
+                raise ValueError(f"{name} must be a frozenset of non-empty strings")
         episode_ids = [episode.episode_id for episode in self.episodes]
         if len(episode_ids) != len(set(episode_ids)):
             raise ValueError("episode ids must be unique")

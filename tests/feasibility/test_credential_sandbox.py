@@ -34,16 +34,11 @@ def test_exact_private_credential_can_be_streamed_without_exposing_its_value(
     with open_credential_material(source) as material:
         material.write_to(destination)
         material.write_json_string_to(scalar_destination, ("access_token",))
-        material.write_json_string_literal_to(
-            scalar_literal_destination, ("access_token",)
-        )
+        material.write_json_string_literal_to(scalar_literal_destination, ("access_token",))
 
         assert destination.getvalue() == secret
         assert scalar_destination.getvalue() == b"synthetic-secret-token-1234567890"
-        assert (
-            scalar_literal_destination.getvalue()
-            == b'"synthetic-secret-token-1234567890"'
-        )
+        assert scalar_literal_destination.getvalue() == b'"synthetic-secret-token-1234567890"'
         assert "synthetic-secret-token" not in repr(material)
         assert material.contains_sensitive_value(b"Bearer synthetic-secret-token-1234567890")
         assert not material.contains_sensitive_value(b"safe provider output")

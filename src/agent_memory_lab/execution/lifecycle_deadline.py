@@ -78,11 +78,14 @@ class LifecycleDeadlineTracker:
                 raise ValueError("only evaluation invocation can have a parent phase deadline")
             self._deadline_monotonic = own_deadline
         self._sealed = False
-        self._resolved_completion: tuple[
-            float,
-            LifecycleTerminationReason,
-            IncidentActor | None,
-        ] | None = None
+        self._resolved_completion: (
+            tuple[
+                float,
+                LifecycleTerminationReason,
+                IncidentActor | None,
+            ]
+            | None
+        ) = None
 
     @property
     def started_monotonic(self) -> float:

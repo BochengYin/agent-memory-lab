@@ -861,6 +861,12 @@ RepositoryScenario loader 验证过的 immutable authoritative guard bundle。�
 invocation 与整个 phase 都使用 resolved PhaseDeadlinePolicy；adapter 返回 typed timeout attribution，
 不能自行决定把 timeout 排除为 infrastructure failure。
 
+Docker evaluator materialize guard 时，必须用 `O_NOFOLLOW` 打开一次 authoritative source，基于
+同一个已验证 regular-file descriptor 同时计算 manifest hash 与复制字节，并在复制后复核 source
+identity/type/mode 以及 target identity/hash；禁止先按路径 hash、再重新按路径 copy 的 TOCTOU seam。
+所有进入 Docker `--mount` grammar 的宿主 source（candidate、visible guard view、authoritative guard
+overlay 与 memory mount）都必须在 render 参数前统一拒绝逗号。
+
 ### `src/agent_memory_lab/benchmark_suite/`
 
 - **上游**：execute_experiment、`validate-suite` CLI 和 suite contract tests。
@@ -895,6 +901,11 @@ RepositoryScenario references。
 职责包括 materialize、CodingTask reset/continue、安装 per-CodingTask memory overlay、冻结
 evaluator submission、计算 patch、protected-file guard 和 checkpoint。Evaluator 使用
 私有副本，不能把 hidden tests 注入 canonical workspace。
+
+每次 fresh/reset materialization 还由 WorkspaceManager 创建一个 deterministic isolated Git
+baseline：使用固定 harness identity/time、空 template、禁用 system/global Git config，不读取宿主 Git
+身份或 hooks。continue 必须继承一个仍为 real directory 的 `.git`；它在题间缺失或变形属于
+workspace protocol divergence，并发生在下一次 `PositionReached` 之前。
 
 ### `src/agent_memory_lab/feedback/`
 
@@ -959,6 +970,11 @@ OAuth forwarding gateway 是当前待验证方案，不视为不可逆的最终�
 RunRecorder 由 harness 拥有，绝不挂载到 agent container。Agent 只产生 stdout/stderr
 和 candidate code；harness 捕获后写入 records。
 
+`records.jsonl` 必须以 `O_NOFOLLOW | O_APPEND` 打开并持有该 descriptor；初始化与每次 append
+前后都复核它仍是同一个 regular inode，且 mode/owner 未变化；初始 mode 不得包含 `0o077`。
+预存 symlink、非 regular file、
+路径替换或 seal 漂移一律 fail closed，不能通过重新按 pathname 打开而把 evidence 写入外部目标。
+
 每个 CodingTask 记录一个稳定 `agent_session_id`，同时按 Attempt 切分 raw provider stream、
 normalized events、usage 和 feedback。这样既能证明后续 Attempt 继续了同一 session，
 又能分别计算每次 Attempt 的成本与结果。
@@ -976,6 +992,15 @@ policy、seed、block id、planned order、actual order、每个 Run 的 start/e
 resolved deadline、policy source、started/deadline/ended timestamps、termination reason 与 attribution。
 
 MemoryAudit 也只读封存后的 records 和 snapshots；它不会在 Agent 执行途中改变机制行为。
+
+`BenchmarkRunSummary` 只是由 append-only `records.jsonl` 确定性派生的 metrics cache，不是新的
+事实源。summary 必须携带原始 record bytes 的 SHA-256、byte count 与 record count source seal；
+RunRecorder 必须在全部事实封存后 append/fsync 恰好一个末尾
+`BenchmarkRunSummaryCommitment`：它绑定 commitment 之前原始 JSONL prefix 的 SHA-256、byte count、
+record count，以及排除最终 source seal 后完整、版本化 summary semantic projection 的 SHA-256；
+commitment 后拒绝任何 append。`memorylab score/report` 必须单次安全读取每份对应 records，先校验
+source seal、严格 payload 类型、末尾 commitment 与 exact prefix，再重算已加载 summary 的 semantic
+SHA-256；全部一致后才允许计分。summary 始终只是 cache，records 是唯一事实源。
 
 ### `src/agent_memory_lab/metrics/`
 
@@ -1039,26 +1064,27 @@ benchmarks/coding_agent_memory_continuity/suites/core-v1/
 
 benchmarks/coding_agent_memory_continuity/repository_scenarios/
 └── flask-extension-sequence/
-    ├── scenario.yaml
+    ├── scenario.yaml               # tasks + visible/hidden authoritative guard descriptors
     ├── public/                      # 可 materialize 给 agent
     │   ├── repository/
     │   ├── coding_tasks/
-    │   ├── visible_guards/          # harness-owned immutable source；可只读展示给 agent
-    │   └── visible_test_manifest.yaml # stable ids/source hashes/mount paths/selectors
+    │   └── visible_guards/          # harness-owned immutable source；可只读展示给 agent
     └── private/                     # 只允许 evaluator/harness 读取
         ├── hidden_tests/
-        ├── hidden_test_manifest.yaml  # hidden guards + stable ids/selectors
         ├── reference_solutions/
         └── facts/
 ```
 
-两个 test manifests 还要声明 target/guard role、authoritative source content hash、evaluator mount
-path、预期执行阶段和 flaky exclusions。原始 repo 可以自带开发者测试，但位于可写
+`scenario.yaml` 是 visible/hidden 两个 partition 的 authoritative guard descriptors 的唯一 canonical
+source；每条 descriptor 声明 visibility、target/guard role、authoritative source content hash、
+evaluator mount path、selector、预期执行阶段和 flaky exclusions。descriptor 的 `source_path` 仍分别
+指向 `public/visible_guards/` 或 `private/hidden_tests/`，保持 visibility 隔离。原始 repo 可以自带
+开发者测试，但位于可写
 `public/repository/` 的文件不能直接作为 authoritative guard source；若要用于评分，scenario builder
 必须把固定版本放进 `public/visible_guards/`，Evaluator 再从该 bundle overlay 到私有 evaluation
 copy。Agent 可以读取一份 read-only visible guard view，hidden bundle 永不 materialize 给 Agent。
 Scenario validator 必须证明 task-entry baseline 可执行、guard id 在同一 scenario 内唯一、所有 hashes
-匹配、Agent-visible copy 受保护，并且 private manifest/path 从未 materialize 给 Agent。
+匹配、Agent-visible copy 受保护，并且 private bundle/path 从未 materialize 给 Agent。
 
 ### `experiment_plans/`
 
@@ -1164,6 +1190,15 @@ descriptor 必须在对应 externally visible mutation 之前持久化并 fsync�
 某个 same-store ACID primitive 能提供并通过 crash test 证明真正原子提交时，才可作为单独 capability
 加入。Applier 不能绕过 journal-aware operations 直接改 host/workspace。
 
+Workspace-visible contribution 的 target 也必须由 WorkspaceManager 在 `prepare()` 时先做逻辑预留，
+并把每个 target 的 prior state 及将由 harness 创建的 parent paths 写进上述 cleanup descriptor。
+prior state 只有两种合法形式：明确 absent，或已由 `lstat` 证明为 regular file 且 type、mode、
+content hash 全部精确匹配。absent target 在 `apply()` 时由 WorkspaceManager 创建并拥有只读
+placeholder；已有 target 永远不转移 owner。Docker open 前还必须用 `lstat` + `O_NOFOLLOW` 打开
+staged source，重验 inode、mode 与 content hash，再把该 exact source seal 交给 execution adapter。
+cleanup 只能移除 record 证明由 harness 创建且 identity 未变化的 placeholder/parents；重启恢复必须
+仅从 sealed journal hydration 同一 reservation，不得依赖原进程内状态。
+
 Setup 完成、失败或 timeout 后，journal 封存为 immutable `AppliedMemorySetupRecord`，包含 complete/
 partial entries 与 setup status。若 apply 到一半失败，立即进入 bounded memory-cleanup phase，按该
 record 逆序 rollback prepared/applied entries，并另行封存 immutable `MemoryCleanupRecord`，结果明确为
@@ -1230,6 +1265,9 @@ contribution，不为每个文件格式增加新的 touchpoint。
 managed-block ID 的 instruction contribution；Claude renderer 把它写入 `CLAUDE.md`，
 Codex renderer 把它写入 `AGENTS.md`。机制不能覆盖整个 instruction file。
 
+v1 为避免同一 provider config 的合并顺序产生歧义，对每个 `MemorySetupPlan` fail-fast 限制为：
+最多一个 `AgentInstructions` contribution，且最多一个 `AgentHookBundle` contribution。
+
 Agent-native hooks 是 `AgentHookBundle` 内部的配置。它们在 CodingTask setup 时安装，之后由
 Claude/Codex runtime 自己在该 provider 支持的 `SessionStart`、`UserPromptSubmit`、
 `PreToolUse`、`PostToolUse`、`Stop` 等时刻触发；Claude 另有 `SessionEnd`，不能假定 Codex
@@ -1275,7 +1313,7 @@ class MemoryContributionApplier(ABC):
 
     def remove(
         self,
-        cleanup: ContributionCleanupDescriptor,
+        request: ContributionRemovalRequest,
         context: ContributionRemovalContext,
     ) -> RemovedContribution: ...
 ```
@@ -1287,9 +1325,15 @@ ContributionApplyContext 故意不是同一类型：
 前者负责“安全地生成 plan”，后者负责“安全地执行 plan”。
 
 `ContributionRemovalContext` 比 apply context 更窄，只提供从 sealed
-AppliedMemorySetupRecord 恢复/撤销所需的 typed operations。`remove()` 只能消费 record 中可序列化的
-`ContributionCleanupDescriptor`，不能依赖原进程内的 Prepared/Applied object、closure、container
-object 或未记录 host state；因此进程重启和 partial setup crash 后仍能完成 recovery。
+AppliedMemorySetupRecord 恢复/撤销所需的 typed operations。manager 对 record 中逆序的
+`ContributionSetupRecordEntry` 派生 frozen `ContributionRemovalRequest(cleanup_descriptor,
+was_applied)`；`was_applied` 只能由 sealed `applied_sequence_number` 得出，没有默认值，也不能藏在
+context 内。`remove()` 不能依赖原进程内的 Prepared/Applied object、closure、container object 或
+未记录 host state。只有 `was_applied=False` 时，fully-absent cleanup 才可幂等成功；同一 sealed plan
+路径下由 prepare/apply 中断留下的 readonly provisional regular file 可以不校验最终 content hash 而安全
+移除，但 symbolic link、特殊文件、可写 mode 或未声明 sibling 仍必须拒绝。`was_applied=True` 时任一
+expected staging file 或 workspace placeholder 缺失（包括 multi-file contribution 只缺一个）都必须在
+任何删除前 fail closed 为 protocol divergence。进程重启和 partial setup crash 后仍须得到相同结果。
 
 增加一种新的嵌入方式时，新增一个 frozen typed contribution 和能够 prepare/apply/remove 的对应 applier，并在
 composition root 注册；不修改已有 mechanisms 或 execute_run。禁止使用裸 `dict`、
@@ -1305,6 +1349,10 @@ contribution + applier；不预先建立一个任意事件总线。
 
 batch-1 不使用含糊的 `ai_wiki` alias，而是固定当前 toolkit 的默认 no-router production profile：
 
+`AIWikiNoRouterMemory` 是 Python adapter class / profile 名；record、Variant 与 schedule 中的
+canonical `mechanism_id` 必须精确为 `ai_wiki_no_router@b6607b0-default-v1`。两种记法不是可互换的
+runtime aliases。
+
 ```text
 AIWikiNoRouterMemory
   = BochengYin/ai-wiki-toolkit 0.1.40
@@ -1317,6 +1365,7 @@ AIWikiNoRouterMemory
 ```text
 MemoryStateMount   -> repo ai-wiki/**；initializer 只在空 state 时 materialize starter tree
 MemoryStateMount   -> isolated per-Run home ai-wiki/system/**；绝不读取宿主真实 home memory
+WorkspaceOverlay   -> 只读 `.env.aiwiki`，固定 benchmark actor identity
 AgentInstructions  -> managed no-router read/writeback workflow
 SkillBundle        -> package-owned ai-wiki skills，只读安装
 ToolBundle         -> pinned aiwiki-toolkit CLI 与允许的 local commands
@@ -1371,7 +1420,9 @@ final bundle hash；contract test 对最终 bundle 做 golden/hash 验证。这�
 Upstream 允许把成熟规则直接写入 `CLAUDE.md` / `AGENTS.md`，但这些文件同时含 harness-managed
 instructions，且 reset policy 会丢掉普通 candidate-code 修改。provider-neutral adapter 因而把该
 语义映射到 mechanism-owned `.learnings/PROMOTED.md`：Agent 在 Attempt 中写 durable state，下一
-CodingTask 的 `build_coding_task_setup()` 再通过 frozen `AgentInstructions` 注入。skill extraction
+CodingTask 的 `build_coding_task_setup()` 再通过 frozen `AgentInstructions` 注入稳定的读取指令；
+durable 正文仍由 Agent 在正常 turn 从已挂载的 `.learnings/PROMOTED.md` 主动读取，不复制进
+`MemoryStateView` 或 setup plan。未读取仍是该机制 discoverability 的可测结果。skill extraction
 同理只能写到声明过的 durable state，并在下一 CodingTask 由 `SkillBundle` 重建；第一批 profile
 实际移除 extraction helper 并声明 `skill_extraction_enabled=false`。这是记录在 manifest 的 adapter semantics，不是
 harness 在 Attempt 后替 mechanism 总结，也不需要新的 runtime callback/touchpoint。
@@ -1508,6 +1559,13 @@ process、filesystem、HOME 和实际执行命令的 `AgentProcessTransport`。A
 `OpenAgentPhaseRequest` 携带 ExperimentPlan 已解析的 7200 秒 Agent-phase deadline 与
 `agent_phase_close_timeout_seconds`；两个 timeout 都由 ExecutionEnvironment 统一强制，不允许
 Claude/Codex adapters 各自 hardcode 不同默认值。
+
+Agent process 的 stdout/stderr 必须在宿主侧流式读取，并受一个严格的 aggregate byte quota；禁止
+`capture_output=True` 后再截断。每条 stream evidence 至少保存 retained bytes、observed byte count、
+observed SHA-256 与 truncation verdict。quota 越界时立即终止并回收宿主 process group；若该终止证据
+与下述 close barrier 都可信，它是 typed Agent `resource_limit` failure（不是 deadline，也不是
+infrastructure failure），仍冻结 candidate snapshot、运行 Evaluator 并进入 Scored 路径。只有
+kill/reap、stream drain 或 close barrier 无法证明时，才按 infrastructure incident 处理。
 
 ```text
 enter:
@@ -1741,7 +1799,7 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 | D20 | 正式 comparison 按 CodingAgent × RepositoryScenario × repetition 分块并平衡交错完整 BenchmarkRuns；pilot/smoke/diagnostic 可顺序执行但必须标为 non-comparative | 2026-07-12 |
 | D21 | 所有 tests 通过后只生成并展示 formal plan；启动任何付费或正式 BenchmarkRuns 仍需用户新的明确批准 | 2026-07-12 |
 | D22 | BehaviorRegression 定义为相邻可比较 EvaluationSnapshots 中稳定 visible 或 hidden guard 的 PASS→non-infrastructure non-pass；pre/post setup 与相邻 Attempts 分开归因，两类 visibility 分开报告，并提供 any-source Run/Attempt 总览 | 2026-07-12 |
-| D23 | batch-1 机制范围为 none calibration + AIWikiNoRouterMemory@b6607b0-default-v1 + SelfImprovementLoopMemory@20e64cec-full-hooks-v1；后者 pin upstream self-improvement + pre-flight-check，并把 promoted guidance 保存在 mechanism-owned durable state | 2026-07-12 |
+| D23 | batch-1 机制范围为 `none` calibration + canonical mechanism ids `ai_wiki_no_router@b6607b0-default-v1` + `pskoett_self_improvement_loop@20e64cec-full-hooks-v1`；对应 adapter classes 分别为 AIWikiNoRouterMemory 与 SelfImprovementLoopMemory；后者 pin upstream self-improvement + pre-flight-check，并把 promoted guidance 保存在 mechanism-owned durable state | 2026-07-12 |
 | D24 | BenchmarkSuite 是 canonical AttemptPolicy 与 PhaseDeadlinePolicy 的唯一所有者；ExperimentPlan override 只产生 non-canonical/non-comparative runs | 2026-07-12 |
 | D25 | authoritative visible/hidden guards 都来自 hash-pinned harness-owned assets；Evaluator 只组合 candidate product source，candidate-visible test divergence 不能制造评分证据 | 2026-07-12 |
 | D26 | setup/evaluation/finalization/cleanup/close 各有 suite-pinned safety deadline；candidate、mechanism 与 infrastructure timeout 使用 typed attribution，candidate/mechanism timeout 不得伪装成可排除的 infrastructure failure | 2026-07-12 |
@@ -1855,7 +1913,8 @@ docs。每个检查只回答一个高风险问题：
    observer diff、continue open-regression ledger、audit 和 run-record isolation。
 6. 接 Claude/Codex OAuth implementations，继续使用 `minimal-harness-scenario`，并 contract-test
    AgentInstructions 与 AgentHookBundle renderer。
-7. 接 pin 住的 AIWikiNoRouterMemory@b6607b0-default-v1；hook-enabled AI Wiki 留给后续 ablation。
+7. 接 pin 住的 `AIWikiNoRouterMemory`（canonical mechanism id
+   `ai_wiki_no_router@b6607b0-default-v1`）；hook-enabled AI Wiki 留给后续 ablation。
    随后接 pin 住的
    SelfImprovementLoopMemory（self-improvement + pre-flight-check + durable promoted guidance）。
    setup 仍只发生在 CodingTask 开始，native hooks 的实际触发不算重复 setup。

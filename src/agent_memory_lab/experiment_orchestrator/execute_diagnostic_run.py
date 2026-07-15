@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -27,6 +30,7 @@ from agent_memory_lab.interfaces.coding_agent import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
     CodingTaskEnvironment,
     CodingTaskEnvironmentOpenError,
     ExecutionEnvironment,
@@ -39,6 +43,9 @@ from agent_memory_lab.interfaces.feedback_projector import (
 )
 from agent_memory_lab.interfaces.memory_mechanism import MemoryMechanism
 from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
+from agent_memory_lab.memory.agent_setup_contributions import (
+    require_exact_tool_bundle_artifacts,
+)
 from agent_memory_lab.memory.audit import MemoryAudit
 from agent_memory_lab.memory.filesystem_contributions import (
     FilesystemContributionContext,
@@ -71,6 +78,13 @@ from agent_memory_lab.models.agent import (
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
+from agent_memory_lab.models.agent_setup import (
+    AgentHookBundle,
+    AgentInstructions,
+    ResolvedToolArtifact,
+    SkillBundle,
+    ToolBundle,
+)
 from agent_memory_lab.models.audit import (
     MemoryAuditBoundaryEvidence,
     MemoryAuditEvidenceKind,
@@ -93,6 +107,7 @@ from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     FinalizationEvidence,
     HarnessMemoryMountBinding,
+    HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -197,6 +212,7 @@ class DiagnosticRunRequest:
     feedback_projector: FeedbackProjector
     recorder: RunRecorder
     monotonic_clock: Callable[[], float] = time.monotonic
+    verified_tool_artifacts: tuple[ResolvedToolArtifact, ...] = ()
     _memory_setup_runtime: _TaskMemorySetupRuntime | None = field(
         default=None,
         repr=False,
@@ -310,8 +326,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
             boundary_reason = None
             if stale_ids:
                 boundary_reason = (
-                    "task-scoped memory surfaces remained after cleanup: "
-                    + ", ".join(stale_ids)
+                    "task-scoped memory surfaces remained after cleanup: " + ", ".join(stale_ids)
                 )
             if boundary_reason is not None:
                 after_task_position = task_position - 1
@@ -338,9 +353,7 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
                 break
         task_root = request.work_root / "coding-tasks" / f"position-{task_position}"
         try:
-            materialized = workspace_manager.materialize_coding_task(
-                task_position=task_position
-            )
+            materialized = workspace_manager.materialize_coding_task(task_position=task_position)
         except CodingTaskMaterializationError as error:
             _abort_unreached_workspace_prepare(
                 request,
@@ -599,7 +612,7 @@ def _execute_coding_task(
                     coding_task_id=materialized.coding_task.coding_task_id,
                     task_position=materialized.coding_task.position,
                     public_task_specification=materialized.coding_task.specification,
-                    agent_capabilities=frozenset(),
+                    agent_capabilities=request.agent.capabilities,
                     memory_state_view=memory_state_view,
                 )
             )
@@ -609,10 +622,16 @@ def _execute_coding_task(
                 raise _MemoryMechanismIdentityMismatch(
                     "memory setup plan mechanism_id differs from the selected mechanism"
                 )
-            if plan.required_agent_capabilities:
+            missing_capabilities = plan.required_agent_capabilities - request.agent.capabilities
+            if missing_capabilities:
                 raise ValueError(
-                    "the diagnostic Agent does not provide the required memory capabilities"
+                    "the selected Agent does not provide required memory capabilities: "
+                    + ", ".join(sorted(capability.value for capability in missing_capabilities))
                 )
+            require_exact_tool_bundle_artifacts(
+                plan.contributions,
+                request.verified_tool_artifacts,
+            )
             contribution_context = FilesystemContributionContext(
                 benchmark_run_id=request.benchmark_run_id,
                 coding_task_id=materialized.coding_task.coding_task_id,
@@ -620,6 +639,8 @@ def _execute_coding_task(
                 task_surface_root=request.work_root / "harness-memory-surfaces",
                 memory_state_store=state_store,
                 state_scopes=plan.state_scopes,
+                agent_setup_renderer=request.agent.setup_renderer,
+                verified_tool_artifacts=request.verified_tool_artifacts,
             )
             request = replace(
                 request,
@@ -647,9 +668,7 @@ def _execute_coding_task(
                     runtime.context,
                     setup_observation,
                 )
-                termination = setup_tracker.resolve_completed_or_deadline(
-                    IncidentActor.MECHANISM
-                )
+                termination = setup_tracker.resolve_completed_or_deadline(IncidentActor.MECHANISM)
                 if termination is LifecycleTerminationReason.DEADLINE:
                     return MemorySetupStatus.PARTIAL_TIMEOUT
                 return MemorySetupStatus.COMPLETE
@@ -718,9 +737,7 @@ def _execute_coding_task(
     except MemorySetupHarnessFailed as error:
         setup = error.setup_record
         if setup_lifecycle_evidence is None:
-            setup_lifecycle_evidence = setup_tracker.seal_failure(
-                IncidentActor.INFRASTRUCTURE
-            )
+            setup_lifecycle_evidence = setup_tracker.seal_failure(IncidentActor.INFRASTRUCTURE)
         position.record_lifecycle_phase(setup_lifecycle_evidence)
         position.record_memory_setup(setup)
         _abort_infrastructure(
@@ -756,9 +773,7 @@ def _execute_coding_task(
             recoverable_setup = pending_setup_failure.setup_record
         if recoverable_setup is not None:
             if setup_lifecycle_evidence is None:
-                setup_lifecycle_evidence = setup_tracker.seal_failure(
-                    IncidentActor.INFRASTRUCTURE
-                )
+                setup_lifecycle_evidence = setup_tracker.seal_failure(IncidentActor.INFRASTRUCTURE)
             position.record_lifecycle_phase(setup_lifecycle_evidence)
             position.record_memory_setup(recoverable_setup)
             if setup_observation is not None and request._memory_setup_runtime is not None:
@@ -864,22 +879,30 @@ def _execute_coding_task(
         setup=setup,
     )
 
-    memory_mount_bindings = tuple(
-        HarnessMemoryMountBinding(
-            host_source=binding.source_path,
-            workspace_relative_target=binding.workspace_relative_target,
-            writable=binding.writable,
-        )
-        for binding in setup_runtime.context.resolved_workspace_bindings
-    ) + tuple(
-        HarnessMemoryMountBinding(
-            host_source=binding.source_root,
-            workspace_relative_target=binding.workspace_relative_target,
-            writable=binding.writable,
-        )
-        for binding in setup_runtime.context.resolved_mount_bindings
-    )
     try:
+        memory_mount_bindings = tuple(
+            HarnessMemoryMountBinding(
+                host_source=binding.source_path,
+                relative_target=binding.workspace_relative_target,
+                writable=binding.writable,
+                source_file_seal=_seal_workspace_binding_source(
+                    binding.source_path,
+                    expected_content_sha256=binding.content_sha256,
+                    expected_mode=binding.source_mode,
+                ),
+            )
+            for binding in setup_runtime.context.resolved_workspace_bindings
+        ) + tuple(
+            HarnessMemoryMountBinding(
+                host_source=binding.source_root,
+                relative_target=binding.relative_target,
+                writable=binding.writable,
+                mount_target=binding.mount_target,
+                path_policy=binding.path_policy,
+                package_managed_seals=binding.package_managed_seals,
+            )
+            for binding in setup_runtime.context.resolved_mount_bindings
+        )
         task_environment = request.execution_environment.open_coding_task_environment(
             OpenCodingTaskEnvironmentRequest(
                 candidate_source=materialized.candidate_source,
@@ -909,6 +932,7 @@ def _execute_coding_task(
                 coding_task_id=materialized.coding_task.coding_task_id,
                 task_position=materialized.coding_task.position,
                 initial_input=materialized.coding_task.specification,
+                agent_capabilities=request.agent.capabilities,
             )
         )
         agent_session_id = _read_agent_session_id(session)
@@ -955,6 +979,27 @@ def _execute_coding_task(
                     ),
                     lease,
                 )
+        except AgentProcessOutputLimitExceeded as error:
+            if _sealed_agent_phase_evidence(lease) is None:
+                _abort_infrastructure(
+                    request,
+                    materialized,
+                    position,
+                    phase=RunPhase.AGENT,
+                    partial_state=RunPartialState.AGENT_PARTIAL,
+                    reason=(
+                        "Agent output quota termination ended without a sealed close barrier: "
+                        f"{error}"
+                    ),
+                    setup=setup,
+                    task_environment=task_environment,
+                )
+            agent_result = AgentPhaseResult(
+                agent_session_id=agent_session_id,
+                attempt_id=attempt_id,
+                termination_reason=AgentPhaseTerminationReason.ERROR,
+                error_kind=AgentPhaseErrorKind.RESOURCE_LIMIT,
+            )
         except AgentSessionContinuityError as error:
             _abort_infrastructure(
                 request,
@@ -1596,11 +1641,18 @@ def _validate_materialized_setup_preflight(
     """Prove every declared contribution produced its exact derived bindings/surfaces."""
 
     expected_ids = {contribution.contribution_id for contribution in plan.contributions}
-    expected_workspace_binding_counts = {
-        contribution.contribution_id: len(contribution.files)
-        for contribution in plan.contributions
-        if isinstance(contribution, WorkspaceOverlay)
-    }
+    expected_workspace_binding_counts: dict[str, int] = {}
+    for contribution in plan.contributions:
+        if isinstance(contribution, (WorkspaceOverlay, SkillBundle)):
+            expected_workspace_binding_counts[contribution.contribution_id] = len(
+                contribution.files
+            )
+        elif isinstance(contribution, (AgentInstructions, ToolBundle)):
+            expected_workspace_binding_counts[contribution.contribution_id] = 1
+        elif isinstance(contribution, AgentHookBundle):
+            expected_workspace_binding_counts[contribution.contribution_id] = 1 + len(
+                {hook.handler.relative_path for hook in contribution.hooks}
+            )
     actual_workspace_binding_counts: dict[str, int] = {}
     for binding in context.resolved_workspace_bindings:
         actual_workspace_binding_counts[binding.contribution_id] = (
@@ -1614,23 +1666,61 @@ def _validate_materialized_setup_preflight(
     actual_state_binding_ids = {
         binding.contribution_id for binding in context.resolved_mount_bindings
     }
-    observed_ids = {
-        surface.contribution_id for surface in observation.snapshot.surfaces
-    }
+    observed_ids = {surface.contribution_id for surface in observation.snapshot.surfaces}
     if actual_workspace_binding_counts != expected_workspace_binding_counts:
         raise DiagnosticRunError(
             "memory setup workspace bindings do not cover the frozen setup plan"
         )
     if actual_state_binding_ids != expected_state_binding_ids:
-        raise DiagnosticRunError(
-            "memory setup state bindings do not cover the frozen setup plan"
-        )
+        raise DiagnosticRunError("memory setup state bindings do not cover the frozen setup plan")
     if observed_ids != expected_ids or any(
         not surface.present for surface in observation.snapshot.surfaces
     ):
         raise DiagnosticRunError(
             "memory setup observer coverage does not prove every declared contribution"
         )
+
+
+def _seal_workspace_binding_source(
+    source_path: Path,
+    *,
+    expected_content_sha256: str,
+    expected_mode: int,
+) -> HarnessSourceFileSeal:
+    """Seal the exact staged inode authorized for the forthcoming Docker bind."""
+
+    lexical_source = Path(os.path.abspath(source_path))
+    metadata = lexical_source.lstat()
+    if not stat.S_ISREG(metadata.st_mode):
+        raise OSError("workspace binding source must be a real regular file")
+    mode = stat.S_IMODE(metadata.st_mode)
+    if mode != expected_mode:
+        raise OSError("workspace binding source mode changed before execution")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(lexical_source, flags)
+    try:
+        opened_metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened_metadata.st_mode)
+            or opened_metadata.st_dev != metadata.st_dev
+            or opened_metadata.st_ino != metadata.st_ino
+            or stat.S_IMODE(opened_metadata.st_mode) != mode
+        ):
+            raise OSError("workspace binding source identity changed while sealing")
+        digest = hashlib.sha256()
+        while chunk := os.read(descriptor, 1024 * 1024):
+            digest.update(chunk)
+    finally:
+        os.close(descriptor)
+    content_sha256 = digest.hexdigest()
+    if not hmac.compare_digest(content_sha256, expected_content_sha256):
+        raise OSError("workspace binding source content changed before execution")
+    return HarnessSourceFileSeal(
+        device=metadata.st_dev,
+        inode=metadata.st_ino,
+        mode=mode,
+        content_sha256=content_sha256,
+    )
 
 
 def _append_memory_observation(
@@ -1775,9 +1865,7 @@ def _finish_pre_agent_scored_failure(
         None,
     )
     terminal_events = (failure_event,) + tuple(
-        event
-        for event in (state_content_failure_event, cleanup_failure_event)
-        if event is not None
+        event for event in (state_content_failure_event, cleanup_failure_event) if event is not None
     )
     reduction = reduce_terminal_coding_task_outcome(
         terminal_events,
@@ -2597,6 +2685,7 @@ def _evaluate_snapshot(
     snapshot = workspace_manager.freeze_evaluation_snapshot(
         destination=destination,
     )
+    active_guards = request.scenario.guards_for_task(materialized.coding_task.position)
     snapshot_suffix = phase.value if attempt_number is None else f"{phase.value}:{attempt_number}"
     phase_request = EvaluationPhaseRequest(
         snapshot_id=(
@@ -2608,10 +2697,13 @@ def _evaluate_snapshot(
         attempt_number=attempt_number,
         candidate_snapshot=snapshot,
         scenario_bundle_root=request.scenario.bundle_root,
-        authoritative_guards=request.scenario.authoritative_guards,
-        invocation_plan=request.scenario.evaluation_invocation_plan,
+        authoritative_guards=active_guards,
+        invocation_plan=request.scenario.evaluation_invocation_plan_for_task(
+            materialized.coding_task.position
+        ),
         policy_resolution_id=f"{request.benchmark_run_id}:policy-resolution",
         policies=request.policies,
+        candidate_python_path=request.scenario.candidate_python_path,
     )
     try:
         execution = request.execution_environment.run_evaluation_phase(phase_request)

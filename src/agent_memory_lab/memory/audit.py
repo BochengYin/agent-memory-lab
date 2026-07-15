@@ -26,11 +26,9 @@ from agent_memory_lab.models.outcomes import (
     BenchmarkRunIncident,
     BenchmarkRunOutcome,
     CodingTaskResult,
-    CompletedBenchmarkRun,
+    EffectiveBenchmarkRunOutcome,
     EffectiveCodingTaskResult,
-    EffectiveCompletedBenchmarkRun,
     EffectiveFailedAt,
-    FailedAt,
     FailedBetweenPositions,
     IncidentActor,
     MechanismFailed,
@@ -48,6 +46,66 @@ from agent_memory_lab.models.run_records import (
     PositionSealed,
     RunRecordEnvelope,
 )
+
+
+def derive_effective_outcomes_from_audit(
+    *,
+    verdict: MemoryAuditVerdict,
+    raw_results: tuple[CodingTaskResult, ...],
+    raw_run_outcome: BenchmarkRunOutcome,
+    incidents: dict[str, BenchmarkRunIncident] | None = None,
+) -> tuple[tuple[EffectiveCodingTaskResult, ...], EffectiveBenchmarkRunOutcome]:
+    """Canonical raw + audit verdict reduction used by audit and summary validation."""
+
+    incidents_by_id = dict(incidents or {})
+    if verdict.status is MemoryAuditStatus.PROTOCOL_VIOLATION:
+        if (
+            verdict.disposition is not BenchmarkRunDisposition.SCORED
+            or verdict.actor
+            not in {
+                IncidentActor.CANDIDATE,
+                IncidentActor.MECHANISM,
+                IncidentActor.UNKNOWN,
+            }
+            or verdict.earliest_affected_task_position is None
+            or not verdict.reason
+        ):
+            raise ValueError("protocol-violation MemoryAudit verdict is incomplete")
+        effective_results = derive_effective_coding_task_results(
+            raw_results,
+            earliest_affected_task_position=(verdict.earliest_affected_task_position),
+            actor=ProtocolActor(verdict.actor),
+            reason=verdict.reason,
+        )
+        effective_run_outcome = EffectiveFailedAt(
+            verdict.earliest_affected_task_position,
+            effective_results[verdict.earliest_affected_task_position - 1].outcome,
+        )
+        return effective_results, effective_run_outcome
+
+    effective_results = tuple(
+        EffectiveCodingTaskResult(
+            result.task_position,
+            result.first_green_attempt,
+            result.outcome,
+        )
+        for result in raw_results
+    )
+    effective_run_outcome = derive_effective_benchmark_run_outcome(
+        raw_run_outcome,
+        incidents_by_id,
+    )
+    if isinstance(raw_run_outcome, FailedBetweenPositions):
+        incident_outcome = effective_run_outcome.outcome
+        if not isinstance(incident_outcome, ProtocolFailed):
+            raise TypeError("FailedBetweenPositions must reduce to ProtocolFailed")
+        effective_results = derive_effective_coding_task_results(
+            raw_results,
+            earliest_affected_task_position=effective_run_outcome.task_position,
+            actor=incident_outcome.actor,
+            reason=incident_outcome.reason,
+        )
+    return effective_results, effective_run_outcome
 
 
 class MemoryAudit:
@@ -71,9 +129,7 @@ class MemoryAudit:
                 continue
             existing = incidents_by_id.get(payload.incident_id)
             if existing is not None and existing != payload:
-                raise ValueError(
-                    f"conflicting BenchmarkRunIncident id: {payload.incident_id}"
-                )
+                raise ValueError(f"conflicting BenchmarkRunIncident id: {payload.incident_id}")
             incidents_by_id[payload.incident_id] = payload
         record_problem = self._record_problem(run_records)
         if record_problem is not None:
@@ -164,19 +220,18 @@ class MemoryAudit:
             earliest,
             primary.reason,
         )
-        effective_results = derive_effective_coding_task_results(
-            raw_results,
-            earliest_affected_task_position=earliest,
-            actor=ProtocolActor(primary.actor),
-            reason=primary.reason,
+        effective_results, effective_run_outcome = derive_effective_outcomes_from_audit(
+            verdict=verdict,
+            raw_results=raw_results,
+            raw_run_outcome=raw_run_outcome,
+            incidents=incidents_by_id,
         )
-        effective_run_outcome = FailedAt(earliest, effective_results[earliest - 1].outcome)
         return MemoryAuditResult(
             verdict,
             raw_results,
             raw_run_outcome,
             effective_results,
-            EffectiveFailedAt(effective_run_outcome.task_position, effective_run_outcome.outcome),
+            effective_run_outcome,
         )
 
     def _without_protocol_reduction(
@@ -186,33 +241,12 @@ class MemoryAudit:
         raw_run_outcome: BenchmarkRunOutcome,
         incidents: dict[str, BenchmarkRunIncident],
     ) -> MemoryAuditResult:
-        effective_results = tuple(
-            EffectiveCodingTaskResult(
-                result.task_position, result.first_green_attempt, result.outcome
-            )
-            for result in raw_results
+        effective_results, effective_run_outcome = derive_effective_outcomes_from_audit(
+            verdict=verdict,
+            raw_results=raw_results,
+            raw_run_outcome=raw_run_outcome,
+            incidents=incidents,
         )
-        if isinstance(raw_run_outcome, CompletedBenchmarkRun):
-            effective_run_outcome = EffectiveCompletedBenchmarkRun()
-        elif isinstance(raw_run_outcome, FailedAt):
-            effective_run_outcome = EffectiveFailedAt(
-                raw_run_outcome.task_position, raw_run_outcome.outcome
-            )
-        elif isinstance(raw_run_outcome, FailedBetweenPositions):
-            effective_run_outcome = derive_effective_benchmark_run_outcome(
-                raw_run_outcome, incidents
-            )
-            incident_outcome = effective_run_outcome.outcome
-            if not isinstance(incident_outcome, ProtocolFailed):
-                raise TypeError("FailedBetweenPositions must reduce to ProtocolFailed")
-            effective_results = derive_effective_coding_task_results(
-                raw_results,
-                earliest_affected_task_position=effective_run_outcome.task_position,
-                actor=incident_outcome.actor,
-                reason=incident_outcome.reason,
-            )
-        else:
-            raise TypeError(f"unsupported BenchmarkRunOutcome: {type(raw_run_outcome).__name__}")
         return MemoryAuditResult(
             verdict,
             raw_results,
@@ -257,20 +291,17 @@ class MemoryAudit:
                     envelope.payload.agent_session_id
                 )
             elif isinstance(envelope.payload, FinalizationEvidence):
-                finalized_by_position[
-                    envelope.task_position
-                ] = envelope.payload.session_summary.agent_session_id
+                finalized_by_position[envelope.task_position] = (
+                    envelope.payload.session_summary.agent_session_id
+                )
             elif (
                 isinstance(envelope.payload, TerminalCodingTaskFailureEvent)
                 and isinstance(envelope.payload.failure, MechanismFailed)
                 and envelope.payload.failure.phase is MechanismFailurePhase.FINALIZATION
-            ):
-                finalization_failed_positions.add(envelope.task_position)
-            elif (
+            ) or (
                 isinstance(envelope.payload, LifecyclePhaseEvidence)
                 and envelope.payload.policy_field is DeadlinePolicyField.FINALIZATION
-                and envelope.payload.termination_reason
-                is not LifecycleTerminationReason.COMPLETED
+                and envelope.payload.termination_reason is not LifecycleTerminationReason.COMPLETED
             ):
                 finalization_failed_positions.add(envelope.task_position)
         if any(len(session_ids) != 1 for session_ids in sessions_by_position.values()):
@@ -326,9 +357,7 @@ class MemoryAudit:
                     continue
                 evidence.append(
                     MemoryAuditBoundaryEvidence(
-                        evidence_id=(
-                            f"{envelope.record_id}:stale-managed-surface:{surface_index}"
-                        ),
+                        evidence_id=(f"{envelope.record_id}:stale-managed-surface:{surface_index}"),
                         kind=MemoryAuditEvidenceKind.MANAGED_SURFACE_TAMPERING,
                         actor=IncidentActor.UNKNOWN,
                         reason=(

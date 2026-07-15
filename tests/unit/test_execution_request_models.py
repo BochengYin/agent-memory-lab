@@ -4,10 +4,17 @@ import pytest
 
 from agent_memory_lab.models.execution import (
     HarnessMemoryMountBinding,
+    HarnessSourceFileSeal,
+    OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
 from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.memory import (
+    MemoryMountTarget,
+    MemoryStatePackageSeal,
+    MemoryStatePathPolicy,
+)
 from agent_memory_lab.models.policies import (
     AttemptPolicy,
     PhaseDeadlinePolicy,
@@ -50,10 +57,34 @@ def test_environment_requests_carry_the_resolved_policy_identity() -> None:
     assert finalization.phase_deadline_policy is resolved.phase_deadline_policy
 
 
+@pytest.mark.parametrize(
+    "build",
+    (
+        lambda: OpenCodingTaskEnvironmentRequest(  # type: ignore[arg-type]
+            "candidate", 1, "policy-1", policies()
+        ),
+        lambda: OpenCodingTaskEnvironmentRequest(
+            Path("candidate"),
+            1,
+            "policy-1",
+            policies(),
+            visible_guard_root=7,  # type: ignore[arg-type]
+        ),
+        lambda: OpenAgentPhaseRequest(1, AttemptPolicy(), policies().phase_deadline_policy),  # type: ignore[arg-type]
+        lambda: OpenAgentPhaseRequest("attempt-1", "policy", policies().phase_deadline_policy),  # type: ignore[arg-type]
+        lambda: OpenAgentPhaseRequest("attempt-1", AttemptPolicy(), "deadlines"),  # type: ignore[arg-type]
+        lambda: OpenFinalizationPhaseRequest(1, 1, "policy-1", policies()),  # type: ignore[arg-type]
+    ),
+)
+def test_execution_requests_reject_coerced_interface_types(build) -> None:
+    with pytest.raises(ValueError):
+        build()
+
+
 def test_coding_task_request_carries_frozen_harness_memory_mount_bindings() -> None:
     binding = HarnessMemoryMountBinding(
         host_source=Path("/harness/run-state/memory"),
-        workspace_relative_target=PurePosixPath(".agent-memory/state"),
+        relative_target=PurePosixPath(".agent-memory/state"),
         writable=True,
     )
 
@@ -68,42 +99,98 @@ def test_coding_task_request_carries_frozen_harness_memory_mount_bindings() -> N
     assert request.memory_mount_bindings == (binding,)
 
 
+def test_readonly_file_binding_carries_an_exact_source_seal() -> None:
+    seal = HarnessSourceFileSeal(
+        device=11,
+        inode=22,
+        mode=0o444,
+        content_sha256="a" * 64,
+    )
+    binding = HarnessMemoryMountBinding(
+        host_source=Path("/harness/task-surfaces/instructions"),
+        relative_target=PurePosixPath("AGENTS.md"),
+        writable=False,
+        source_file_seal=seal,
+    )
+
+    assert binding.source_file_seal is seal
+    with pytest.raises(ValueError, match="readonly file binding"):
+        HarnessMemoryMountBinding(
+            host_source=Path("/harness/task-surfaces/instructions"),
+            relative_target=PurePosixPath("AGENTS.md"),
+            writable=True,
+            source_file_seal=seal,
+        )
+
+
+def test_harness_binding_carries_exact_state_policy_and_package_seals() -> None:
+    policy = MemoryStatePathPolicy(
+        writable_files=(PurePosixPath("index.md"),),
+        writable_directories=(PurePosixPath("_toolkit/metrics"),),
+        package_managed_readonly_paths=(PurePosixPath("_toolkit/system.md"),),
+    )
+    seal = MemoryStatePackageSeal(
+        PurePosixPath("_toolkit/system.md"),
+        "a" * 64,
+    )
+
+    binding = HarnessMemoryMountBinding(
+        host_source=Path("/harness/run-state/memory"),
+        relative_target=PurePosixPath("ai-wiki"),
+        writable=True,
+        path_policy=policy,
+        package_managed_seals=(seal,),
+    )
+
+    assert binding.path_policy == policy
+    assert binding.package_managed_seals == (seal,)
+
+    with pytest.raises(ValueError, match="package-managed seals"):
+        HarnessMemoryMountBinding(
+            host_source=Path("/harness/run-state/memory"),
+            relative_target=PurePosixPath("ai-wiki"),
+            writable=True,
+            path_policy=policy,
+            package_managed_seals=(),
+        )
+
+
 @pytest.mark.parametrize(
     "build",
     [
         lambda: HarnessMemoryMountBinding(  # type: ignore[arg-type]
             host_source="/state",
-            workspace_relative_target=PurePosixPath("memory"),
+            relative_target=PurePosixPath("memory"),
             writable=True,
         ),
         lambda: HarnessMemoryMountBinding(  # type: ignore[arg-type]
             host_source=Path("/state"),
-            workspace_relative_target="memory",
+            relative_target="memory",
             writable=True,
         ),
         lambda: HarnessMemoryMountBinding(
             host_source=Path("/state"),
-            workspace_relative_target=PurePosixPath("/memory"),
+            relative_target=PurePosixPath("/memory"),
             writable=True,
         ),
         lambda: HarnessMemoryMountBinding(
             host_source=Path("/state"),
-            workspace_relative_target=PurePosixPath("."),
+            relative_target=PurePosixPath("."),
             writable=True,
         ),
         lambda: HarnessMemoryMountBinding(
             host_source=Path("/state"),
-            workspace_relative_target=PurePosixPath("memory/../other"),
+            relative_target=PurePosixPath("memory/../other"),
             writable=True,
         ),
         lambda: HarnessMemoryMountBinding(
             host_source=Path("/state"),
-            workspace_relative_target=PurePosixPath("memory,readonly"),
+            relative_target=PurePosixPath("memory,readonly"),
             writable=True,
         ),
         lambda: HarnessMemoryMountBinding(  # type: ignore[arg-type]
             host_source=Path("/state"),
-            workspace_relative_target=PurePosixPath("memory"),
+            relative_target=PurePosixPath("memory"),
             writable=1,
         ),
     ],
@@ -141,6 +228,43 @@ def test_coding_task_request_rejects_non_tuple_and_overlapping_memory_targets() 
             "policy-1",
             policies(),
             memory_mount_bindings=(root, child),
+        )
+
+
+def test_memory_mount_bindings_allow_equal_paths_in_distinct_namespaces() -> None:
+    workspace = HarnessMemoryMountBinding(
+        host_source=Path("/state/workspace"),
+        relative_target=PurePosixPath("ai-wiki/system"),
+        writable=True,
+        mount_target=MemoryMountTarget.WORKSPACE,
+    )
+    agent_home = HarnessMemoryMountBinding(
+        host_source=Path("/state/home"),
+        relative_target=PurePosixPath("ai-wiki/system"),
+        writable=True,
+        mount_target=MemoryMountTarget.AGENT_HOME,
+    )
+
+    request = OpenCodingTaskEnvironmentRequest(
+        Path("candidate"),
+        1,
+        "policy-1",
+        policies(),
+        memory_mount_bindings=(workspace, agent_home),
+    )
+
+    assert request.memory_mount_bindings == (workspace, agent_home)
+    assert workspace.relative_target == PurePosixPath("ai-wiki/system")
+
+
+@pytest.mark.parametrize("reserved", (".codex", ".claude/hooks"))
+def test_agent_home_mount_bindings_reject_provider_control_namespaces(reserved: str) -> None:
+    with pytest.raises(ValueError, match="provider control namespace"):
+        HarnessMemoryMountBinding(
+            host_source=Path("/state/home"),
+            relative_target=PurePosixPath(reserved),
+            writable=True,
+            mount_target=MemoryMountTarget.AGENT_HOME,
         )
 
 

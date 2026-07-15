@@ -2,25 +2,59 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path, PurePosixPath
 
 from agent_memory_lab.models.agent import CodingTaskSessionSummary
+from agent_memory_lab.models.memory import (
+    MemoryMountTarget,
+    MemoryStatePackageSeal,
+    MemoryStatePathPolicy,
+    validate_memory_mount_target_path,
+)
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy, ResolvedPolicies
 
 
 @dataclass(frozen=True)
+class HarnessSourceFileSeal:
+    """Exact host-file identity and content authorized for one bind mount."""
+
+    device: int
+    inode: int
+    mode: int
+    content_sha256: str
+
+    def __post_init__(self) -> None:
+        if type(self.device) is not int or self.device < 0:
+            raise ValueError("device must be a non-negative int")
+        if type(self.inode) is not int or self.inode <= 0:
+            raise ValueError("inode must be a positive int")
+        if type(self.mode) is not int or not 0 <= self.mode <= 0o7777:
+            raise ValueError("mode must be an int between 0 and 0o7777")
+        if (
+            not isinstance(self.content_sha256, str)
+            or len(self.content_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in self.content_sha256)
+        ):
+            raise ValueError("content_sha256 must be a lowercase SHA-256 hex digest")
+
+
+@dataclass(frozen=True)
 class HarnessMemoryMountBinding:
-    """A harness-resolved host source exposed below the candidate workspace."""
+    """A harness-resolved host source exposed in one isolated container namespace."""
 
     host_source: Path
-    workspace_relative_target: PurePosixPath
+    relative_target: PurePosixPath
     writable: bool
+    mount_target: MemoryMountTarget = MemoryMountTarget.WORKSPACE
+    path_policy: MemoryStatePathPolicy | None = None
+    package_managed_seals: tuple[MemoryStatePackageSeal, ...] = ()
+    source_file_seal: HarnessSourceFileSeal | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.host_source, Path):
             raise ValueError("host_source must be a Path")
-        target = self.workspace_relative_target
+        target = self.relative_target
         if (
             not isinstance(target, PurePosixPath)
             or target.is_absolute()
@@ -30,11 +64,43 @@ class HarnessMemoryMountBinding:
             or "\x00" in str(target)
             or "," in str(target)
         ):
-            raise ValueError(
-                "workspace_relative_target must be a non-empty strict POSIX relative path"
-            )
+            raise ValueError("relative_target must be a non-empty strict POSIX relative path")
         if type(self.writable) is not bool:
             raise ValueError("writable must be a bool")
+        if type(self.mount_target) is not MemoryMountTarget:
+            raise ValueError("mount_target must be a MemoryMountTarget")
+        if self.path_policy is not None and type(self.path_policy) is not MemoryStatePathPolicy:
+            raise ValueError("path_policy must be a MemoryStatePathPolicy or None")
+        if type(self.package_managed_seals) is not tuple or any(
+            type(seal) is not MemoryStatePackageSeal for seal in self.package_managed_seals
+        ):
+            raise ValueError(
+                "package_managed_seals must be a tuple of MemoryStatePackageSeal values"
+            )
+        expected_package_paths = (
+            () if self.path_policy is None else self.path_policy.package_managed_readonly_paths
+        )
+        if (
+            tuple(seal.relative_path for seal in self.package_managed_seals)
+            != expected_package_paths
+        ):
+            raise ValueError("package-managed seals must exactly match the path policy")
+        if not self.writable and self.path_policy is not None and self.path_policy.writable_paths:
+            raise ValueError("a readonly binding cannot declare writable paths")
+        if (
+            self.source_file_seal is not None
+            and type(self.source_file_seal) is not HarnessSourceFileSeal
+        ):
+            raise ValueError("source_file_seal must be a HarnessSourceFileSeal or None")
+        if self.source_file_seal is not None and self.writable:
+            raise ValueError("source_file_seal is valid only for a readonly file binding")
+        if self.source_file_seal is not None and self.path_policy is not None:
+            raise ValueError("a readonly file binding cannot declare a state path policy")
+        validate_memory_mount_target_path(
+            "relative_target",
+            self.relative_target,
+            self.mount_target,
+        )
 
 
 @dataclass(frozen=True)
@@ -47,25 +113,32 @@ class OpenCodingTaskEnvironmentRequest:
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.candidate_source, Path):
+            raise ValueError("candidate_source must be a Path")
+        if self.visible_guard_root is not None and not isinstance(self.visible_guard_root, Path):
+            raise ValueError("visible_guard_root must be a Path or None")
         _validate_policy_linked_task_request(
             self.task_position,
             self.policy_resolution_id,
             self.policies,
         )
-        if not isinstance(self.memory_mount_bindings, tuple) or any(
-            not isinstance(binding, HarnessMemoryMountBinding)
-            for binding in self.memory_mount_bindings
+        if type(self.memory_mount_bindings) is not tuple or any(
+            type(binding) is not HarnessMemoryMountBinding for binding in self.memory_mount_bindings
         ):
             raise ValueError(
                 "memory_mount_bindings must be a tuple of HarnessMemoryMountBinding values"
             )
-        targets = tuple(binding.workspace_relative_target for binding in self.memory_mount_bindings)
+        targets = tuple(
+            (binding.mount_target, binding.relative_target)
+            for binding in self.memory_mount_bindings
+        )
         if any(
-            first == second or first in second.parents or second in first.parents
-            for index, first in enumerate(targets)
-            for second in targets[index + 1 :]
+            first_namespace is second_namespace
+            and (first == second or first in second.parents or second in first.parents)
+            for index, (first_namespace, first) in enumerate(targets)
+            for second_namespace, second in targets[index + 1 :]
         ):
-            raise ValueError("memory mount workspace targets must not overlap")
+            raise ValueError("memory mount targets must not overlap within one namespace")
 
 
 @dataclass(frozen=True)
@@ -75,8 +148,12 @@ class OpenAgentPhaseRequest:
     phase_deadline_policy: PhaseDeadlinePolicy
 
     def __post_init__(self) -> None:
-        if not self.attempt_id:
-            raise ValueError("attempt_id must not be empty")
+        if type(self.attempt_id) is not str or not self.attempt_id:
+            raise ValueError("attempt_id must be a non-empty string")
+        if type(self.attempt_policy) is not AttemptPolicy:
+            raise ValueError("attempt_policy must be an AttemptPolicy")
+        if type(self.phase_deadline_policy) is not PhaseDeadlinePolicy:
+            raise ValueError("phase_deadline_policy must be a PhaseDeadlinePolicy")
 
 
 class AttemptGrantState(str, Enum):
@@ -92,6 +169,82 @@ class AgentPhaseExitReason(str, Enum):
 
 
 @dataclass(frozen=True)
+class AgentProcessStreamCaptureEvidence:
+    """Bounded bytes retained from one host-observed process stream."""
+
+    observed_bytes: int
+    captured_bytes: int
+    observed_sha256: str
+    truncated: bool
+
+    def __post_init__(self) -> None:
+        if type(self.observed_bytes) is not int or self.observed_bytes < 0:
+            raise ValueError("observed_bytes must be a non-negative int")
+        if (
+            type(self.captured_bytes) is not int
+            or not 0 <= self.captured_bytes <= self.observed_bytes
+        ):
+            raise ValueError("captured_bytes must be between zero and observed_bytes")
+        if (
+            not isinstance(self.observed_sha256, str)
+            or len(self.observed_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in self.observed_sha256)
+        ):
+            raise ValueError("observed_sha256 must be a lowercase SHA-256 hex digest")
+        if type(self.truncated) is not bool:
+            raise ValueError("truncated must be a bool")
+        if not self.truncated and self.captured_bytes != self.observed_bytes:
+            raise ValueError("an incomplete stream capture must be marked truncated")
+
+
+@dataclass(frozen=True)
+class AgentProcessOutputEvidence:
+    """Strict aggregate quota and termination proof for stdout and stderr."""
+
+    output_limit_bytes: int
+    stdout: AgentProcessStreamCaptureEvidence
+    stderr: AgentProcessStreamCaptureEvidence
+    output_limit_exceeded: bool
+    termination_requested: bool
+    process_reaped: bool
+    streams_drained: bool
+    process_group_quiescent: bool
+
+    def __post_init__(self) -> None:
+        if type(self.output_limit_bytes) is not int or self.output_limit_bytes <= 0:
+            raise ValueError("output_limit_bytes must be a positive int")
+        if type(self.stdout) is not AgentProcessStreamCaptureEvidence:
+            raise ValueError("stdout must be AgentProcessStreamCaptureEvidence")
+        if type(self.stderr) is not AgentProcessStreamCaptureEvidence:
+            raise ValueError("stderr must be AgentProcessStreamCaptureEvidence")
+        if self.stdout.captured_bytes + self.stderr.captured_bytes > self.output_limit_bytes:
+            raise ValueError("captured process output exceeds output_limit_bytes")
+        for name, value in (
+            ("output_limit_exceeded", self.output_limit_exceeded),
+            ("termination_requested", self.termination_requested),
+            ("process_reaped", self.process_reaped),
+            ("streams_drained", self.streams_drained),
+            ("process_group_quiescent", self.process_group_quiescent),
+        ):
+            if type(value) is not bool:
+                raise ValueError(f"{name} must be a bool")
+        if self.output_limit_exceeded and not (
+            self.termination_requested and (self.stdout.truncated or self.stderr.truncated)
+        ):
+            raise ValueError(
+                "an output-limit termination requires termination and truncation evidence"
+            )
+        if not self.streams_drained and not (self.stdout.truncated and self.stderr.truncated):
+            raise ValueError("undrained process streams must be marked truncated")
+
+    @property
+    def lifecycle_proven(self) -> bool:
+        """Whether host process resources are fully quiescent and observable."""
+
+        return self.process_reaped and self.streams_drained and self.process_group_quiescent
+
+
+@dataclass(frozen=True)
 class AgentProcessTranscriptEntry:
     sequence_number: int
     arguments: tuple[str, ...]
@@ -101,19 +254,56 @@ class AgentProcessTranscriptEntry:
     exit_code: int | None
     stdout: str
     stderr: str
+    output_evidence: AgentProcessOutputEvidence | None = None
     error_kind: str | None = None
 
     def __post_init__(self) -> None:
-        if self.sequence_number <= 0:
-            raise ValueError("transcript sequence_number must be positive")
-        if not self.arguments or any(not argument for argument in self.arguments):
-            raise ValueError("transcript arguments must not be empty")
-        if self.working_directory.is_absolute() or ".." in self.working_directory.parts:
+        if (
+            isinstance(self.sequence_number, bool)
+            or not isinstance(self.sequence_number, int)
+            or self.sequence_number <= 0
+        ):
+            raise ValueError("transcript sequence_number must be a positive integer")
+        if (
+            type(self.arguments) is not tuple
+            or not self.arguments
+            or any(type(argument) is not str or not argument for argument in self.arguments)
+        ):
+            raise ValueError("transcript arguments must be a tuple of non-empty strings")
+        if (
+            type(self.working_directory) is not PurePosixPath
+            or self.working_directory.is_absolute()
+            or ".." in self.working_directory.parts
+        ):
             raise ValueError("transcript working_directory must stay inside the workspace")
+        for name in ("started_monotonic", "ended_monotonic"):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not isfinite(value)
+            ):
+                raise ValueError(f"{name} must be a finite number")
         if self.ended_monotonic < self.started_monotonic:
             raise ValueError("transcript timestamps are out of order")
+        if self.exit_code is not None and (
+            isinstance(self.exit_code, bool) or not isinstance(self.exit_code, int)
+        ):
+            raise ValueError("exit_code must be an integer or None")
+        for name in ("stdout", "stderr"):
+            if type(getattr(self, name)) is not str:
+                raise ValueError(f"{name} must be a string")
+        if self.error_kind is not None and (
+            type(self.error_kind) is not str or not self.error_kind
+        ):
+            raise ValueError("error_kind must be a non-empty string or None")
         if (self.exit_code is None) == (self.error_kind is None):
             raise ValueError("transcript entry requires exactly one result or error")
+        if (
+            self.output_evidence is not None
+            and type(self.output_evidence) is not AgentProcessOutputEvidence
+        ):
+            raise ValueError("output_evidence must be AgentProcessOutputEvidence or None")
 
 
 @dataclass(frozen=True)
@@ -122,20 +312,31 @@ class AgentPhaseUsageEvidence:
     input_tokens: int = 0
     output_tokens: int = 0
     total_tokens: int = 0
+    usage_observed: bool = False
 
     def __post_init__(self) -> None:
-        if (
-            min(
+        for name in (
+            "model_request_count",
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if self.total_tokens != self.input_tokens + self.output_tokens:
+            raise ValueError("total_tokens must equal input_tokens plus output_tokens")
+        if type(self.usage_observed) is not bool:
+            raise ValueError("usage_observed must be a bool")
+        if not self.usage_observed and any(
+            (
                 self.model_request_count,
                 self.input_tokens,
                 self.output_tokens,
                 self.total_tokens,
             )
-            < 0
         ):
-            raise ValueError("Agent phase usage values must not be negative")
-        if self.total_tokens != self.input_tokens + self.output_tokens:
-            raise ValueError("total_tokens must equal input_tokens plus output_tokens")
+            raise ValueError("unobserved Agent usage cannot contain numeric claims")
 
 
 @dataclass(frozen=True)
@@ -170,8 +371,10 @@ class AgentPhaseEvidence:
 
     def __post_init__(self) -> None:
         for name in ("attempt_id", "grant_id", "evidence_segment_id"):
-            if not getattr(self, name):
-                raise ValueError(f"{name} must not be empty")
+            if type(getattr(self, name)) is not str or not getattr(self, name):
+                raise ValueError(f"{name} must be a non-empty string")
+        if type(self.grant_state) is not AttemptGrantState:
+            raise ValueError("grant_state must be an AttemptGrantState")
         for name in (
             "resolved_agent_phase_timeout_seconds",
             "resolved_agent_phase_close_timeout_seconds",
@@ -179,6 +382,48 @@ class AgentPhaseEvidence:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
+        for name in (
+            "evidence_segment_sealed",
+            "environment_quiescent",
+            "transcript_segment_sealed",
+            "usage_segment_sealed",
+            "streams_drained",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a bool")
+        for name in ("active_request_count_at_seal", "gateway_active_request_count_at_seal"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        for name in (
+            "agent_started_monotonic",
+            "agent_deadline_monotonic",
+            "agent_ended_monotonic",
+            "close_started_monotonic",
+            "close_deadline_monotonic",
+            "close_ended_monotonic",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not isfinite(value)
+            ):
+                raise ValueError(f"{name} must be a finite number")
+        if type(self.exit_reason) is not AgentPhaseExitReason:
+            raise ValueError("exit_reason must be an AgentPhaseExitReason")
+        if type(self.grant_state_transitions) is not tuple or any(
+            type(state) is not AttemptGrantState for state in self.grant_state_transitions
+        ):
+            raise ValueError("grant_state_transitions must contain AttemptGrantState values")
+        if type(self.process_transcript) is not tuple or any(
+            type(entry) is not AgentProcessTranscriptEntry for entry in self.process_transcript
+        ):
+            raise ValueError(
+                "process_transcript must be a tuple of AgentProcessTranscriptEntry values"
+            )
+        if type(self.model_usage) is not AgentPhaseUsageEvidence:
+            raise ValueError("model_usage must be AgentPhaseUsageEvidence")
         if self.grant_state is not AttemptGrantState.REVOKED:
             raise ValueError("sealed Agent phase evidence requires a revoked grant")
         if self.grant_state_transitions != (
@@ -250,8 +495,8 @@ class OpenFinalizationPhaseRequest:
     policies: ResolvedPolicies
 
     def __post_init__(self) -> None:
-        if not self.coding_task_id:
-            raise ValueError("coding_task_id must not be empty")
+        if type(self.coding_task_id) is not str or not self.coding_task_id:
+            raise ValueError("coding_task_id must be a non-empty string")
         _validate_policy_linked_task_request(
             self.task_position,
             self.policy_resolution_id,
@@ -274,14 +519,31 @@ class FinalizationEvidence:
     phase_evidence_id: str
 
     def __post_init__(self) -> None:
-        if self.task_position <= 0:
-            raise ValueError("task_position must be positive")
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
+        if type(self.session_summary) is not CodingTaskSessionSummary:
+            raise ValueError("session_summary must be a CodingTaskSessionSummary")
+        if (
+            isinstance(self.finalize_call_count, bool)
+            or not isinstance(self.finalize_call_count, int)
+            or self.finalize_call_count != 1
+        ):
+            raise ValueError("finalize_call_count must be exactly one")
+        for name in (
+            "candidate_code_read_only",
+            "network_disabled",
+            "model_gateway_available",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a bool")
         if not isinstance(self.phase_evidence_id, str) or not self.phase_evidence_id:
             raise ValueError("phase_evidence_id must be a non-empty string")
         if not self.session_summary.finalized:
             raise ValueError("FinalizationEvidence requires a finalized session summary")
-        if self.finalize_call_count != 1:
-            raise ValueError("finalize_call_count must be exactly one")
         if not self.candidate_code_read_only or not self.network_disabled:
             raise ValueError("finalization must be read-only and network-free")
         if self.model_gateway_available or self.session_summary.model_usage != 0:
@@ -295,7 +557,7 @@ def _validate_policy_linked_task_request(
 ) -> None:
     if isinstance(task_position, bool) or not isinstance(task_position, int) or task_position <= 0:
         raise ValueError("task_position must be positive")
-    if not isinstance(policy_resolution_id, str) or not policy_resolution_id:
+    if type(policy_resolution_id) is not str or not policy_resolution_id:
         raise ValueError("policy_resolution_id must be a non-empty string")
-    if not isinstance(policies, ResolvedPolicies):
+    if type(policies) is not ResolvedPolicies:
         raise ValueError("policies must be ResolvedPolicies")

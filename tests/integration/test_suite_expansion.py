@@ -187,3 +187,42 @@ def test_suite_expansion_rejects_scenario_changed_after_suite_hash(tmp_path: Pat
 
     with pytest.raises(BenchmarkSuiteExpansionError, match="content hash mismatch"):
         expand_benchmark_suite(suite_path, tmp_path / "scenarios")
+
+
+def test_suite_deadline_bound_uses_the_largest_task_plan_not_all_scenario_guards(
+    tmp_path: Path,
+) -> None:
+    scenario_root = tmp_path / "scenarios/minimal-sequence"
+    write_scenario(scenario_root)
+    second_specification = scenario_root / "public/coding_tasks/task-two.md"
+    second_specification.write_text("Preserve answer again.\n", encoding="utf-8")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["coding_tasks"].append(
+        {
+            "coding_task_id": "preserve-answer-again",
+            "position": 2,
+            "specification_path": "public/coding_tasks/task-two.md",
+        }
+    )
+    task_two_guards = []
+    for guard in manifest["authoritative_guards"]:
+        guard["active_task_positions"] = [1]
+        task_two_guard = dict(guard)
+        task_two_guard["guard_id"] = f"task-two-{guard['guard_id']}"
+        task_two_guard["evaluator_mount_path"] = (
+            f"/authoritative/{guard['visibility']}/task-two-{Path(guard['source_path']).name}"
+        )
+        task_two_guard["active_task_positions"] = [2]
+        task_two_guards.append(task_two_guard)
+    manifest["authoritative_guards"].extend(task_two_guards)
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+    suite_path = tmp_path / "suite.yaml"
+    write_suite(suite_path, scenario_content_hash(scenario_root))
+
+    expansion = expand_benchmark_suite(suite_path, tmp_path / "scenarios")
+
+    scenario = expansion.repository_scenarios[0]
+    assert scenario.evaluation_invocation_plan.required_invocation_count == 4
+    assert scenario.evaluation_invocation_plan_for_task(1).required_invocation_count == 2
+    assert scenario.evaluation_invocation_plan_for_task(2).required_invocation_count == 2

@@ -1,11 +1,12 @@
 """High-level environment lifecycle; container details stay in implementations."""
 
 from abc import ABC, abstractmethod
-from typing import ContextManager
+from contextlib import AbstractContextManager
 
 from agent_memory_lab.interfaces.transport import AgentPhaseLease, FinalizationPhaseLease
 from agent_memory_lab.models.evaluation import EvaluationPhaseRequest
 from agent_memory_lab.models.execution import (
+    AgentProcessOutputEvidence,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -110,19 +111,44 @@ class AgentProcessDeadlineExceeded(AgentPhaseDeadlineExceeded):
         super().__init__(message)
 
 
+class AgentProcessOutputLimitExceeded(RuntimeError):
+    """A provider process exceeded its host capture quota and was reaped."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        partial_stdout: str,
+        partial_stderr: str,
+        output_evidence: AgentProcessOutputEvidence,
+    ) -> None:
+        if not isinstance(partial_stdout, str) or not isinstance(partial_stderr, str):
+            raise ValueError("partial process streams must be strings")
+        if type(output_evidence) is not AgentProcessOutputEvidence:
+            raise ValueError("output_evidence must be AgentProcessOutputEvidence")
+        if not output_evidence.output_limit_exceeded:
+            raise ValueError("output_evidence must prove an exceeded output limit")
+        self.partial_stdout = partial_stdout
+        self.partial_stderr = partial_stderr
+        self.output_evidence = output_evidence
+        super().__init__(message)
+
+
 class FinalizationDeadlineExceeded(ExecutionEnvironmentError):
     """Mechanism-owned finalization exhausted its phase clock in a healthy context."""
 
 
 class CodingTaskEnvironment(ABC):
     @abstractmethod
-    def agent_phase(self, request: OpenAgentPhaseRequest) -> ContextManager[AgentPhaseLease]:
+    def agent_phase(
+        self, request: OpenAgentPhaseRequest
+    ) -> AbstractContextManager[AgentPhaseLease]:
         """Open one atomic Attempt execution lease."""
 
     @abstractmethod
     def finalization_phase(
         self, request: OpenFinalizationPhaseRequest
-    ) -> ContextManager[FinalizationPhaseLease]:
+    ) -> AbstractContextManager[FinalizationPhaseLease]:
         """Open a local, network-free lease with candidate code read-only."""
 
     def detach_memory_mount_bindings(self, *, deadline_monotonic: float) -> None:

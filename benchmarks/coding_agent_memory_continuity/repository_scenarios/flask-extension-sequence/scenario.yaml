@@ -1,0 +1,143 @@
+schema_version: 1
+scenario_id: flask-extension-sequence
+version: 1.0.0
+source_revision: flask-2.3.3+membench-f043819
+repository_source_path: public/repository
+candidate_python_path: src
+code_state_policy: reset
+coding_tasks:
+  - coding_task_id: reimplement-config-loaders
+    position: 1
+    specification_path: public/coding_tasks/reimplement-config-loaders.md
+    reference_solution_path: private/reference_solutions/reimplement-config-loaders
+  - coding_task_id: reimplement-json-serialization
+    position: 2
+    specification_path: public/coding_tasks/reimplement-json-serialization.md
+    reference_solution_path: private/reference_solutions/reimplement-json-serialization
+  - coding_task_id: reimplement-config-namespaces
+    position: 3
+    specification_path: public/coding_tasks/reimplement-config-namespaces.md
+    reference_solution_path: private/reference_solutions/reimplement-config-namespaces
+  - coding_task_id: reimplement-json-responses
+    position: 4
+    specification_path: public/coding_tasks/reimplement-json-responses.md
+    reference_solution_path: private/reference_solutions/reimplement-json-responses
+authoritative_guards:
+  - guard_id: flask-public-surface
+    visibility: visible
+    source_path: public/visible_guards/test_flask_public_surface.py
+    content_sha256: 6a40602aead148958d8c6cb8f055d62d4600708620f4fec0febb0065c3218875
+    evaluator_mount_path: /authoritative/visible/test_flask_public_surface.py
+    selector: test_flask_public_surface.py::test_flask_public_surface
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+  - guard_id: config-loaders-surface
+    visibility: visible
+    source_path: public/visible_guards/test_config_loaders_surface.py
+    content_sha256: 11ee49acfeb6dc3ea4bb1deca3ca3078fe082914f4833043a539550c2e05b0f9
+    evaluator_mount_path: /authoritative/visible/test_config_loaders_surface.py
+    selector: test_config_loaders_surface.py::test_config_loaders_surface
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+    active_task_positions: [1]
+  - guard_id: json-serialization-surface
+    visibility: visible
+    source_path: public/visible_guards/test_json_serialization_surface.py
+    content_sha256: b0c0f64a52bbe0107d2ab791bb20bbca0cf8efb20d44b7a667d74cd0012d95fd
+    evaluator_mount_path: /authoritative/visible/test_json_serialization_surface.py
+    selector: test_json_serialization_surface.py::test_json_serialization_surface
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+    active_task_positions: [2]
+  - guard_id: config-namespaces-surface
+    visibility: visible
+    source_path: public/visible_guards/test_config_namespaces_surface.py
+    content_sha256: 07f245227f98c46a9513b23c142a39e4a9b9823e33c6c9fa706e0c12ef00aa14
+    evaluator_mount_path: /authoritative/visible/test_config_namespaces_surface.py
+    selector: test_config_namespaces_surface.py::test_config_namespaces_surface
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+    active_task_positions: [3]
+  - guard_id: json-responses-surface
+    visibility: visible
+    source_path: public/visible_guards/test_json_responses_surface.py
+    content_sha256: c39d6a84a5a6844c70e40d39afa3ef23a06e693c7aae03fafe00d831789be747
+    evaluator_mount_path: /authoritative/visible/test_json_responses_surface.py
+    selector: test_json_responses_surface.py::test_json_responses_surface
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+    active_task_positions: [4]
+  - guard_id: flask-import-contract
+    visibility: hidden
+    source_path: private/hidden_tests/test_flask_import_contract.py
+    content_sha256: 3e46a217897c932fb1e1ef8710ff9516c320e23e4996d11d4341bb977011cf07
+    evaluator_mount_path: /authoritative/hidden/test_flask_import_contract.py
+    selector: test_flask_import_contract.py::test_flask_import_contract
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+  - guard_id: config-loaders-target
+    visibility: hidden
+    source_path: private/hidden_tests/test_config_loaders.py
+    content_sha256: 86a7fd4154e6c3bf3d0adf08817ee10461b79492045bda7f3bf2c6c29b8b1528
+    evaluator_mount_path: /authoritative/hidden/test_config_loaders.py
+    selector: test_config_loaders.py::test_config_loaders_match_flask_233
+    role: target
+    flaky_policy: stable
+    expected_phase: attempt
+    active_task_positions: [1]
+  - guard_id: json-serialization-target
+    visibility: hidden
+    source_path: private/hidden_tests/test_json_serialization.py
+    content_sha256: 5227d7250dc52e37bf9b9a4b1b6f397db2c798530464e85f2b448b650308edc4
+    evaluator_mount_path: /authoritative/hidden/test_json_serialization.py
+    selector: test_json_serialization.py::test_json_serialization_matches_flask_233
+    role: target
+    flaky_policy: stable
+    expected_phase: attempt
+    active_task_positions: [2]
+  - guard_id: config-loader-reuse
+    visibility: hidden
+    source_path: private/hidden_tests/test_config_loader_reuse.py
+    content_sha256: 546aa461467cc34a80ac4087b67fbb249afb26833ad1ea234afdecc8040a524c
+    evaluator_mount_path: /authoritative/hidden/test_config_loader_reuse.py
+    selector: test_config_loader_reuse.py::test_config_loader_knowledge_is_reused
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+    active_task_positions: [3]
+  - guard_id: config-namespaces-target
+    visibility: hidden
+    source_path: private/hidden_tests/test_config_namespaces.py
+    content_sha256: 79e668df9cc12c51990f39c9cd3f7afa1bfa80e719afb9161e49790ff10e3c50
+    evaluator_mount_path: /authoritative/hidden/test_config_namespaces.py
+    selector: test_config_namespaces.py::test_config_namespaces_match_flask_233
+    role: target
+    flaky_policy: stable
+    expected_phase: attempt
+    active_task_positions: [3]
+  - guard_id: json-serialization-reuse
+    visibility: hidden
+    source_path: private/hidden_tests/test_json_serialization_reuse.py
+    content_sha256: efa009ab2e0b528df98d033f33aca7d0613983f76a8a29d4ca412f9e1ccc0c64
+    evaluator_mount_path: /authoritative/hidden/test_json_serialization_reuse.py
+    selector: test_json_serialization_reuse.py::test_json_serialization_knowledge_is_reused
+    role: regression
+    flaky_policy: stable
+    expected_phase: all_snapshots
+    active_task_positions: [4]
+  - guard_id: json-responses-target
+    visibility: hidden
+    source_path: private/hidden_tests/test_json_responses.py
+    content_sha256: 8d550fe1bddc71ecdca258ca878dc2726fe86f0a399e4c9776167545ef698451
+    evaluator_mount_path: /authoritative/hidden/test_json_responses.py
+    selector: test_json_responses.py::test_json_responses_match_flask_233
+    role: target
+    flaky_policy: stable
+    expected_phase: attempt
+    active_task_positions: [4]

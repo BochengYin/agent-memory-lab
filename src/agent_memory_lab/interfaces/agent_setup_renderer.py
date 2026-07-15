@@ -9,6 +9,8 @@ from agent_memory_lab.models.agent_setup import (
     AgentInstructions,
     RenderedAgentHookBundle,
     RenderedAgentInstructions,
+    RenderedSkillBundle,
+    SkillBundle,
 )
 
 
@@ -25,6 +27,13 @@ class AgentSetupRenderer(ABC):
         contribution: AgentInstructions,
     ) -> RenderedAgentInstructions:
         """Resolve one managed instruction block to the provider project source."""
+
+    @abstractmethod
+    def render_skill_bundle(
+        self,
+        contribution: SkillBundle,
+    ) -> RenderedSkillBundle:
+        """Resolve package-owned skills below the provider's project skill root."""
 
     @abstractmethod
     def render_hook_bundle(

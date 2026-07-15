@@ -10,11 +10,35 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["PyYAML>=6.0"]
 
+[project.scripts]
+memorylab = "agent_memory_lab.cli.main:entrypoint"
+
 [project.optional-dependencies]
 dev = ["pytest>=8.4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"agent_memory_lab.implementations.memory_mechanisms.pinned_assets.ai_wiki_b6607b0" = [
+    "LICENSE",
+    "manifest.json",
+    ".agents/skills/*/SKILL.md",
+    ".agents/skills/*/agents/*.yaml",
+    ".agents/skills/*/references/*.md",
+]
+"agent_memory_lab.implementations.memory_mechanisms.pinned_assets.pskoett_self_improvement_20e64cec" = [
+    "LICENSE",
+    "manifest.json",
+    "adapter-transform.json",
+    "upstream/skills/self-improvement/SKILL.md",
+    "upstream/skills/self-improvement/assets/*.md",
+    "upstream/skills/self-improvement/hooks/openclaw/*",
+    "upstream/skills/self-improvement/references/*.md",
+    "upstream/skills/self-improvement/scripts/*.sh",
+    "upstream/skills/pre-flight-check/SKILL.md",
+    "upstream/skills/pre-flight-check/scripts/*.sh",
+]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
@@ -24,14 +48,33 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+exclude = ["src/agent_memory_lab/implementations/memory_mechanisms/pinned_assets"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+# The explicit ``str, Enum`` classes are wire-contract types.  ``StrEnum`` changes
+# ``str(member)`` from the enum-qualified name to the value, so migration must be
+# intentional and contract-tested rather than an automated lint rewrite.
+ignore = ["UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+# These lifecycle tests intentionally separate the asserted failure boundary from
+# the resource context whose __exit__ behavior is under test.
+"tests/feasibility/test_credential_sandbox.py" = ["SIM117"]
+"tests/unit/test_docker_agent_phase_control_plane.py" = ["SIM117"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
 
 [tool.black]
 line-length = 100
 target-version = ["py311"]
+extend-exclude = '''
+/src/agent_memory_lab/implementations/memory_mechanisms/pinned_assets/
+'''
 
 [tool.isort]
 profile = "black"
 line_length = 100
+combine_as_imports = true
+skip = ["src/agent_memory_lab/implementations/memory_mechanisms/pinned_assets"]

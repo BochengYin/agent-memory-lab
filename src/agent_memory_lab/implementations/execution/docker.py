@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import shutil
+import os
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -13,9 +14,16 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePosixPath
 
+from agent_memory_lab.execution.bounded_subprocess import (
+    BoundedSubprocessEvidenceUnproven,
+    BoundedSubprocessOutputLimitExceeded,
+    BoundedSubprocessResult,
+    run_bounded_subprocess,
+)
 from agent_memory_lab.execution.host_deadline import (
     HostDeadlineControlError,
     HostDeadlineExpired,
@@ -27,6 +35,7 @@ from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
     AgentProcessDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
     CodingTaskEnvironment,
     CodingTaskEnvironmentOpenError,
     ExecutionEnvironment,
@@ -37,6 +46,10 @@ from agent_memory_lab.interfaces.transport import (
     AgentPhaseLease,
     AgentProcessTransport,
     FinalizationPhaseLease,
+)
+from agent_memory_lab.memory.state_store import (
+    MemoryStateStoreError,
+    verify_memory_state_package_seals,
 )
 from agent_memory_lab.models.agent import AgentProcessRequest, AgentProcessResult
 from agent_memory_lab.models.benchmark import AuthoritativeGuardDescriptor, FlakyPolicy
@@ -57,9 +70,12 @@ from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
     AgentPhaseUsageEvidence,
+    AgentProcessOutputEvidence,
+    AgentProcessStreamCaptureEvidence,
     AgentProcessTranscriptEntry,
     AttemptGrantState,
     HarnessMemoryMountBinding,
+    HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
@@ -73,6 +89,7 @@ from agent_memory_lab.models.lifecycle_execution import (
     EnvironmentCloseResult,
     EvaluationPhaseExecution,
 )
+from agent_memory_lab.models.memory import MemoryMountTarget, MemoryStatePathPolicy
 from agent_memory_lab.models.outcomes import IncidentActor
 from agent_memory_lab.models.policies import ResolvedPolicies
 from agent_memory_lab.models.run_records import (
@@ -81,6 +98,293 @@ from agent_memory_lab.models.run_records import (
 )
 
 CommandRunner = Callable[[tuple[str, ...], float | None], subprocess.CompletedProcess[str]]
+AgentProcessRunner = Callable[
+    [tuple[str, ...], float, int, float],
+    BoundedSubprocessResult,
+]
+
+_DEFAULT_AGENT_PROCESS_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
+
+
+def _require_docker_bind_source(source: Path, *, label: str) -> None:
+    if "," in os.fspath(source):
+        raise ValueError(f"{label} bind source must not contain a comma")
+
+
+def _validate_memory_state_policy_sources(
+    state_root: Path,
+    policy: MemoryStatePathPolicy,
+) -> None:
+    if not state_root.is_dir():
+        raise OSError("a path-scoped memory binding source must be a directory")
+    for relative_path, expected_kind in (
+        *((path, "file") for path in policy.writable_files),
+        *((path, "directory") for path in policy.writable_directories),
+    ):
+        source = state_root
+        for part in relative_path.parts:
+            source = source / part
+            if source.is_symlink():
+                raise OSError("a writable state path cannot contain a symbolic link")
+        resolved = source.resolve(strict=True)
+        if not resolved.is_relative_to(state_root):
+            raise OSError("a writable state path escaped its state root")
+        if expected_kind == "file" and not resolved.is_file():
+            raise OSError("a declared writable state file is not a regular file")
+        if expected_kind == "directory" and not resolved.is_dir():
+            raise OSError("a declared writable state directory is not a real directory")
+
+
+def _verify_sealed_regular_file(
+    source: Path,
+    metadata: os.stat_result,
+    seal: HarnessSourceFileSeal,
+) -> None:
+    """Revalidate an authorized inode through the descriptor used to hash it."""
+
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_dev != seal.device
+        or metadata.st_ino != seal.inode
+        or stat.S_IMODE(metadata.st_mode) != seal.mode
+    ):
+        raise OSError("sealed source identity or mode changed")
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    if no_follow is None:
+        raise OSError("sealed source no-follow verification is unavailable")
+    descriptor = os.open(source, os.O_RDONLY | no_follow)
+    try:
+        opened_metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened_metadata.st_mode)
+            or opened_metadata.st_dev != seal.device
+            or opened_metadata.st_ino != seal.inode
+            or stat.S_IMODE(opened_metadata.st_mode) != seal.mode
+        ):
+            raise OSError("sealed source identity or mode changed while opening")
+        digest = hashlib.sha256()
+        while chunk := os.read(descriptor, 1024 * 1024):
+            digest.update(chunk)
+    finally:
+        os.close(descriptor)
+    path_metadata = source.lstat()
+    if (
+        not stat.S_ISREG(path_metadata.st_mode)
+        or path_metadata.st_dev != seal.device
+        or path_metadata.st_ino != seal.inode
+        or stat.S_IMODE(path_metadata.st_mode) != seal.mode
+    ):
+        raise OSError("sealed source identity or mode changed while hashing")
+    if not hmac.compare_digest(digest.hexdigest(), seal.content_sha256):
+        raise OSError("sealed source content changed")
+
+
+@dataclass(frozen=True)
+class _DockerBindSourceSeal:
+    """The host pathname identity Docker is authorized to resolve for a bind."""
+
+    source: Path
+    device: int
+    inode: int
+    file_type: int
+    source_file_seal: HarnessSourceFileSeal | None = None
+
+    @classmethod
+    def capture(
+        cls,
+        source: Path,
+        *,
+        source_file_seal: HarnessSourceFileSeal | None = None,
+    ) -> _DockerBindSourceSeal:
+        metadata = source.lstat()
+        file_type = stat.S_IFMT(metadata.st_mode)
+        if file_type not in (stat.S_IFREG, stat.S_IFDIR):
+            raise OSError("bind source must be a real regular file or directory")
+        if source_file_seal is not None:
+            _verify_sealed_regular_file(source, metadata, source_file_seal)
+        return cls(
+            source=source,
+            device=metadata.st_dev,
+            inode=metadata.st_ino,
+            file_type=file_type,
+            source_file_seal=source_file_seal,
+        )
+
+    def verify(self) -> None:
+        metadata = self.source.lstat()
+        if (
+            metadata.st_dev != self.device
+            or metadata.st_ino != self.inode
+            or stat.S_IFMT(metadata.st_mode) != self.file_type
+        ):
+            raise OSError("bind source identity changed")
+        if self.source_file_seal is not None:
+            _verify_sealed_regular_file(
+                self.source,
+                metadata,
+                self.source_file_seal,
+            )
+
+
+def _capture_docker_bind_source_seals(
+    *,
+    candidate_source: Path,
+    visible_guard_root: Path | None,
+    memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...],
+) -> tuple[_DockerBindSourceSeal, ...]:
+    sources: list[tuple[Path, HarnessSourceFileSeal | None]] = [(candidate_source, None)]
+    if visible_guard_root is not None:
+        sources.append((visible_guard_root, None))
+    for binding in memory_mount_bindings:
+        sources.append((binding.host_source, binding.source_file_seal))
+        if binding.path_policy is not None:
+            sources.extend(
+                (binding.host_source.joinpath(*relative_path.parts), None)
+                for relative_path in binding.path_policy.writable_paths
+            )
+    return tuple(
+        _DockerBindSourceSeal.capture(source, source_file_seal=source_file_seal)
+        for source, source_file_seal in sources
+    )
+
+
+def _copy_verified_guard_from_open_descriptor(
+    *,
+    source: Path,
+    source_metadata: os.stat_result,
+    target: Path,
+    guard_id: str,
+    expected_sha256: str,
+) -> None:
+    """Hash and copy exactly the bytes read from one no-follow source descriptor."""
+
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    if no_follow is None:
+        raise GuardAssetDivergence(f"authoritative guard source is unavailable: {guard_id}")
+    source_descriptor: int | None = None
+    target_descriptor: int | None = None
+    try:
+        source_descriptor = os.open(source, os.O_RDONLY | no_follow)
+        opened_source_metadata = os.fstat(source_descriptor)
+        if not _same_guard_file_identity(source_metadata, opened_source_metadata):
+            raise GuardAssetDivergence(f"authoritative guard source is unavailable: {guard_id}")
+        target_descriptor = os.open(
+            target,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | no_follow,
+            0o400,
+        )
+        digest = hashlib.sha256()
+        while chunk := os.read(source_descriptor, 1024 * 1024):
+            digest.update(chunk)
+            _write_descriptor_all(target_descriptor, chunk)
+        os.fsync(target_descriptor)
+        source_after_read = os.fstat(source_descriptor)
+        source_path_after_read = source.lstat()
+        if not (
+            _same_guard_file_identity(source_metadata, source_after_read)
+            and _same_guard_file_identity(source_metadata, source_path_after_read)
+        ):
+            raise GuardAssetDivergence(f"authoritative guard source is unavailable: {guard_id}")
+        if not hmac.compare_digest(digest.hexdigest(), expected_sha256):
+            raise GuardAssetDivergence(f"authoritative guard hash changed: {guard_id}")
+        os.fchmod(target_descriptor, 0o444)
+        os.fsync(target_descriptor)
+        target_metadata = os.fstat(target_descriptor)
+        if not stat.S_ISREG(target_metadata.st_mode):
+            raise GuardAssetDivergence(f"authoritative guard target is unavailable: {guard_id}")
+        target_path_metadata = target.lstat()
+        if not _same_guard_inode_and_mode(target_metadata, target_path_metadata):
+            raise GuardAssetDivergence(f"authoritative guard target is unavailable: {guard_id}")
+    except GuardAssetDivergence:
+        raise
+    except OSError as error:
+        raise GuardAssetDivergence(
+            f"authoritative guard source is unavailable: {guard_id}"
+        ) from error
+    finally:
+        if target_descriptor is not None:
+            os.close(target_descriptor)
+        if source_descriptor is not None:
+            os.close(source_descriptor)
+
+    _recheck_materialized_guard_target(
+        target=target,
+        expected_metadata=target_metadata,
+        guard_id=guard_id,
+        expected_sha256=expected_sha256,
+        no_follow=no_follow,
+    )
+
+
+def _same_guard_file_identity(
+    expected: os.stat_result,
+    observed: os.stat_result,
+) -> bool:
+    return (
+        stat.S_ISREG(observed.st_mode)
+        and observed.st_dev == expected.st_dev
+        and observed.st_ino == expected.st_ino
+        and stat.S_IMODE(observed.st_mode) == stat.S_IMODE(expected.st_mode)
+        and observed.st_uid == expected.st_uid
+        and observed.st_size == expected.st_size
+        and observed.st_mtime_ns == expected.st_mtime_ns
+        and observed.st_ctime_ns == expected.st_ctime_ns
+    )
+
+
+def _same_guard_inode_and_mode(
+    expected: os.stat_result,
+    observed: os.stat_result,
+) -> bool:
+    return (
+        stat.S_ISREG(observed.st_mode)
+        and observed.st_dev == expected.st_dev
+        and observed.st_ino == expected.st_ino
+        and stat.S_IMODE(observed.st_mode) == stat.S_IMODE(expected.st_mode)
+        and observed.st_uid == expected.st_uid
+        and observed.st_size == expected.st_size
+    )
+
+
+def _write_descriptor_all(descriptor: int, content: bytes) -> None:
+    remaining = memoryview(content)
+    while remaining:
+        written = os.write(descriptor, remaining)
+        if written <= 0:
+            raise OSError("guard target stopped accepting bytes")
+        remaining = remaining[written:]
+
+
+def _recheck_materialized_guard_target(
+    *,
+    target: Path,
+    expected_metadata: os.stat_result,
+    guard_id: str,
+    expected_sha256: str,
+    no_follow: int,
+) -> None:
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(target, os.O_RDONLY | no_follow)
+        opened_metadata = os.fstat(descriptor)
+        if not _same_guard_inode_and_mode(expected_metadata, opened_metadata):
+            raise GuardAssetDivergence(f"authoritative guard target is unavailable: {guard_id}")
+        digest = hashlib.sha256()
+        while chunk := os.read(descriptor, 1024 * 1024):
+            digest.update(chunk)
+        if not hmac.compare_digest(digest.hexdigest(), expected_sha256):
+            raise GuardAssetDivergence(f"authoritative guard target hash changed: {guard_id}")
+        if not _same_guard_inode_and_mode(expected_metadata, target.lstat()):
+            raise GuardAssetDivergence(f"authoritative guard target is unavailable: {guard_id}")
+    except GuardAssetDivergence:
+        raise
+    except OSError as error:
+        raise GuardAssetDivergence(
+            f"authoritative guard target is unavailable: {guard_id}"
+        ) from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 class DockerExecutionError(ExecutionEnvironmentError):
@@ -115,6 +419,58 @@ def _subprocess_runner(
     )
 
 
+def _bounded_agent_process_runner(
+    arguments: tuple[str, ...],
+    timeout_seconds: float,
+    output_limit_bytes: int,
+    termination_timeout_seconds: float,
+) -> BoundedSubprocessResult:
+    return run_bounded_subprocess(
+        arguments,
+        timeout_seconds=timeout_seconds,
+        termination_timeout_seconds=termination_timeout_seconds,
+        output_limit_bytes=output_limit_bytes,
+    )
+
+
+def _captured_text_output_evidence(
+    *,
+    stdout: str,
+    stderr: str,
+    output_limit_bytes: int,
+    streams_truncated: bool,
+    termination_requested: bool,
+    process_reaped: bool,
+    streams_drained: bool,
+    process_group_quiescent: bool,
+) -> AgentProcessOutputEvidence:
+    stdout_bytes = stdout.encode("utf-8")
+    stderr_bytes = stderr.encode("utf-8")
+    return AgentProcessOutputEvidence(
+        output_limit_bytes=max(
+            output_limit_bytes,
+            len(stdout_bytes) + len(stderr_bytes),
+        ),
+        stdout=AgentProcessStreamCaptureEvidence(
+            observed_bytes=len(stdout_bytes),
+            captured_bytes=len(stdout_bytes),
+            observed_sha256=hashlib.sha256(stdout_bytes).hexdigest(),
+            truncated=streams_truncated,
+        ),
+        stderr=AgentProcessStreamCaptureEvidence(
+            observed_bytes=len(stderr_bytes),
+            captured_bytes=len(stderr_bytes),
+            observed_sha256=hashlib.sha256(stderr_bytes).hexdigest(),
+            truncated=streams_truncated,
+        ),
+        output_limit_exceeded=False,
+        termination_requested=termination_requested,
+        process_reaped=process_reaped,
+        streams_drained=streams_drained,
+        process_group_quiescent=process_group_quiescent,
+    )
+
+
 def _timeout_stream_text(value: str | bytes | None) -> str:
     if value is None:
         return ""
@@ -131,20 +487,36 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         evaluator_image: str,
         evaluator: Evaluator,
         command_runner: CommandRunner = _subprocess_runner,
+        agent_process_runner: AgentProcessRunner = _bounded_agent_process_runner,
+        agent_process_output_limit_bytes: int = _DEFAULT_AGENT_PROCESS_OUTPUT_LIMIT_BYTES,
         monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not agent_image or not evaluator_image:
             raise ValueError("Docker image names must not be empty")
+        if (
+            type(agent_process_output_limit_bytes) is not int
+            or agent_process_output_limit_bytes <= 0
+        ):
+            raise ValueError("agent_process_output_limit_bytes must be a positive int")
         self._agent_image = agent_image
         self._evaluator_image = evaluator_image
         self._evaluator = evaluator
         self._run_command = command_runner
+        self._run_agent_process = agent_process_runner
+        self._agent_process_output_limit_bytes = agent_process_output_limit_bytes
         self._monotonic_clock = monotonic_clock
 
     def open_coding_task_environment(
         self, request: OpenCodingTaskEnvironmentRequest
     ) -> CodingTaskEnvironment:
         candidate_source = request.candidate_source.resolve()
+        try:
+            _require_docker_bind_source(candidate_source, label="candidate")
+        except ValueError as error:
+            raise CodingTaskEnvironmentOpenError(
+                str(error),
+                resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+            ) from error
         if not candidate_source.is_dir():
             raise CodingTaskEnvironmentOpenError(
                 "candidate source must be an existing directory",
@@ -153,6 +525,13 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         visible_guard_root = None
         if request.visible_guard_root is not None:
             visible_guard_root = request.visible_guard_root.resolve()
+            try:
+                _require_docker_bind_source(visible_guard_root, label="visible guard")
+            except ValueError as error:
+                raise CodingTaskEnvironmentOpenError(
+                    str(error),
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                ) from error
             if not visible_guard_root.is_dir():
                 raise CodingTaskEnvironmentOpenError(
                     "visible guard root must be an existing directory",
@@ -162,12 +541,26 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             request.memory_mount_bindings,
             candidate_source=candidate_source,
         )
+        try:
+            bind_source_seals = _capture_docker_bind_source_seals(
+                candidate_source=candidate_source,
+                visible_guard_root=visible_guard_root,
+                memory_mount_bindings=memory_mount_bindings,
+            )
+        except OSError as error:
+            raise CodingTaskEnvironmentOpenError(
+                "bind source identity validation failed",
+                resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+            ) from error
         return _DockerCodingTaskEnvironment(
             candidate_source=candidate_source,
             visible_guard_root=visible_guard_root,
             memory_mount_bindings=memory_mount_bindings,
+            bind_source_seals=bind_source_seals,
             image=self._agent_image,
             command_runner=self._run_command,
+            agent_process_runner=self._run_agent_process,
+            agent_process_output_limit_bytes=self._agent_process_output_limit_bytes,
             monotonic_clock=self._monotonic_clock,
             task_position=request.task_position,
             policy_resolution_id=request.policy_resolution_id,
@@ -182,30 +575,75 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
     ) -> tuple[HarnessMemoryMountBinding, ...]:
         resolved: list[HarnessMemoryMountBinding] = []
         for binding in bindings:
+            lexical_source = Path(os.path.abspath(binding.host_source))
             try:
-                if binding.host_source.is_symlink():
+                lexical_metadata = lexical_source.lstat()
+                if stat.S_ISLNK(lexical_metadata.st_mode):
                     raise OSError("symbolic-link sources are not allowed")
-                source = binding.host_source.resolve(strict=True)
+                if not (
+                    stat.S_ISREG(lexical_metadata.st_mode) or stat.S_ISDIR(lexical_metadata.st_mode)
+                ):
+                    raise OSError("source is not a regular file or directory")
+                source = lexical_source.resolve(strict=True)
+                resolved_metadata = source.lstat()
+                if (
+                    resolved_metadata.st_dev != lexical_metadata.st_dev
+                    or resolved_metadata.st_ino != lexical_metadata.st_ino
+                    or stat.S_IFMT(resolved_metadata.st_mode)
+                    != stat.S_IFMT(lexical_metadata.st_mode)
+                ):
+                    raise OSError("source identity changed while resolving")
             except OSError as error:
                 raise CodingTaskEnvironmentOpenError(
                     "memory mount source must be an existing real file or directory",
                     resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
                 ) from error
-            if "," in str(source) or not (source.is_file() or source.is_dir()):
+            if "," in str(source):
                 raise CodingTaskEnvironmentOpenError(
                     "memory mount source must be an existing real file or directory",
                     resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
                 )
+            if binding.source_file_seal is not None:
+                try:
+                    _verify_sealed_regular_file(
+                        lexical_source,
+                        lexical_metadata,
+                        binding.source_file_seal,
+                    )
+                except OSError as error:
+                    raise CodingTaskEnvironmentOpenError(
+                        "memory mount source seal validation failed",
+                        resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                    ) from error
             if source.is_relative_to(candidate_source) or candidate_source.is_relative_to(source):
                 raise CodingTaskEnvironmentOpenError(
                     "memory mount source must be isolated from the candidate workspace",
                     resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
                 )
+            if binding.path_policy is not None:
+                try:
+                    _validate_memory_state_policy_sources(
+                        source,
+                        binding.path_policy,
+                    )
+                    verify_memory_state_package_seals(
+                        source,
+                        binding.package_managed_seals,
+                    )
+                except (MemoryStateStoreError, OSError) as error:
+                    raise CodingTaskEnvironmentOpenError(
+                        "memory state path policy validation failed",
+                        resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                    ) from error
             resolved.append(
                 HarnessMemoryMountBinding(
                     host_source=source,
-                    workspace_relative_target=binding.workspace_relative_target,
+                    relative_target=binding.relative_target,
                     writable=binding.writable,
+                    mount_target=binding.mount_target,
+                    path_policy=binding.path_policy,
+                    package_managed_seals=binding.package_managed_seals,
+                    source_file_seal=binding.source_file_seal,
                 )
             )
         return tuple(resolved)
@@ -254,12 +692,30 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         infrastructure_reason: str | None = None
         containers_removed = True
         try:
+            try:
+                _require_docker_bind_source(candidate, label="candidate")
+            except ValueError as error:
+                raise DockerExecutionError(str(error)) from error
             if not candidate.is_dir():
                 raise DockerExecutionError("candidate snapshot must be an existing directory")
+            candidate_python_root = candidate.joinpath(
+                *request.candidate_python_path.parts
+            ).resolve()
+            if (
+                not candidate_python_root.is_relative_to(candidate)
+                or not candidate_python_root.is_dir()
+            ):
+                raise DockerExecutionError(
+                    "candidate_python_path must name a directory inside the candidate snapshot"
+                )
             if not scenario_root.is_dir():
                 raise DockerExecutionError("scenario bundle must be an existing directory")
             with tempfile.TemporaryDirectory(prefix="agent-memory-lab-guards-") as overlay_raw:
                 overlay = Path(overlay_raw)
+                try:
+                    _require_docker_bind_source(overlay, label="authoritative guard")
+                except ValueError as error:
+                    raise DockerExecutionError(str(error)) from error
                 self._materialize_verified_guards(scenario_root, guards.values(), overlay)
                 for index, invocation in enumerate(invocations):
                     if phase_tracker.remaining_seconds() <= 0:
@@ -282,6 +738,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                     )
                     observation, detail, removed, failure, evidence = self._run_guard_invocation(
                         candidate=candidate,
+                        candidate_python_path=request.candidate_python_path,
                         guard_overlay=overlay,
                         guard=guards[invocation.guard_id],
                         invocation_id=invocation.invocation_id,
@@ -392,14 +849,23 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         overlay: Path,
     ) -> None:
         for guard in guards:
-            source = (scenario_root / Path(*guard.source_path.parts)).resolve()
-            if not source.is_relative_to(scenario_root) or not source.is_file():
+            source = scenario_root / Path(*guard.source_path.parts)
+            try:
+                source_metadata = source.lstat()
+                resolved_source = source.resolve(strict=True)
+            except OSError as error:
+                raise GuardAssetDivergence(
+                    f"authoritative guard source is unavailable: {guard.guard_id}"
+                ) from error
+            if (
+                stat.S_ISLNK(source_metadata.st_mode)
+                or not stat.S_ISREG(source_metadata.st_mode)
+                or resolved_source != source
+                or not source.is_relative_to(scenario_root)
+            ):
                 raise GuardAssetDivergence(
                     f"authoritative guard source is unavailable: {guard.guard_id}"
                 )
-            actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-            if not hmac.compare_digest(actual_hash, guard.content_sha256):
-                raise GuardAssetDivergence(f"authoritative guard hash changed: {guard.guard_id}")
             required_mount_root = PurePosixPath("/authoritative") / guard.visibility.value
             if not guard.evaluator_mount_path.is_relative_to(required_mount_root):
                 raise GuardAssetDivergence(
@@ -408,13 +874,19 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             relative_mount = guard.evaluator_mount_path.relative_to("/")
             target = overlay / Path(*relative_mount.relative_to("authoritative").parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-            target.chmod(0o444)
+            _copy_verified_guard_from_open_descriptor(
+                source=source,
+                source_metadata=source_metadata,
+                target=target,
+                guard_id=guard.guard_id,
+                expected_sha256=guard.content_sha256,
+            )
 
     def _run_guard_invocation(
         self,
         *,
         candidate: Path,
+        candidate_python_path: PurePosixPath,
         guard_overlay: Path,
         guard: AuthoritativeGuardDescriptor,
         invocation_id: str,
@@ -422,7 +894,13 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         invocation_timeout: float,
         phase_deadline: float,
         removal_timeout: float,
-    ) -> tuple[TestObservation, PrivateTestDetail, bool, str | None, LifecyclePhaseEvidence,]:
+    ) -> tuple[
+        TestObservation,
+        PrivateTestDetail,
+        bool,
+        str | None,
+        LifecyclePhaseEvidence,
+    ]:
         container_id: str | None = None
         uncertain_container_name: str | None = None
         uncertain_cleanup_deadline: float | None = None
@@ -434,6 +912,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 created = self._run_command(
                     self._evaluator_create_command(
                         candidate,
+                        candidate_python_path,
                         guard_overlay,
                         guard,
                         container_name=container_name,
@@ -465,11 +944,13 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 if parent_deadline_is_tighter:
                     raise _InvocationDeadlineExpired(
                         "evaluation phase deadline expired during invocation"
-                    )
+                    ) from None
                 if not self._container_is_still_running(
                     container_id, phase_deadline=phase_deadline
                 ):
-                    raise _InvocationInfrastructureFailure("evaluator wait control plane timed out")
+                    raise _InvocationInfrastructureFailure(
+                        "evaluator wait control plane timed out"
+                    ) from None
                 invocation_result = (
                     TestObservation(
                         invocation_id,
@@ -611,11 +1092,18 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
     def _evaluator_create_command(
         self,
         candidate: Path,
+        candidate_python_path: PurePosixPath,
         guard_overlay: Path,
         guard: AuthoritativeGuardDescriptor,
         *,
         container_name: str,
     ) -> tuple[str, ...]:
+        try:
+            _require_docker_bind_source(candidate, label="candidate")
+            _require_docker_bind_source(guard_overlay, label="authoritative guard")
+        except ValueError as error:
+            raise DockerExecutionError(str(error)) from error
+        python_path = PurePosixPath("/workspace").joinpath(*candidate_python_path.parts)
         return (
             "docker",
             "create",
@@ -646,7 +1134,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             "--workdir",
             "/workspace",
             "--env",
-            "PYTHONPATH=/workspace",
+            f"PYTHONPATH={python_path}",
             "--env",
             "PYTHONDONTWRITEBYTECODE=1",
             "--env",
@@ -755,12 +1243,18 @@ class _DockerProcessTransport(AgentProcessTransport):
         container_id: str,
         deadline_monotonic: float,
         command_runner: CommandRunner,
+        agent_process_runner: AgentProcessRunner,
+        agent_process_output_limit_bytes: int,
+        process_termination_timeout_seconds: float,
         monotonic_clock: Callable[[], float],
         deadline_error: type[ExecutionEnvironmentError],
     ) -> None:
         self._container_id = container_id
         self._deadline_monotonic = deadline_monotonic
         self._run_command = command_runner
+        self._run_agent_process = agent_process_runner
+        self._agent_process_output_limit_bytes = agent_process_output_limit_bytes
+        self._process_termination_timeout_seconds = process_termination_timeout_seconds
         self._monotonic_clock = monotonic_clock
         self._deadline_error = deadline_error
         self._condition = threading.Condition()
@@ -770,6 +1264,8 @@ class _DockerProcessTransport(AgentProcessTransport):
         self._request_sequence = 0
         self._process_transcript: list[AgentProcessTranscriptEntry] = []
         self._segments_sealed = False
+        self._sealed_streams_drained = False
+        self._sealed_process_groups_quiescent = False
 
     @property
     def deadline_monotonic(self) -> float:
@@ -790,34 +1286,81 @@ class _DockerProcessTransport(AgentProcessTransport):
         for name, value in request.environment:
             command.extend(("--env", f"{name}={value}"))
         command.extend((self._container_id, *request.arguments))
-        result: subprocess.CompletedProcess[str] | None = None
+        result: BoundedSubprocessResult | None = None
         partial_stdout = ""
         partial_stderr = ""
+        output_evidence: AgentProcessOutputEvidence | None = None
         error_kind: str | None = None
         request_active = False
         sequence_number = 0
         started_monotonic = 0.0
         try:
-            with _block_deadline_signal():
-                with self._condition:
-                    if self._grant_state is not AttemptGrantState.ACTIVE:
-                        raise DockerExecutionError(
-                            "execution lease is revoking and rejects new requests"
-                        )
-                    started_monotonic = self._monotonic_clock()
-                    remaining = self._deadline_monotonic - started_monotonic
-                    if remaining <= 0:
-                        raise self._deadline_error("process phase deadline expired")
-                    self._active_request_count += 1
-                    self._request_sequence += 1
-                    sequence_number = self._request_sequence
-                    request_active = True
-            result = self._run_command(tuple(command), remaining)
+            with _block_deadline_signal(), self._condition:
+                if self._grant_state is not AttemptGrantState.ACTIVE:
+                    raise DockerExecutionError(
+                        "execution lease is revoking and rejects new requests"
+                    )
+                started_monotonic = self._monotonic_clock()
+                remaining = self._deadline_monotonic - started_monotonic
+                if remaining <= 0:
+                    raise self._deadline_error("process phase deadline expired")
+                self._active_request_count += 1
+                self._request_sequence += 1
+                sequence_number = self._request_sequence
+                request_active = True
+            result = self._run_agent_process(
+                tuple(command),
+                remaining,
+                self._agent_process_output_limit_bytes,
+                self._process_termination_timeout_seconds,
+            )
+            output_evidence = result.output_evidence
+            if not output_evidence.lifecycle_proven:
+                partial_stdout = result.stdout
+                partial_stderr = result.stderr
+                result = None
+                raise BoundedSubprocessEvidenceUnproven(
+                    stdout=partial_stdout,
+                    stderr=partial_stderr,
+                    output_evidence=output_evidence,
+                )
+        except BoundedSubprocessEvidenceUnproven as error:
+            partial_stdout = error.stdout
+            partial_stderr = error.stderr
+            output_evidence = error.output_evidence
+            error_kind = "lifecycle_unproven"
+            raise DockerExecutionError(
+                "Agent process lifecycle evidence is not proven",
+                evidence_integrity=False,
+            ) from error
+        except BoundedSubprocessOutputLimitExceeded as error:
+            partial_stdout = error.stdout
+            partial_stderr = error.stderr
+            output_evidence = error.output_evidence
+            error_kind = "output_limit"
+            raise AgentProcessOutputLimitExceeded(
+                "process exceeded its bounded output quota",
+                partial_stdout=partial_stdout,
+                partial_stderr=partial_stderr,
+                output_evidence=output_evidence,
+            ) from error
         except subprocess.TimeoutExpired as error:
             partial_stdout = _timeout_stream_text(error.stdout)
             partial_stderr = _timeout_stream_text(error.stderr)[
                 : AgentProcessDeadlineExceeded.max_partial_stream_characters
             ]
+            output_evidence = getattr(error, "output_evidence", None)
+            if output_evidence is None:
+                output_evidence = _captured_text_output_evidence(
+                    stdout=partial_stdout,
+                    stderr=partial_stderr,
+                    output_limit_bytes=self._agent_process_output_limit_bytes,
+                    streams_truncated=True,
+                    termination_requested=True,
+                    process_reaped=False,
+                    streams_drained=False,
+                    process_group_quiescent=False,
+                )
             error_kind = "deadline"
             if self._deadline_error is AgentPhaseDeadlineExceeded:
                 process_deadline = AgentProcessDeadlineExceeded(
@@ -849,6 +1392,7 @@ class _DockerProcessTransport(AgentProcessTransport):
                         exit_code=None if result is None else result.returncode,
                         stdout=partial_stdout if result is None else result.stdout,
                         stderr=partial_stderr if result is None else result.stderr,
+                        output_evidence=output_evidence,
                         error_kind=error_kind,
                     )
                     with self._condition:
@@ -883,6 +1427,21 @@ class _DockerProcessTransport(AgentProcessTransport):
                 raise DockerExecutionError("evidence can only seal while the grant is revoking")
             if self._active_request_count:
                 raise DockerExecutionError("cannot seal lease with active requests")
+            output_evidence = tuple(entry.output_evidence for entry in self._process_transcript)
+            if any(
+                evidence is None or not evidence.lifecycle_proven for evidence in output_evidence
+            ):
+                raise DockerExecutionError(
+                    "Agent process lifecycle evidence is not proven",
+                    evidence_integrity=False,
+                )
+            self._sealed_streams_drained = all(
+                evidence is not None and evidence.streams_drained for evidence in output_evidence
+            )
+            self._sealed_process_groups_quiescent = all(
+                evidence is not None and evidence.process_group_quiescent
+                for evidence in output_evidence
+            )
             self._segments_sealed = True
 
     def mark_revoked(self) -> None:
@@ -898,6 +1457,8 @@ class _DockerProcessTransport(AgentProcessTransport):
         tuple[AttemptGrantState, ...],
         tuple[AgentProcessTranscriptEntry, ...],
         AgentPhaseUsageEvidence,
+        bool,
+        bool,
     ]:
         with self._condition:
             if self._grant_state is not AttemptGrantState.REVOKED or not self._segments_sealed:
@@ -906,6 +1467,8 @@ class _DockerProcessTransport(AgentProcessTransport):
                 tuple(self._grant_state_transitions),
                 tuple(sorted(self._process_transcript, key=lambda entry: entry.sequence_number)),
                 AgentPhaseUsageEvidence(),
+                self._sealed_streams_drained,
+                self._sealed_process_groups_quiescent,
             )
 
 
@@ -918,6 +1481,8 @@ class _DockerAgentPhaseLease(_DockerProcessTransport, AgentPhaseLease):
         timeout_seconds: int,
         close_timeout_seconds: int,
         command_runner: CommandRunner,
+        agent_process_runner: AgentProcessRunner,
+        agent_process_output_limit_bytes: int,
         agent_started_monotonic: float,
         monotonic_clock: Callable[[], float],
     ) -> None:
@@ -925,6 +1490,9 @@ class _DockerAgentPhaseLease(_DockerProcessTransport, AgentPhaseLease):
             container_id=container_id,
             deadline_monotonic=agent_started_monotonic + timeout_seconds,
             command_runner=command_runner,
+            agent_process_runner=agent_process_runner,
+            agent_process_output_limit_bytes=agent_process_output_limit_bytes,
+            process_termination_timeout_seconds=float(close_timeout_seconds),
             monotonic_clock=monotonic_clock,
             deadline_error=AgentPhaseDeadlineExceeded,
         )
@@ -952,14 +1520,20 @@ class _DockerAgentPhaseLease(_DockerProcessTransport, AgentPhaseLease):
     ) -> None:
         if self._evidence is not None:
             raise DockerExecutionError("Agent phase evidence is already sealed")
-        transitions, transcript, usage = self.sealed_transport_evidence()
+        (
+            transitions,
+            transcript,
+            usage,
+            streams_drained,
+            process_groups_quiescent,
+        ) = self.sealed_transport_evidence()
         self._evidence = AgentPhaseEvidence(
             attempt_id=self._attempt_id,
             grant_id=f"{self._attempt_id}:grant",
             evidence_segment_id=f"{self._attempt_id}:evidence",
             grant_state=AttemptGrantState.REVOKED,
             evidence_segment_sealed=True,
-            environment_quiescent=True,
+            environment_quiescent=process_groups_quiescent,
             active_request_count_at_seal=self.active_request_count,
             exit_reason=exit_reason,
             resolved_agent_phase_timeout_seconds=self._agent_timeout_seconds,
@@ -975,7 +1549,7 @@ class _DockerAgentPhaseLease(_DockerProcessTransport, AgentPhaseLease):
             model_usage=usage,
             transcript_segment_sealed=True,
             usage_segment_sealed=True,
-            streams_drained=True,
+            streams_drained=streams_drained,
             gateway_active_request_count_at_seal=0,
         )
 
@@ -1082,6 +1656,25 @@ class _AgentPhaseCloseController:
         self._request_close(exit_reason=exit_reason, agent_ended_monotonic=agent_ended)
         self._stop_watchdog()
         if self._close_error is not None:
+            if control_plane_error is not None:
+                close_error = self._close_error
+                evidence_integrity = (
+                    close_error.evidence_integrity
+                    if isinstance(close_error, ExecutionEnvironmentError)
+                    else False
+                )
+                lifecycle_evidence = (
+                    close_error.lifecycle_evidence
+                    if isinstance(close_error, ExecutionEnvironmentError)
+                    else ()
+                )
+                raise DockerExecutionError(
+                    str(control_plane_error),
+                    evidence_integrity=(
+                        control_plane_error.evidence_integrity and evidence_integrity
+                    ),
+                    lifecycle_evidence=lifecycle_evidence,
+                ) from close_error
             raise self._close_error
         if control_plane_error is not None:
             raise control_plane_error.with_traceback(control_plane_error.__traceback__)
@@ -1201,8 +1794,11 @@ while True:
         candidate_source: Path,
         visible_guard_root: Path | None,
         memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...],
+        bind_source_seals: tuple[_DockerBindSourceSeal, ...],
         image: str,
         command_runner: CommandRunner,
+        agent_process_runner: AgentProcessRunner,
+        agent_process_output_limit_bytes: int,
         monotonic_clock: Callable[[], float],
         task_position: int,
         policy_resolution_id: str,
@@ -1211,8 +1807,11 @@ while True:
         self._candidate_source = candidate_source
         self._visible_guard_root = visible_guard_root
         self._memory_mount_bindings = memory_mount_bindings
+        self._bind_source_seals = bind_source_seals
         self._image = image
         self._run_command = command_runner
+        self._run_agent_process = agent_process_runner
+        self._agent_process_output_limit_bytes = agent_process_output_limit_bytes
         self._monotonic_clock = monotonic_clock
         self._task_position = task_position
         self._policy_resolution_id = policy_resolution_id
@@ -1258,6 +1857,8 @@ while True:
             timeout_seconds=resolved_agent_timeout,
             close_timeout_seconds=resolved_close_timeout,
             command_runner=self._run_command,
+            agent_process_runner=self._run_agent_process,
+            agent_process_output_limit_bytes=self._agent_process_output_limit_bytes,
             agent_started_monotonic=agent_started,
             monotonic_clock=self._monotonic_clock,
         )
@@ -1382,7 +1983,9 @@ while True:
             close_result = self._force_close_after_barrier_failure()
             raise DockerExecutionError(
                 str(error),
-                evidence_integrity=close_result.close_evidence.evidence_integrity,
+                evidence_integrity=(
+                    error.evidence_integrity and close_result.close_evidence.evidence_integrity
+                ),
                 lifecycle_evidence=(
                     close_result.phase_evidence,
                     *error.lifecycle_evidence,
@@ -1463,6 +2066,9 @@ while True:
             container_id=container_id,
             deadline_monotonic=finalization_deadline,
             command_runner=self._run_command,
+            agent_process_runner=self._run_agent_process,
+            agent_process_output_limit_bytes=self._agent_process_output_limit_bytes,
+            process_termination_timeout_seconds=self._environment_close_timeout,
             monotonic_clock=self._monotonic_clock,
             deadline_error=_FinalizationPhaseDeadlineExceeded,
             quiesce_callback=quiesce_before_final_observation,
@@ -1528,11 +2134,22 @@ while True:
             failure_message = (
                 "timed-out finalization retained active finalization requests"
                 if mechanism_timed_out and transport.active_request_count
-                else str(cleanup_error)
+                else (
+                    str(body_error)
+                    if isinstance(body_error, ExecutionEnvironmentError)
+                    else str(cleanup_error)
+                )
             )
             raise DockerExecutionError(
                 failure_message,
-                evidence_integrity=close_result.close_evidence.evidence_integrity,
+                evidence_integrity=(
+                    close_result.close_evidence.evidence_integrity
+                    and (
+                        body_error.evidence_integrity
+                        if isinstance(body_error, ExecutionEnvironmentError)
+                        else False
+                    )
+                ),
                 lifecycle_evidence=(evidence, close_result.phase_evidence),
             ) from cleanup_error
 
@@ -1640,16 +2257,23 @@ while True:
         initial_environment: bool = False,
     ) -> str:
         container_name = f"agent-memory-lab-{uuid.uuid4().hex}"
+        try:
+            _require_docker_bind_source(self._candidate_source, label="candidate")
+            if self._visible_guard_root is not None:
+                _require_docker_bind_source(
+                    self._visible_guard_root,
+                    label="visible guard",
+                )
+        except ValueError as error:
+            raise DockerExecutionError(str(error)) from error
         mount = f"type=bind,src={self._candidate_source},dst=/workspace"
         if candidate_read_only:
             mount = f"{mount},readonly"
         memory_mount_arguments = tuple(
             argument
             for binding in self._memory_mount_bindings
-            for argument in (
-                "--mount",
-                self._render_memory_mount(binding),
-            )
+            for mount in self._render_memory_mounts(binding)
+            for argument in ("--mount", mount)
         )
         command = (
             "docker",
@@ -1699,6 +2323,18 @@ while True:
             "import time; time.sleep(86400)",
         )
         try:
+            self._verify_bind_source_seals()
+        except OSError as error:
+            if initial_environment:
+                raise CodingTaskEnvironmentOpenError(
+                    "bind source identity changed before container creation",
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                ) from error
+            raise DockerExecutionError(
+                "bind source identity changed before container creation",
+                evidence_integrity=False,
+            ) from error
+        try:
             created = self._run_command(
                 command,
                 self._container_operation_timeout(phase_deadline_monotonic),
@@ -1732,6 +2368,19 @@ while True:
                 )
             raise error
         container_id = container_name
+        try:
+            self._verify_bind_source_seals()
+        except OSError as error:
+            cleanup_result = self._require_failed_create_cleanup(
+                container_id,
+                cause=error,
+                initial_environment=initial_environment,
+            )
+            self._raise_container_creation_error(
+                "bind source identity changed while creating CodingTask container",
+                cause=error,
+                cleanup_result=cleanup_result,
+            )
         try:
             start_timeout = self._container_operation_timeout(phase_deadline_monotonic)
             started = self._run_command(
@@ -1778,15 +2427,47 @@ while True:
                     cleanup_result=cleanup_result,
                 )
             raise error
+        try:
+            self._verify_bind_source_seals()
+        except OSError as error:
+            cleanup_result = self._require_failed_create_cleanup(
+                container_id,
+                cause=error,
+                initial_environment=initial_environment,
+            )
+            self._raise_container_creation_error(
+                "bind source identity changed while starting CodingTask container",
+                cause=error,
+                cleanup_result=cleanup_result,
+            )
         return container_id
 
+    def _verify_bind_source_seals(self) -> None:
+        for source_seal in self._bind_source_seals:
+            source_seal.verify()
+
     @staticmethod
-    def _render_memory_mount(binding: HarnessMemoryMountBinding) -> str:
-        destination = PurePosixPath("/workspace") / binding.workspace_relative_target
+    def _render_memory_mounts(
+        binding: HarnessMemoryMountBinding,
+    ) -> tuple[str, ...]:
+        namespace_root = (
+            PurePosixPath("/workspace")
+            if binding.mount_target is MemoryMountTarget.WORKSPACE
+            else PurePosixPath("/home/agent")
+        )
+        destination = namespace_root / binding.relative_target
         mount = f"type=bind,src={binding.host_source},dst={destination}"
-        if not binding.writable:
-            mount = f"{mount},readonly"
-        return mount
+        if binding.path_policy is None:
+            if not binding.writable:
+                mount = f"{mount},readonly"
+            return (mount,)
+        mount = f"{mount},readonly"
+        writable_mounts = tuple(
+            f"type=bind,src={binding.host_source.joinpath(*path.parts)},"
+            f"dst={destination / path}"
+            for path in binding.path_policy.writable_paths
+        )
+        return (mount, *writable_mounts)
 
     def _require_failed_create_cleanup(
         self,

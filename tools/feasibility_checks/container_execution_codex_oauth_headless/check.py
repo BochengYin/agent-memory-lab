@@ -36,20 +36,13 @@ from tools.feasibility_checks._support.sanitized_provider_process import (
     run_sanitized_provider_process,
 )
 
-PINNED_IMAGE = (
-    "agent-memory-lab-provider-cli-feasibility:"
-    "claude-2.1.185-codex-0.144.1"
-)
-PINNED_IMAGE_CONTENT_ID = (
-    "sha256:adf29c30330b63f339bef1fa034e94b3fc27cd5b370c13108e796ba85dca2edc"
-)
+PINNED_IMAGE = "agent-memory-lab-provider-cli-feasibility:" "claude-2.1.185-codex-0.144.1"
+PINNED_IMAGE_CONTENT_ID = "sha256:adf29c30330b63f339bef1fa034e94b3fc27cd5b370c13108e796ba85dca2edc"
 PINNED_IMAGE_PLATFORM = "linux/arm64"
 PINNED_IMAGE_USER = "10001:10001"
 PINNED_CODEX_VERSION = "0.144.1"
 PINNED_DOCKER_EXECUTABLE = "/Applications/Docker.app/Contents/Resources/bin/docker"
-PINNED_DOCKER_SHA256 = (
-    "d47cb47a20588824b34d3cbce275a12d2095e9ce5cce14cb467899d7c788b0a1"
-)
+PINNED_DOCKER_SHA256 = "d47cb47a20588824b34d3cbce275a12d2095e9ce5cce14cb467899d7c788b0a1"
 PINNED_DOCKER_SIZE = 41_292_240
 MAXIMUM_TIMEOUT_SECONDS = 300.0
 CONTAINER_WATCHDOG_SECONDS = 900
@@ -142,9 +135,7 @@ class _CodexContainerTransport(AgentProcessTransport):
             ),
             environment_allowlist={},
             timeout_seconds=self._timeout_seconds,
-            parse_stdout=lambda output: _require_exact_codex_response(
-                output, expected_response
-            ),
+            parse_stdout=lambda output: _require_exact_codex_response(output, expected_response),
             credential_material=(self._credential_material,),
         )
         if not result.succeeded:
@@ -214,8 +205,7 @@ def _disable_sensitive_tools(arguments: tuple[str, ...]) -> tuple[str, ...]:
 
 def _parse_image_contract(output: str) -> bool:
     expected = (
-        f'{PINNED_IMAGE_CONTENT_ID} {PINNED_IMAGE_PLATFORM} '
-        f'{json.dumps(PINNED_IMAGE_USER)}'
+        f"{PINNED_IMAGE_CONTENT_ID} {PINNED_IMAGE_PLATFORM} " f"{json.dumps(PINNED_IMAGE_USER)}"
     )
     if output.strip() != expected:
         raise ValueError("image contract is invalid")
@@ -227,9 +217,7 @@ def _verify_pinned_docker_client() -> None:
     try:
         descriptor = os.open(
             PINNED_DOCKER_EXECUTABLE,
-            os.O_RDONLY
-            | getattr(os, "O_CLOEXEC", 0)
-            | getattr(os, "O_NOFOLLOW", 0),
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
         )
         before = os.fstat(descriptor)
         before_identity = (
@@ -427,11 +415,7 @@ def _remove_container(
             "ps",
             "--all",
             "--filter",
-            (
-                f"id={container_reference}"
-                if is_id
-                else f"name=^/{container_reference}$"
-            ),
+            (f"id={container_reference}" if is_id else f"name=^/{container_reference}$"),
             "--format",
             "{{.ID}}",
         ),
@@ -508,8 +492,7 @@ def run_check(
         or timeout_seconds > MAXIMUM_TIMEOUT_SECONDS
     ):
         raise ValueError(
-            f"timeout_seconds must be greater than zero and at most "
-            f"{MAXIMUM_TIMEOUT_SECONDS:g}"
+            f"timeout_seconds must be greater than zero and at most " f"{MAXIMUM_TIMEOUT_SECONDS:g}"
         )
     _verify_pinned_docker_client()
     docker_executable = PINNED_DOCKER_EXECUTABLE
@@ -520,10 +503,9 @@ def run_check(
     with open_credential_material(credential_source) as material:
         primary_error: BaseException | None = None
         try:
+
             def stream_access_token(destination: BinaryIO) -> None:
-                material.write_json_string_to(
-                    destination, ("tokens", "access_token")
-                )
+                material.write_json_string_to(destination, ("tokens", "access_token"))
                 destination.write(b"\n")
 
             freshness_required_seconds = max(1800, int(timeout_seconds * 3))
@@ -638,14 +620,12 @@ def run_check(
                 parser=lambda output: True,
                 material=material,
             )
-            isolated_auth_unchanged_after_status = (
-                _require_isolated_auth_unchanged(
-                    stage="isolated_auth_compare_after_status",
-                    docker_executable=docker_executable,
-                    container_name=container_name,
-                    timeout_seconds=timeout_seconds,
-                    material=material,
-                )
+            isolated_auth_unchanged_after_status = _require_isolated_auth_unchanged(
+                stage="isolated_auth_compare_after_status",
+                docker_executable=docker_executable,
+                container_name=container_name,
+                timeout_seconds=timeout_seconds,
+                material=material,
             )
 
             first_prompt = (
@@ -688,23 +668,19 @@ def run_check(
                     raise CodexOAuthCheckFailed(
                         f"provider_{transport.provider_failure_kind}"
                     ) from None
-                raise CodexOAuthCheckFailed(
-                    "provider_session_continuity_unproven"
-                ) from None
+                raise CodexOAuthCheckFailed("provider_session_continuity_unproven") from None
             summary = session.finalize(
                 FinalizeCodingTaskSessionRequest(
                     coding_task_id="codex-oauth-headless-continuation"
                 ),
                 transport,
             )
-            isolated_auth_unchanged_after_attempts = (
-                _require_isolated_auth_unchanged(
-                    stage="isolated_auth_compare_after_attempts",
-                    docker_executable=docker_executable,
-                    container_name=container_name,
-                    timeout_seconds=timeout_seconds,
-                    material=material,
-                )
+            isolated_auth_unchanged_after_attempts = _require_isolated_auth_unchanged(
+                stage="isolated_auth_compare_after_attempts",
+                docker_executable=docker_executable,
+                container_name=container_name,
+                timeout_seconds=timeout_seconds,
+                material=material,
             )
             if len(transport.requests) != 2:
                 raise CodexOAuthCheckFailed("provider_invocation_count_invalid")

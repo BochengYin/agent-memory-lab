@@ -22,8 +22,8 @@ class PublicFeedback:
     visible_failure_count: int
 
     def __post_init__(self) -> None:
-        if not self.source_attempt_id:
-            raise ValueError("source_attempt_id must not be empty")
+        if type(self.source_attempt_id) is not str or not self.source_attempt_id:
+            raise ValueError("source_attempt_id must be a non-empty string")
         if (
             isinstance(self.task_position, bool)
             or not isinstance(self.task_position, int)

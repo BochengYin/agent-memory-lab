@@ -10,7 +10,9 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 from agent_memory_lab.models.memory import (
+    DeterministicFileInitializer,
     MemoryStateMount,
+    MemoryStatePackageSeal,
     MemoryStateScope,
     MemoryStateScopeView,
     MemoryStateView,
@@ -34,9 +36,16 @@ class MemoryStateContentViolation(MemoryStateStoreError):
         )
 
 
+class MemoryStatePackageTampered(MemoryStateStoreError):
+    """Package-managed state no longer matches its deterministic initializer."""
+
+    def __init__(self, relative_path: PurePosixPath) -> None:
+        self.relative_path = relative_path
+        super().__init__(f"package-managed memory state changed at {relative_path}")
+
+
 class _Digest(Protocol):
-    def update(self, data: bytes, /) -> None:
-        ...
+    def update(self, data: bytes, /) -> None: ...
 
 
 _INITIALIZER_STAGING_ROOT = PurePosixPath(".initializer-staging")
@@ -95,6 +104,7 @@ class RunMemoryStateStore:
             is_empty = True
         if not is_empty or mount.initializer is None or not mount.initializer.files:
             self._mkdir_without_symlink_components(root)
+            self._materialize_writable_directories(scope, root)
             return root
 
         staging_root = self._initializer_staging_root(scope)
@@ -125,6 +135,7 @@ class RunMemoryStateStore:
                     "memory state initializer failed and its atomic publish could not roll back"
                 ) from rollback_error
             raise
+        self._materialize_writable_directories(scope, root)
         return root
 
     def build_view(self, scopes: tuple[MemoryStateScope, ...]) -> MemoryStateView:
@@ -146,6 +157,34 @@ class RunMemoryStateStore:
                 for scope in scopes
             )
         )
+
+    def verify_package_managed_paths(
+        self,
+        scope: MemoryStateScope,
+        mount: MemoryStateMount,
+    ) -> tuple[MemoryStatePackageSeal, ...]:
+        """Verify package-owned paths against initializer-derived exact seals."""
+
+        if mount.state_scope_id != scope.scope_id:
+            raise MemoryStateStoreError("mount state_scope_id must match the scope")
+        policy = scope.path_policy
+        if policy is None or not policy.package_managed_readonly_paths:
+            return ()
+        if mount.initializer is None:
+            raise MemoryStateStoreError(
+                "package-managed memory state requires a deterministic initializer"
+            )
+        root = self.scope_root(scope)
+        seals: list[MemoryStatePackageSeal] = []
+        for relative_path in policy.package_managed_readonly_paths:
+            expected = _hash_initialized_package_path(
+                mount.initializer,
+                relative_path,
+            )
+            seals.append(MemoryStatePackageSeal(relative_path, expected))
+        sealed_paths = tuple(seals)
+        verify_memory_state_package_seals(root, sealed_paths)
+        return sealed_paths
 
     def _register_scope(self, scope: MemoryStateScope) -> None:
         if not isinstance(scope, MemoryStateScope):
@@ -178,6 +217,24 @@ class RunMemoryStateStore:
             self._remove_real_directory_tree(staging_root)
         staging_root.mkdir()
         self._fsync_directory(staging_root.parent)
+
+    def _materialize_writable_directories(
+        self,
+        scope: MemoryStateScope,
+        scope_root: Path,
+    ) -> None:
+        policy = scope.path_policy
+        if policy is None:
+            return
+        for relative_path in sorted(
+            policy.writable_directories,
+            key=lambda path: (len(path.parts), os.fsencode(str(path))),
+        ):
+            directory = scope_root.joinpath(*relative_path.parts)
+            existed = os.path.lexists(directory)
+            self._mkdir_without_symlink_components(directory)
+            if not existed:
+                self._fsync_directory(directory.parent)
 
     def _rollback_initializer_publish(
         self,
@@ -269,6 +326,153 @@ def _hash_state_tree(root: Path) -> str:
     finally:
         os.close(descriptor)
     return digest.hexdigest()
+
+
+_PACKAGE_PATH_DIGEST_PREFIX = b"agent-memory-lab:package-managed-path:v1\0"
+
+
+def verify_memory_state_package_seals(
+    state_root: Path,
+    seals: tuple[MemoryStatePackageSeal, ...],
+) -> None:
+    """Fail closed unless every package-managed path matches its exact seal."""
+
+    if not isinstance(state_root, Path):
+        raise ValueError("state_root must be a Path")
+    if type(seals) is not tuple or any(type(seal) is not MemoryStatePackageSeal for seal in seals):
+        raise ValueError("seals must be a tuple of MemoryStatePackageSeal values")
+    for seal in seals:
+        try:
+            observed = _hash_package_managed_path(state_root, seal.relative_path)
+        except (MemoryStateStoreError, OSError) as error:
+            raise MemoryStatePackageTampered(seal.relative_path) from error
+        if observed != seal.content_sha256:
+            raise MemoryStatePackageTampered(seal.relative_path)
+
+
+def _hash_initialized_package_path(
+    initializer: DeterministicFileInitializer,
+    package_path: PurePosixPath,
+) -> str:
+    matching_file = next(
+        (file for file in initializer.files if file.relative_path == package_path),
+        None,
+    )
+    descendants = tuple(
+        file for file in initializer.files if package_path in file.relative_path.parents
+    )
+    digest = hashlib.sha256(_PACKAGE_PATH_DIGEST_PREFIX)
+    if matching_file is not None:
+        digest.update(b"F")
+        digest.update(hashlib.sha256(matching_file.content).digest())
+        return digest.hexdigest()
+    if not descendants:
+        raise MemoryStateStoreError(
+            "package-managed state path is not covered by the deterministic initializer"
+        )
+    tree: dict[str, object] = {}
+    for file in descendants:
+        relative = file.relative_path.relative_to(package_path)
+        directory = tree
+        for part in relative.parts[:-1]:
+            child = directory.setdefault(part, {})
+            if not isinstance(child, dict):
+                raise MemoryStateStoreError(
+                    "package-managed initializer contains conflicting paths"
+                )
+            directory = child
+        directory[relative.parts[-1]] = file.content
+    digest.update(b"D")
+    _update_initialized_tree_digest(digest, tree, PurePosixPath("."))
+    return digest.hexdigest()
+
+
+def _update_initialized_tree_digest(
+    digest: _Digest,
+    tree: dict[str, object],
+    relative_directory: PurePosixPath,
+) -> None:
+    for name in sorted(tree, key=os.fsencode):
+        relative_path = relative_directory / name
+        encoded_path = os.fsencode(str(relative_path))
+        digest.update(len(encoded_path).to_bytes(8, "big"))
+        digest.update(encoded_path)
+        value = tree[name]
+        if isinstance(value, bytes):
+            digest.update(b"F")
+            digest.update(hashlib.sha256(value).digest())
+            continue
+        if not isinstance(value, dict):
+            raise MemoryStateStoreError("package-managed initializer contains an unsupported value")
+        digest.update(b"D")
+        _update_initialized_tree_digest(digest, value, relative_path)
+
+
+def _hash_package_managed_path(
+    root: Path,
+    relative_path: PurePosixPath,
+) -> str:
+    parent_descriptor, name = _open_state_relative_parent(root, relative_path)
+    try:
+        metadata = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
+        digest = hashlib.sha256(_PACKAGE_PATH_DIGEST_PREFIX)
+        if stat.S_ISREG(metadata.st_mode):
+            digest.update(b"F")
+            digest.update(
+                _hash_verified_regular_file(
+                    parent_descriptor,
+                    name,
+                    expected=metadata,
+                )
+            )
+        elif stat.S_ISDIR(metadata.st_mode):
+            digest.update(b"D")
+            directory_descriptor = _open_verified_directory(
+                name,
+                expected=metadata,
+                dir_fd=parent_descriptor,
+            )
+            try:
+                _update_state_tree_digest(
+                    digest,
+                    directory_descriptor,
+                    PurePosixPath("."),
+                )
+            finally:
+                os.close(directory_descriptor)
+        else:
+            raise MemoryStateStoreError(
+                "package-managed state path must be a regular file or directory"
+            )
+        return digest.hexdigest()
+    finally:
+        os.close(parent_descriptor)
+
+
+def _open_state_relative_parent(
+    root: Path,
+    relative_path: PurePosixPath,
+) -> tuple[int, str]:
+    root_metadata = os.stat(root, follow_symlinks=False)
+    descriptor = _open_verified_directory(root, expected=root_metadata)
+    try:
+        for part in relative_path.parts[:-1]:
+            metadata = os.stat(part, dir_fd=descriptor, follow_symlinks=False)
+            if not stat.S_ISDIR(metadata.st_mode):
+                raise MemoryStateStoreError(
+                    "package-managed state path contains a non-directory component"
+                )
+            child_descriptor = _open_verified_directory(
+                part,
+                expected=metadata,
+                dir_fd=descriptor,
+            )
+            os.close(descriptor)
+            descriptor = child_descriptor
+        return descriptor, relative_path.parts[-1]
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def _update_state_tree_digest(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import stat
@@ -30,9 +31,11 @@ from agent_memory_lab.models.memory import (
     MemoryAuditPolicy,
     MemoryCleanupAttribution,
     MemoryCleanupStatus,
+    MemoryMountTarget,
     MemorySetupPlan,
     MemorySetupStatus,
     MemoryStateMount,
+    MemoryStatePathPolicy,
     MemoryStateScope,
     WorkspaceOverlay,
 )
@@ -116,6 +119,32 @@ def _overlay_plan(*, coding_task_id: str = "task-1") -> MemorySetupPlan:
     )
 
 
+def _two_file_overlay_plan() -> MemorySetupPlan:
+    return MemorySetupPlan(
+        mechanism_id="seeded-readonly",
+        coding_task_id="task-1",
+        contributions=(
+            WorkspaceOverlay(
+                contribution_id="public-seed",
+                owner="seeded-readonly@v1",
+                files=(
+                    DeterministicFile(
+                        PurePosixPath(".agent-memory/public/index.md"),
+                        b"# Public seed\n",
+                    ),
+                    DeterministicFile(
+                        PurePosixPath(".agent-memory/public/policy.md"),
+                        b"# Policy\n",
+                    ),
+                ),
+            ),
+        ),
+        state_scopes=(),
+        required_agent_capabilities=frozenset(),
+        audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+    )
+
+
 def _state_scope(*, writable: bool = True) -> MemoryStateScope:
     return MemoryStateScope(
         scope_id="repo-memory",
@@ -129,7 +158,13 @@ def _mount_plan(
     coding_task_id: str,
     scope: MemoryStateScope,
     initial_content: bytes,
+    mount_target: MemoryMountTarget = MemoryMountTarget.WORKSPACE,
 ) -> MemorySetupPlan:
+    mount_path = (
+        PurePosixPath(".memory/repo")
+        if mount_target is MemoryMountTarget.WORKSPACE
+        else PurePosixPath("memory/repo")
+    )
     return MemorySetupPlan(
         mechanism_id="synthetic-state",
         coding_task_id=coding_task_id,
@@ -138,7 +173,7 @@ def _mount_plan(
                 contribution_id="repo-memory-mount",
                 owner="synthetic-state@v1",
                 state_scope_id=scope.scope_id,
-                mount_path=PurePosixPath(".memory/repo"),
+                mount_path=mount_path,
                 initializer=DeterministicFileInitializer(
                     files=(
                         DeterministicFile(
@@ -147,6 +182,7 @@ def _mount_plan(
                         ),
                     )
                 ),
+                mount_target=mount_target,
             ),
         ),
         state_scopes=(scope,),
@@ -362,9 +398,7 @@ def test_recovered_applied_overlay_rejects_a_readonly_permission_downgrade(
     assert setup.entries[0].applied_sequence_number is not None
     mount_point = context.candidate_source / ".agent-memory/public/index.md"
     mount_point.chmod(0o400)
-    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
-        tmp_path / "setup.jsonl"
-    )
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(tmp_path / "setup.jsonl")
 
     with pytest.raises(
         WorkspaceProtocolDivergence,
@@ -403,9 +437,7 @@ def test_recovered_applied_overlay_classifies_a_changed_target_type_as_protocol_
     else:
         mount_point.mkdir()
         mount_point.chmod(0o444)
-    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
-        tmp_path / "setup.jsonl"
-    )
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(tmp_path / "setup.jsonl")
 
     try:
         with pytest.raises(
@@ -625,6 +657,88 @@ def test_recovered_prepared_overlay_removes_a_partial_staging_write(
     assert recovered_workspace.unresolved_task_surface_ids == ()
 
 
+def test_recovered_applied_overlay_refuses_one_missing_reserved_placeholder(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    context = _context(tmp_path, scenario=scenario)
+    manager = create_filesystem_memory_setup_manager()
+    journal_path = tmp_path / "applied-two-file-overlay.jsonl"
+    setup = manager.materialize(
+        _two_file_overlay_plan(),
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    bindings = {
+        binding.workspace_relative_target: binding
+        for binding in context.resolved_workspace_bindings
+    }
+    missing_target = PurePosixPath(".agent-memory/public/policy.md")
+    context.candidate_source.joinpath(*missing_target.parts).unlink()
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+    )
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    retained_target = PurePosixPath(".agent-memory/public/index.md")
+    assert recovered_context.candidate_source.joinpath(*retained_target.parts).exists()
+    assert all(binding.source_path.exists() for binding in bindings.values())
+
+
+def test_applied_overlay_refuses_one_missing_staging_file_before_mutation(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    manager = create_filesystem_memory_setup_manager()
+    setup = manager.materialize(
+        _two_file_overlay_plan(),
+        journal_path=tmp_path / "missing-overlay-staging.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    bindings = {
+        binding.workspace_relative_target: binding
+        for binding in context.resolved_workspace_bindings
+    }
+    missing_target = PurePosixPath(".agent-memory/public/policy.md")
+    bindings[missing_target].source_path.unlink()
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert all(context.candidate_source.joinpath(*target.parts).exists() for target in bindings)
+    retained_target = PurePosixPath(".agent-memory/public/index.md")
+    assert bindings[retained_target].source_path.exists()
+
+
 def test_workspace_overlay_refuses_to_remove_tampered_content(tmp_path: Path) -> None:
     context = _context(tmp_path)
     manager = create_filesystem_memory_setup_manager()
@@ -686,16 +800,12 @@ def test_workspace_overlay_cleanup_allows_only_declared_sibling_roots(
             WorkspaceOverlay(
                 contribution_id="first-overlay",
                 owner="two-overlays@v1",
-                files=(
-                    DeterministicFile(PurePosixPath(".memory/first.md"), b"first\n"),
-                ),
+                files=(DeterministicFile(PurePosixPath(".memory/first.md"), b"first\n"),),
             ),
             WorkspaceOverlay(
                 contribution_id="second-overlay",
                 owner="two-overlays@v1",
-                files=(
-                    DeterministicFile(PurePosixPath(".memory/second.md"), b"second\n"),
-                ),
+                files=(DeterministicFile(PurePosixPath(".memory/second.md"), b"second\n"),),
             ),
         ),
         state_scopes=(),
@@ -901,7 +1011,7 @@ def test_memory_state_mount_preserves_run_state_across_two_task_bindings(tmp_pat
 
     (first_binding,) = first_context.resolved_mount_bindings
     first_mount_point = first_context.candidate_source / ".memory/repo"
-    assert first_binding.workspace_relative_target == PurePosixPath(".memory/repo")
+    assert first_binding.relative_target == PurePosixPath(".memory/repo")
     assert first_binding.writable is True
     assert (first_binding.source_root / "index.md").read_bytes() == b"starter\n"
     assert first_context.candidate_source not in first_binding.source_root.parents
@@ -945,6 +1055,163 @@ def test_memory_state_mount_preserves_run_state_across_two_task_bindings(tmp_pat
         removal_context=second_context,
         cleanup_phase_evidence_id="task-2:cleanup",
     )
+
+
+def test_memory_state_binding_carries_enforced_path_policy_and_package_seal(
+    tmp_path: Path,
+) -> None:
+    path_policy = MemoryStatePathPolicy(
+        writable_files=(PurePosixPath("index.md"),),
+        package_managed_readonly_paths=(PurePosixPath("_toolkit"),),
+    )
+    scope = MemoryStateScope(
+        scope_id="repo-memory",
+        relative_path=PurePosixPath("repo-memory"),
+        writable=True,
+        path_policy=path_policy,
+    )
+    plan = MemorySetupPlan(
+        mechanism_id="synthetic-state",
+        coding_task_id="task-1",
+        contributions=(
+            MemoryStateMount(
+                contribution_id="repo-memory-mount",
+                owner="synthetic-state@v1",
+                state_scope_id=scope.scope_id,
+                mount_path=PurePosixPath(".memory/repo"),
+                initializer=DeterministicFileInitializer(
+                    files=(
+                        DeterministicFile(PurePosixPath("index.md"), b"index\n"),
+                        DeterministicFile(
+                            PurePosixPath("_toolkit/system.md"),
+                            b"managed\n",
+                        ),
+                    )
+                ),
+            ),
+        ),
+        state_scopes=(scope,),
+        required_agent_capabilities=frozenset(),
+        audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+    )
+    context = _context(tmp_path, state_scopes=(scope,))
+
+    MemorySetupManager((MemoryStateMountApplier(),)).materialize(
+        plan,
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    (binding,) = context.resolved_mount_bindings
+    assert binding.path_policy == path_policy
+    assert tuple(seal.relative_path for seal in binding.package_managed_seals) == (
+        PurePosixPath("_toolkit"),
+    )
+
+
+def test_agent_home_state_mount_resolves_without_mutating_candidate_workspace(
+    tmp_path: Path,
+) -> None:
+    scope = _state_scope()
+    context = _context(tmp_path, state_scopes=(scope,))
+    manager = MemorySetupManager((MemoryStateMountApplier(),))
+
+    setup = manager.materialize(
+        _mount_plan(
+            coding_task_id="task-1",
+            scope=scope,
+            initial_content=b"home state\n",
+            mount_target=MemoryMountTarget.AGENT_HOME,
+        ),
+        journal_path=tmp_path / "home-setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    (binding,) = context.resolved_mount_bindings
+    assert binding.mount_target is MemoryMountTarget.AGENT_HOME
+    assert binding.relative_target == PurePosixPath("memory/repo")
+    assert not (context.candidate_source / "memory").exists()
+    assert (binding.source_root / "index.md").read_bytes() == b"home state\n"
+    (observation_surface,) = context.observation_surfaces
+    assert observation_surface.path.is_relative_to(context.task_surface_root)
+    evidence_content = observation_surface.path.read_text(encoding="utf-8")
+    assert str(binding.source_root) not in evidence_content
+    assert str(Path.home()) not in evidence_content
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert context.resolved_mount_bindings == ()
+    assert not observation_surface.path.exists()
+
+
+def test_applied_agent_home_state_mount_cleanup_fails_when_binding_evidence_is_missing(
+    tmp_path: Path,
+) -> None:
+    scope = _state_scope()
+    context = _context(tmp_path, state_scopes=(scope,))
+    manager = MemorySetupManager((MemoryStateMountApplier(),))
+    setup = manager.materialize(
+        _mount_plan(
+            coding_task_id="task-1",
+            scope=scope,
+            initial_content=b"home state\n",
+            mount_target=MemoryMountTarget.AGENT_HOME,
+        ),
+        journal_path=tmp_path / "home-setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    (observation_surface,) = context.observation_surfaces
+    evidence_root = observation_surface.path.parent
+    observation_surface.path.unlink()
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert context.resolved_mount_bindings
+    assert evidence_root.is_dir()
+
+
+def test_unapplied_agent_home_state_mount_cleanup_allows_absent_binding_evidence(
+    tmp_path: Path,
+) -> None:
+    scope = _state_scope()
+    context = _context(tmp_path, state_scopes=(scope,))
+    plan = _mount_plan(
+        coding_task_id="task-1",
+        scope=scope,
+        initial_content=b"home state\n",
+        mount_target=MemoryMountTarget.AGENT_HOME,
+    )
+    applier = MemoryStateMountApplier()
+    journal = AppliedMemorySetupJournal(tmp_path / "prepared-home-mount.jsonl", plan)
+    prepared = applier.prepare(plan.contributions[0], context)
+    journal.prepare(prepared)
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(
+        journal.path,
+        interrupted_phase_evidence_id="task-1:interrupted-setup",
+    )
+
+    cleanup = MemorySetupManager((applier,)).rollback(
+        recovered_setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.ROLLED_BACK
+    assert context.resolved_mount_bindings == ()
+    assert not context.task_surface_root.exists()
 
 
 def test_recovered_applied_state_mount_reconciles_exact_view_and_preserves_state(
@@ -997,6 +1264,75 @@ def test_recovered_applied_state_mount_reconciles_exact_view_and_preserves_state
     assert not mount_point.exists()
     state_view = state_store.build_view((scope,))
     assert state_view.scopes[0].content_sha256
+    assert (state_store.root / "repo-memory/index.md").read_bytes() == b"starter\n"
+
+
+def test_legacy_v1_state_mount_wal_replays_and_reconciles_through_public_recovery_seam(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    scope = _state_scope()
+    state_store = RunMemoryStateStore(
+        tmp_path / "memory-state",
+        benchmark_run_id="run-1",
+    )
+    context = _context(
+        tmp_path,
+        scenario=scenario,
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+    journal_path = tmp_path / "legacy-v1-mount-setup.jsonl"
+    setup_manager = MemorySetupManager((MemoryStateMountApplier(),))
+    setup_manager.materialize(
+        _mount_plan(coding_task_id="task-1", scope=scope, initial_content=b"starter\n"),
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+
+    events = [json.loads(line) for line in journal_path.read_text(encoding="utf-8").splitlines()]
+    prepared_event = next(
+        event for event in events if event["event_type"] == "ContributionPrepared"
+    )
+    descriptor = prepared_event["payload"]["cleanup_descriptor"]
+    manifest = json.loads(base64.urlsafe_b64decode(descriptor["resource_id"]))
+    manifest.pop("mount_target")
+    manifest["version"] = 1
+    descriptor["resource_id"] = base64.urlsafe_b64encode(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    journal_path.write_text(
+        "".join(
+            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n" for event in events
+        ),
+        encoding="utf-8",
+    )
+
+    recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+    recovered_workspace = recover_workspace_manager_for_cleanup(
+        scenario=scenario,
+        work_root=tmp_path / "workspace-runs/task-1",
+        task_position=1,
+        setup_record=recovered_setup,
+    )
+    recovered_context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=recovered_workspace,
+        task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+
+    cleanup = setup_manager.reconcile(
+        recovered_setup,
+        removal_context=recovered_context,
+        cleanup_phase_evidence_id="task-1:recovered-cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert not (recovered_context.candidate_source / ".memory/repo").exists()
     assert (state_store.root / "repo-memory/index.md").read_bytes() == b"starter\n"
 
 

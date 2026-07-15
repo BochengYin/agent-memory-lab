@@ -127,6 +127,23 @@ def test_agent_requests_are_immutable() -> None:
         request.arguments = ("changed",)
 
 
+@pytest.mark.parametrize(
+    "build",
+    (
+        lambda: AgentProcessRequest(arguments=["fake-agent"]),  # type: ignore[arg-type]
+        lambda: AgentProcessRequest(arguments=("fake-agent", 1)),  # type: ignore[arg-type]
+        lambda: AgentProcessRequest(arguments=("fake-agent",), environment=[]),  # type: ignore[arg-type]
+        lambda: AgentProcessRequest(
+            arguments=("fake-agent",),
+            environment=(("NAME", 1),),  # type: ignore[arg-type]
+        ),
+    ),
+)
+def test_agent_process_request_rejects_mutable_or_untyped_containers(build) -> None:
+    with pytest.raises(ValueError):
+        build()
+
+
 def test_finalization_summary_rejects_model_usage() -> None:
     with pytest.raises(ValueError, match="model_usage must be zero"):
         CodingTaskSessionSummary(

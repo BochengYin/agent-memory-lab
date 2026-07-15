@@ -23,8 +23,7 @@ class MemorySurfaceObservationError(RuntimeError):
 
 
 class _Digest(Protocol):
-    def update(self, data: bytes, /) -> None:
-        ...
+    def update(self, data: bytes, /) -> None: ...
 
 
 class MemorySurfaceObserver:

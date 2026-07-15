@@ -1,0 +1,476 @@
+"""Bounded streaming capture for host subprocesses."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import selectors
+import signal
+import subprocess
+import time
+from contextlib import suppress
+from dataclasses import dataclass
+
+from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
+from agent_memory_lab.models.execution import (
+    AgentProcessOutputEvidence,
+    AgentProcessStreamCaptureEvidence,
+)
+
+_READ_CHUNK_SIZE = 64 * 1024
+
+
+@dataclass(frozen=True)
+class BoundedSubprocessResult:
+    returncode: int
+    stdout: str
+    stderr: str
+    output_evidence: AgentProcessOutputEvidence
+
+
+class BoundedSubprocessOutputLimitExceeded(RuntimeError):
+    """The aggregate stream quota was exceeded and the process was reaped."""
+
+    def __init__(
+        self,
+        *,
+        stdout: str,
+        stderr: str,
+        output_evidence: AgentProcessOutputEvidence,
+    ) -> None:
+        self.stdout = stdout
+        self.stderr = stderr
+        self.output_evidence = output_evidence
+        super().__init__("subprocess output exceeded its bounded capture quota")
+
+
+class BoundedSubprocessTimeoutExpired(subprocess.TimeoutExpired):
+    """A subprocess timeout carrying the same bounded stream evidence."""
+
+    def __init__(
+        self,
+        command: tuple[str, ...],
+        timeout_seconds: float,
+        *,
+        stdout: str,
+        stderr: str,
+        output_evidence: AgentProcessOutputEvidence,
+    ) -> None:
+        self.output_evidence = output_evidence
+        super().__init__(command, timeout_seconds, output=stdout, stderr=stderr)
+
+
+class BoundedSubprocessEvidenceUnproven(RuntimeError):
+    """Termination could not prove drained streams and a quiescent process group."""
+
+    def __init__(
+        self,
+        *,
+        stdout: str,
+        stderr: str,
+        output_evidence: AgentProcessOutputEvidence,
+    ) -> None:
+        self.stdout = stdout
+        self.stderr = stderr
+        self.output_evidence = output_evidence
+        super().__init__("subprocess lifecycle evidence was not proven")
+
+
+@dataclass
+class _StreamCapture:
+    retained: bytearray
+    digest: object
+    observed_bytes: int = 0
+
+    @classmethod
+    def empty(cls) -> _StreamCapture:
+        return cls(bytearray(), hashlib.sha256())
+
+    def observe(self, chunk: bytes, *, retain_at_most: int) -> None:
+        self.observed_bytes += len(chunk)
+        self.digest.update(chunk)  # type: ignore[attr-defined]
+        if retain_at_most > 0:
+            self.retained.extend(chunk[:retain_at_most])
+
+    def evidence(self, *, force_truncated: bool) -> AgentProcessStreamCaptureEvidence:
+        return AgentProcessStreamCaptureEvidence(
+            observed_bytes=self.observed_bytes,
+            captured_bytes=len(self.retained),
+            observed_sha256=self.digest.hexdigest(),  # type: ignore[attr-defined]
+            truncated=force_truncated or len(self.retained) != self.observed_bytes,
+        )
+
+
+def run_bounded_subprocess(
+    arguments: tuple[str, ...],
+    *,
+    timeout_seconds: float,
+    termination_timeout_seconds: float,
+    output_limit_bytes: int,
+) -> BoundedSubprocessResult:
+    """Run a process while retaining at most one aggregate stdout/stderr quota."""
+
+    if not arguments or any(not argument for argument in arguments):
+        raise ValueError("arguments must contain non-empty strings")
+    if timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be positive")
+    if termination_timeout_seconds <= 0:
+        raise ValueError("termination_timeout_seconds must be positive")
+    if type(output_limit_bytes) is not int or output_limit_bytes <= 0:
+        raise ValueError("output_limit_bytes must be a positive int")
+
+    process = subprocess.Popen(
+        arguments,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=False,
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+    stdout_capture = _StreamCapture.empty()
+    stderr_capture = _StreamCapture.empty()
+    captures = {
+        process.stdout.fileno(): stdout_capture,
+        process.stderr.fileno(): stderr_capture,
+    }
+    deadline_monotonic = time.monotonic() + timeout_seconds
+    output_limit_exceeded = False
+    timed_out = False
+    process_reaped = False
+    termination_sent = False
+    streams_drained = False
+    process_group_quiescent = False
+    termination_deadline_monotonic: float | None = None
+    selector = selectors.DefaultSelector()
+    try:
+        for descriptor in captures:
+            os.set_blocking(descriptor, False)
+            selector.register(descriptor, selectors.EVENT_READ)
+        while selector.get_map():
+            remaining_seconds = deadline_monotonic - time.monotonic()
+            if remaining_seconds <= 0:
+                timed_out = True
+                break
+            events = selector.select(remaining_seconds)
+            if not events:
+                timed_out = True
+                break
+            for key, _ in events:
+                total_observed = stdout_capture.observed_bytes + stderr_capture.observed_bytes
+                remaining_quota = max(0, output_limit_bytes - total_observed)
+                read_size = min(_READ_CHUNK_SIZE, remaining_quota + 1)
+                if _read_stream_descriptor(
+                    selector,
+                    key.fd,
+                    captures=captures,
+                    stdout_capture=stdout_capture,
+                    stderr_capture=stderr_capture,
+                    output_limit_bytes=output_limit_bytes,
+                    read_size=read_size,
+                ):
+                    output_limit_exceeded = True
+                    break
+            if output_limit_exceeded:
+                break
+
+        process_reaped = process.poll() is not None
+        if not output_limit_exceeded and not timed_out and not process_reaped:
+            remaining_seconds = deadline_monotonic - time.monotonic()
+            if remaining_seconds <= 0:
+                timed_out = True
+            else:
+                try:
+                    process.wait(timeout=remaining_seconds)
+                    process_reaped = True
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+
+        termination_requested = output_limit_exceeded or timed_out
+        if process_reaped and not termination_requested:
+            streams_drained = not selector.get_map()
+            process_group_quiescent = _process_group_is_quiescent(process.pid)
+            termination_requested = not process_group_quiescent
+        if termination_requested:
+            _kill_process_group(process)
+            termination_sent = True
+            termination_deadline_monotonic = time.monotonic() + termination_timeout_seconds
+            (
+                streams_drained,
+                process_reaped,
+                process_group_quiescent,
+            ) = _collect_termination_proof(
+                process=process,
+                selector=selector,
+                captures=captures,
+                stdout_capture=stdout_capture,
+                stderr_capture=stderr_capture,
+                output_limit_bytes=output_limit_bytes,
+                deadline_monotonic=termination_deadline_monotonic,
+            )
+        output_evidence = _output_evidence(
+            output_limit_bytes=output_limit_bytes,
+            stdout_capture=stdout_capture,
+            stderr_capture=stderr_capture,
+            output_limit_exceeded=output_limit_exceeded,
+            termination_requested=termination_requested,
+            process_reaped=process_reaped,
+            streams_drained=streams_drained,
+            process_group_quiescent=process_group_quiescent,
+        )
+        stdout = bytes(stdout_capture.retained).decode("utf-8", errors="replace")
+        stderr = bytes(stderr_capture.retained).decode("utf-8", errors="replace")
+        if not output_evidence.lifecycle_proven:
+            raise BoundedSubprocessEvidenceUnproven(
+                stdout=stdout,
+                stderr=stderr,
+                output_evidence=output_evidence,
+            )
+        if output_limit_exceeded:
+            raise BoundedSubprocessOutputLimitExceeded(
+                stdout=stdout,
+                stderr=stderr,
+                output_evidence=output_evidence,
+            )
+        if timed_out:
+            raise BoundedSubprocessTimeoutExpired(
+                arguments,
+                timeout_seconds,
+                stdout=stdout,
+                stderr=stderr,
+                output_evidence=output_evidence,
+            )
+        return BoundedSubprocessResult(
+            process.returncode,
+            stdout,
+            stderr,
+            output_evidence,
+        )
+    except HostDeadlineExpired as error:
+        timed_out = True
+        if not termination_sent:
+            _kill_process_group(process)
+            termination_sent = True
+            termination_deadline_monotonic = time.monotonic() + termination_timeout_seconds
+        assert termination_deadline_monotonic is not None
+        (
+            streams_drained,
+            process_reaped,
+            process_group_quiescent,
+        ) = _collect_termination_proof(
+            process=process,
+            selector=selector,
+            captures=captures,
+            stdout_capture=stdout_capture,
+            stderr_capture=stderr_capture,
+            output_limit_bytes=output_limit_bytes,
+            deadline_monotonic=termination_deadline_monotonic,
+        )
+        output_evidence = _output_evidence(
+            output_limit_bytes=output_limit_bytes,
+            stdout_capture=stdout_capture,
+            stderr_capture=stderr_capture,
+            output_limit_exceeded=output_limit_exceeded,
+            termination_requested=True,
+            process_reaped=process_reaped,
+            streams_drained=streams_drained,
+            process_group_quiescent=process_group_quiescent,
+        )
+        stdout = bytes(stdout_capture.retained).decode("utf-8", errors="replace")
+        stderr = bytes(stderr_capture.retained).decode("utf-8", errors="replace")
+        if not output_evidence.lifecycle_proven:
+            raise BoundedSubprocessEvidenceUnproven(
+                stdout=stdout,
+                stderr=stderr,
+                output_evidence=output_evidence,
+            ) from error
+        raise BoundedSubprocessTimeoutExpired(
+            arguments,
+            timeout_seconds,
+            stdout=stdout,
+            stderr=stderr,
+            output_evidence=output_evidence,
+        ) from error
+    finally:
+        if not (process_reaped and streams_drained and process_group_quiescent):
+            if not termination_sent:
+                _kill_process_group(process)
+                termination_sent = True
+                termination_deadline_monotonic = time.monotonic() + termination_timeout_seconds
+            assert termination_deadline_monotonic is not None
+            with suppress(BaseException):
+                streams_drained = _drain_registered_streams(
+                    selector,
+                    captures=captures,
+                    stdout_capture=stdout_capture,
+                    stderr_capture=stderr_capture,
+                    output_limit_bytes=output_limit_bytes,
+                    deadline_monotonic=termination_deadline_monotonic,
+                )
+            with suppress(BaseException):
+                process_reaped = _reap_process(
+                    process,
+                    deadline_monotonic=termination_deadline_monotonic,
+                )
+            with suppress(BaseException):
+                process_group_quiescent = _wait_for_process_group_quiescence(
+                    process.pid,
+                    deadline_monotonic=termination_deadline_monotonic,
+                )
+        selector.close()
+        process.stdout.close()
+        process.stderr.close()
+
+
+def _read_stream_descriptor(
+    selector: selectors.BaseSelector,
+    descriptor: int,
+    *,
+    captures: dict[int, _StreamCapture],
+    stdout_capture: _StreamCapture,
+    stderr_capture: _StreamCapture,
+    output_limit_bytes: int,
+    read_size: int,
+) -> bool:
+    try:
+        chunk = os.read(descriptor, read_size)
+    except BlockingIOError:
+        return False
+    if not chunk:
+        selector.unregister(descriptor)
+        return False
+    retained_total = len(stdout_capture.retained) + len(stderr_capture.retained)
+    captures[descriptor].observe(
+        chunk,
+        retain_at_most=max(0, output_limit_bytes - retained_total),
+    )
+    return stdout_capture.observed_bytes + stderr_capture.observed_bytes > output_limit_bytes
+
+
+def _drain_registered_streams(
+    selector: selectors.BaseSelector,
+    *,
+    captures: dict[int, _StreamCapture],
+    stdout_capture: _StreamCapture,
+    stderr_capture: _StreamCapture,
+    output_limit_bytes: int,
+    deadline_monotonic: float,
+) -> bool:
+    """Hash every remaining byte and observe EOF for both nonblocking pipes."""
+
+    while selector.get_map():
+        remaining_seconds = deadline_monotonic - time.monotonic()
+        if remaining_seconds <= 0:
+            return False
+        events = selector.select(remaining_seconds)
+        if not events:
+            return False
+        for key, _ in events:
+            _read_stream_descriptor(
+                selector,
+                key.fd,
+                captures=captures,
+                stdout_capture=stdout_capture,
+                stderr_capture=stderr_capture,
+                output_limit_bytes=output_limit_bytes,
+                read_size=_READ_CHUNK_SIZE,
+            )
+    return True
+
+
+def _reap_process(
+    process: subprocess.Popen[bytes],
+    *,
+    deadline_monotonic: float,
+) -> bool:
+    if process.poll() is not None:
+        return True
+    remaining_seconds = deadline_monotonic - time.monotonic()
+    if remaining_seconds <= 0:
+        return process.poll() is not None
+    try:
+        process.wait(timeout=remaining_seconds)
+    except subprocess.TimeoutExpired:
+        return process.poll() is not None
+    return True
+
+
+def _collect_termination_proof(
+    *,
+    process: subprocess.Popen[bytes],
+    selector: selectors.BaseSelector,
+    captures: dict[int, _StreamCapture],
+    stdout_capture: _StreamCapture,
+    stderr_capture: _StreamCapture,
+    output_limit_bytes: int,
+    deadline_monotonic: float,
+) -> tuple[bool, bool, bool]:
+    streams_drained = _drain_registered_streams(
+        selector,
+        captures=captures,
+        stdout_capture=stdout_capture,
+        stderr_capture=stderr_capture,
+        output_limit_bytes=output_limit_bytes,
+        deadline_monotonic=deadline_monotonic,
+    )
+    process_reaped = _reap_process(process, deadline_monotonic=deadline_monotonic)
+    process_group_quiescent = _wait_for_process_group_quiescence(
+        process.pid,
+        deadline_monotonic=deadline_monotonic,
+    )
+    return streams_drained, process_reaped, process_group_quiescent
+
+
+def _process_group_is_quiescent(process_group_id: int) -> bool:
+    try:
+        os.killpg(process_group_id, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def _wait_for_process_group_quiescence(
+    process_group_id: int,
+    *,
+    deadline_monotonic: float,
+) -> bool:
+    while not _process_group_is_quiescent(process_group_id):
+        remaining_seconds = deadline_monotonic - time.monotonic()
+        if remaining_seconds <= 0:
+            return False
+        time.sleep(min(0.01, remaining_seconds))
+    return True
+
+
+def _kill_process_group(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        if process.poll() is None:
+            process.kill()
+
+
+def _output_evidence(
+    *,
+    output_limit_bytes: int,
+    stdout_capture: _StreamCapture,
+    stderr_capture: _StreamCapture,
+    output_limit_exceeded: bool,
+    termination_requested: bool,
+    process_reaped: bool,
+    streams_drained: bool,
+    process_group_quiescent: bool,
+) -> AgentProcessOutputEvidence:
+    return AgentProcessOutputEvidence(
+        output_limit_bytes=output_limit_bytes,
+        stdout=stdout_capture.evidence(force_truncated=not streams_drained),
+        stderr=stderr_capture.evidence(force_truncated=not streams_drained),
+        output_limit_exceeded=output_limit_exceeded,
+        termination_requested=termination_requested,
+        process_reaped=process_reaped,
+        streams_drained=streams_drained,
+        process_group_quiescent=process_group_quiescent,
+    )

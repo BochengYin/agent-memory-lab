@@ -2,48 +2,71 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path, PurePosixPath
 
 import pytest
 
+from agent_memory_lab.implementations.agents.codex.renderer import CodexAgentSetupRenderer
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
 from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionEnvironment,
     DockerExecutionError,
 )
 from agent_memory_lab.interfaces.execution_environment import AgentPhaseDeadlineExceeded
-from agent_memory_lab.models.agent import AgentProcessRequest
+from agent_memory_lab.memory.filesystem_contributions import (
+    FilesystemContributionContext,
+    create_filesystem_memory_setup_manager,
+)
+from agent_memory_lab.memory.state_store import RunMemoryStateStore
+from agent_memory_lab.models.agent import AgentCapability, AgentProcessRequest
+from agent_memory_lab.models.agent_setup import SkillBundle
 from agent_memory_lab.models.benchmark import (
     AuthoritativeGuardDescriptor,
+    CodeStatePolicy,
+    CodingTask,
     ExpectedEvaluationPhase,
     FlakyPolicy,
     GuardRole,
     GuardVisibility,
+    RepositoryScenario,
 )
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
     EvaluationInvocationPlan,
     EvaluationPhase,
     EvaluationPhaseRequest,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
     AgentPhaseExitReason,
     AttemptGrantState,
     HarnessMemoryMountBinding,
+    HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
 from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.memory import (
+    DeterministicFile,
+    DeterministicFileInitializer,
+    MemoryAuditPolicy,
+    MemoryCleanupStatus,
+    MemorySetupPlan,
+    MemoryStateMount,
+    MemoryStatePathPolicy,
+    MemoryStateScope,
+)
 from agent_memory_lab.models.policies import (
     AttemptPolicy,
     PhaseDeadlinePolicy,
     PolicySource,
     ResolvedPolicies,
 )
+from agent_memory_lab.workspace import WorkspaceManager
 
 PYTEST_IMAGE = "swe-chain:pytest-8.3.5"
 
@@ -355,6 +378,251 @@ def test_harness_memory_mount_permissions_survive_into_finalization(tmp_path: Pa
     assert (readonly_overlay / "index.txt").read_text(encoding="utf-8") == "frozen\n"
 
 
+def test_nested_agent_setup_binding_is_reserved_readonly_and_fully_cleaned(
+    tmp_path: Path,
+) -> None:
+    scenario_root = tmp_path / "scenario"
+    repository = scenario_root / "public/repository"
+    repository.mkdir(parents=True)
+    scenario = RepositoryScenario(
+        schema_version=1,
+        scenario_id="docker-agent-setup",
+        version="1",
+        source_revision="0123456789abcdef",
+        bundle_root=scenario_root,
+        repository_source_path=PurePosixPath("public/repository"),
+        code_state_policy=CodeStatePolicy.RESET,
+        coding_tasks=(
+            CodingTask(
+                coding_task_id="task-1",
+                position=1,
+                specification_path=PurePosixPath("public/coding_tasks/task.md"),
+                specification="Read the installed skill.\n",
+            ),
+        ),
+        authoritative_guards=(),
+        evaluation_invocation_plan=EvaluationInvocationPlan((), frozenset()),
+    )
+    workspace_manager = WorkspaceManager(
+        scenario=scenario,
+        work_root=tmp_path / "workspace",
+    )
+    materialized = workspace_manager.materialize_coding_task(task_position=1)
+    context = FilesystemContributionContext(
+        benchmark_run_id="run-1",
+        coding_task_id="task-1",
+        workspace_manager=workspace_manager,
+        task_surface_root=tmp_path / "task-surfaces",
+        memory_state_store=RunMemoryStateStore(
+            tmp_path / "memory-state",
+            benchmark_run_id="run-1",
+        ),
+        state_scopes=(),
+        agent_setup_renderer=CodexAgentSetupRenderer(),
+    )
+    plan = MemorySetupPlan(
+        mechanism_id="memory@v1",
+        coding_task_id="task-1",
+        contributions=(
+            SkillBundle(
+                contribution_id="memory-skills",
+                owner="memory@v1",
+                files=(
+                    DeterministicFile(
+                        PurePosixPath("remember/SKILL.md"),
+                        b"# Remember\n",
+                    ),
+                ),
+            ),
+        ),
+        state_scopes=(),
+        required_agent_capabilities=frozenset({AgentCapability.SKILLS}),
+        audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+    )
+    setup_manager = create_filesystem_memory_setup_manager()
+    setup = setup_manager.materialize(
+        plan,
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    (binding,) = context.resolved_workspace_bindings
+    source_metadata = binding.source_path.lstat()
+    source_seal = HarnessSourceFileSeal(
+        device=source_metadata.st_dev,
+        inode=source_metadata.st_ino,
+        mode=stat.S_IMODE(source_metadata.st_mode),
+        content_sha256=binding.content_sha256,
+    )
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(
+        coding_task_request(
+            materialized.candidate_source,
+            memory_mount_bindings=(
+                HarnessMemoryMountBinding(
+                    binding.source_path,
+                    binding.workspace_relative_target,
+                    False,
+                    source_file_seal=source_seal,
+                ),
+            ),
+        )
+    )
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as transport:
+            read = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "print(open('.agents/skills/remember/SKILL.md').read(), end='')",
+                    )
+                )
+            )
+            write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agents/skills/remember/SKILL.md', 'w').write('changed')",
+                    )
+                )
+            )
+    finally:
+        environment.close()
+
+    placeholder = materialized.candidate_source / ".agents/skills/remember/SKILL.md"
+    assert read.exit_code == 0
+    assert read.stdout == "# Remember\n"
+    assert write.exit_code != 0
+    assert placeholder.read_bytes() == b""
+    assert stat.S_IMODE(placeholder.stat().st_mode) == 0o444
+    assert {
+        str(path.relative_to(materialized.candidate_source))
+        for path in (materialized.candidate_source / ".agents").rglob("*")
+    } == {
+        ".agents/skills",
+        ".agents/skills/remember",
+        ".agents/skills/remember/SKILL.md",
+    }
+
+    cleanup = setup_manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+    assert cleanup.status is MemoryCleanupStatus.CLEANED
+    assert not (materialized.candidate_source / ".agents").exists()
+    assert not context.task_surface_root.exists()
+
+
+def test_state_path_policy_enforces_nested_writes_in_a_real_container(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    (candidate / ".agent-memory/state").mkdir(parents=True)
+    store = RunMemoryStateStore(tmp_path / "run-state", benchmark_run_id="run-1")
+    policy = MemoryStatePathPolicy(
+        writable_files=(PurePosixPath("index.md"),),
+        writable_directories=(PurePosixPath("_toolkit/metrics"),),
+        package_managed_readonly_paths=(PurePosixPath("_toolkit/system.md"),),
+    )
+    scope = MemoryStateScope(
+        "state",
+        PurePosixPath("ai-wiki"),
+        writable=True,
+        path_policy=policy,
+    )
+    mount = MemoryStateMount(
+        contribution_id="state-mount",
+        owner="mechanism",
+        state_scope_id=scope.scope_id,
+        mount_path=PurePosixPath(".agent-memory/state"),
+        initializer=DeterministicFileInitializer(
+            (
+                DeterministicFile(PurePosixPath("index.md"), b"index\n"),
+                DeterministicFile(
+                    PurePosixPath("_toolkit/system.md"),
+                    b"managed\n",
+                ),
+            )
+        ),
+    )
+    state_root = store.materialize_mount(scope, mount)
+    seals = store.verify_package_managed_paths(scope, mount)
+    binding = HarnessMemoryMountBinding(
+        state_root,
+        PurePosixPath(".agent-memory/state"),
+        True,
+        path_policy=policy,
+        package_managed_seals=seals,
+    )
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    ).open_coding_task_environment(coding_task_request(candidate, memory_mount_bindings=(binding,)))
+
+    try:
+        with environment.agent_phase(
+            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+        ) as transport:
+            user_file_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/state/index.md', 'w').write('updated')",
+                    )
+                )
+            )
+            generated_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/state/_toolkit/metrics/event.json', 'w').write('{}')",
+                    )
+                )
+            )
+            package_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/state/_toolkit/system.md', 'w').write('bad')",
+                    )
+                )
+            )
+            undeclared_write = transport.execute_agent_process(
+                AgentProcessRequest(
+                    (
+                        "python",
+                        "-c",
+                        "open('.agent-memory/state/undeclared.md', 'w').write('bad')",
+                    )
+                )
+            )
+    finally:
+        environment.close()
+
+    assert user_file_write.exit_code == 0
+    assert generated_write.exit_code == 0
+    assert package_write.exit_code != 0
+    assert undeclared_write.exit_code != 0
+    assert (state_root / "index.md").read_text(encoding="utf-8") == "updated"
+    assert (state_root / "_toolkit/metrics/event.json").read_text(encoding="utf-8") == "{}"
+    assert (state_root / "_toolkit/system.md").read_text(encoding="utf-8") == "managed\n"
+    assert not (state_root / "undeclared.md").exists()
+
+
 def test_agent_can_read_but_cannot_modify_the_visible_guard_view(tmp_path: Path) -> None:
     candidate = tmp_path / "candidate"
     candidate.mkdir()
@@ -451,17 +719,19 @@ def test_agent_deadline_is_one_monotonic_clock_across_transport_calls(
     )
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(2, 1), deadlines())
-            ) as lease:
-                first = lease.execute_agent_process(
-                    AgentProcessRequest(("python", "-c", "import time; time.sleep(.7)"))
-                )
-                assert first.exit_code == 0
-                lease.execute_agent_process(
-                    AgentProcessRequest(("python", "-c", "import time; time.sleep(.7)"))
-                )
+            ) as lease,
+        ):
+            first = lease.execute_agent_process(
+                AgentProcessRequest(("python", "-c", "import time; time.sleep(.7)"))
+            )
+            assert first.exit_code == 0
+            lease.execute_agent_process(
+                AgentProcessRequest(("python", "-c", "import time; time.sleep(.7)"))
+            )
         assert lease.evidence.grant_state is AttemptGrantState.REVOKED
         assert lease.evidence.environment_quiescent is True
     finally:
@@ -482,13 +752,15 @@ def test_agent_deadline_watchdog_revokes_a_phase_that_never_uses_transport(
     )
 
     try:
-        with pytest.raises(AgentPhaseDeadlineExceeded):
-            with environment.agent_phase(
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
-            ) as lease:
-                time.sleep(1.1)
-                with pytest.raises(DockerExecutionError, match="revoking"):
-                    lease.execute_agent_process(AgentProcessRequest(("python", "-V")))
+            ) as lease,
+        ):
+            time.sleep(1.1)
+            with pytest.raises(DockerExecutionError, match="revoking"):
+                lease.execute_agent_process(AgentProcessRequest(("python", "-V")))
 
         assert lease.evidence.exit_reason is AgentPhaseExitReason.DEADLINE
         assert lease.evidence.grant_state is AttemptGrantState.REVOKED
@@ -562,15 +834,16 @@ def test_agent_phase_exception_paths_seal_before_a_new_grant(
         expected_error = (
             SyntheticParserError if exit_path == "parser_error" else DockerExecutionError
         )
-        with pytest.raises(expected_error):
-            with environment.agent_phase(
+        with (
+            pytest.raises(expected_error),
+            environment.agent_phase(
                 OpenAgentPhaseRequest("attempt-1", AttemptPolicy(2, 5), deadlines())
-            ) as first_lease:
-                if exit_path == "parser_error":
-                    raise SyntheticParserError("synthetic parser error")
-                first_lease.execute_agent_process(
-                    AgentProcessRequest(("python", "-V"), working_directory=PurePosixPath(".."))
-                )
+            ) as first_lease,
+        ):
+            if exit_path == "parser_error":
+                raise SyntheticParserError("synthetic parser error")
+            first_lease.begin_revoking()
+            first_lease.execute_agent_process(AgentProcessRequest(("python", "-V")))
 
         assert first_lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
         assert first_lease.evidence.grant_state is AttemptGrantState.REVOKED

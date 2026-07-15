@@ -1,0 +1,54 @@
+{
+  "adapter_profile": "full-hooks-v1",
+  "adapter_transform": {
+    "final_bundle_sha256": "d17a2f71b0f38d69b34ddb6c2a67bf339cd465d19cd6e4ff28edd4c0c91d1244",
+    "id": "agent-memory-lab-full-hooks-v1",
+    "promotion_target": ".learnings/PROMOTED.md",
+    "sha256": "ff49651f630885407b03b8a7ccdecd71ff833d08dd89f7e4e15a8702087a0de0",
+    "skill_extraction_enabled": false
+  },
+  "commit": "20e64cec1529d9c371fdcc20c751b7ef10b68af7",
+  "commit_timestamp": "2026-06-12T13:05:57+02:00",
+  "enabled_hooks": [
+    {
+      "event": "SessionStart",
+      "matcher": null,
+      "source": "skills/pre-flight-check/scripts/pre-flight.sh"
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": null,
+      "source": "skills/self-improvement/scripts/activator.sh"
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": "SHELL_COMMAND",
+      "source": "skills/self-improvement/scripts/error-detector.sh"
+    }
+  ],
+  "license": "MIT",
+  "license_sha256": "26b5a4335e2447a3cb9e3003fc86ed7913835490741acd2223274a9b226176ce",
+  "license_source": "plugin/LICENSE",
+  "repository": "pskoett/pskoett-ai-skills",
+  "upstream_files": {
+    "skills/pre-flight-check/SKILL.md": "4beb0fe3757fb50d5b5e3ee33c24e55c14154578679c3cc5e6de8ad43068b8f3",
+    "skills/pre-flight-check/scripts/pre-flight.sh": "4f339551703b4cf812a14a0aeb0be87ff1a83e41f3b61595bb0e0b908504a605",
+    "skills/self-improvement/SKILL.md": "35fc75bb011378646468a47fc4e79fb4aff0c6e0d7a7f3829c13a25cb7485db7",
+    "skills/self-improvement/assets/ERRORS.md": "1f71d62175f235a424beb10b65d0eebac959a58fbe8654f4993106c9168d94ca",
+    "skills/self-improvement/assets/FEATURE_REQUESTS.md": "bad411d2a5608e2e59f1af8235026a03488d2b2cdc42f0ac4a2d9c32e7d4cdbb",
+    "skills/self-improvement/assets/LEARNINGS.md": "8633dd91bb72649a6df98f601045c2c623bd1d6fd9fc0cc7c05a35209c1663fc",
+    "skills/self-improvement/assets/SKILL-TEMPLATE.md": "3ee008f80d53e0e576f7e747ac4c4e040ff659f02d3f5689a95524a3696e4881",
+    "skills/self-improvement/hooks/openclaw/HOOK.md": "13294242f2fac134af2dcfcda7c273be98e57d26192989afb7a9ebcb5a1eb224",
+    "skills/self-improvement/hooks/openclaw/handler.ts": "c5865554c99a49db829a82f44363d63507544bd76346db1cda9ce97da903e711",
+    "skills/self-improvement/references/examples.md": "c11e38794d78cfa1ba633d14232ec7e9808c14696e96a7bd9b8f4fe178f10451",
+    "skills/self-improvement/references/hooks-setup.md": "b9c658c2cb7f351e840347cfe40cd619ada3cd5f1b6369dd01f978917e6e043a",
+    "skills/self-improvement/references/openclaw-integration.md": "c3d5d7e7b5d918ef9197c16f8b47a961ca7d15937b736a92c3d7530e1874219a",
+    "skills/self-improvement/scripts/activator.sh": "a751d91466c8c966f01ac32795871ceff0d1e177c7c186ca4201f962a5cc9be4",
+    "skills/self-improvement/scripts/error-detector.sh": "8645501970b2171ac2693a58c4e36fd0be849b887718e923bf2962fb447ce3ae",
+    "skills/self-improvement/scripts/extract-skill.sh": "a0ea0c897e081927305ad4993ef5ffcf37b4eb6d8afbbb08b3b7f7a1c873cd61"
+  },
+  "upstream_trees": {
+    "skills/pre-flight-check": "a80878805cc02454675e062fb711d5f5c3db1815",
+    "skills/self-improvement": "2e3f284e630e296b3b566a0f1803cf6c5fe4e5f3"
+  }
+}

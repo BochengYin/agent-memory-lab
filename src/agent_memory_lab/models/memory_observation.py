@@ -181,9 +181,7 @@ def _changed_contribution_ids(
     before_by_id = {identity(surface): surface for surface in before.surfaces}
     after_by_id = {identity(surface): surface for surface in after.surfaces}
     if set(before_by_id) != set(after_by_id):
-        raise ValueError(
-            "surface snapshots must observe the same contribution ids and paths"
-        )
+        raise ValueError("surface snapshots must observe the same contribution ids and paths")
     return tuple(
         sorted(
             {

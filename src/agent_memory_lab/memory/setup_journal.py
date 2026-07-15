@@ -229,13 +229,13 @@ class AppliedMemorySetupJournal:
         if not isinstance(status, MemorySetupStatus):
             raise MemorySetupJournalError("setup status must be a MemorySetupStatus")
         _validate_phase_evidence_id(phase_evidence_id)
-        if status is MemorySetupStatus.COMPLETE:
-            if set(self._entry_indexes) != set(self._declared) or any(
-                entry.applied_sequence_number is None for entry in self._entries
-            ):
-                raise MemorySetupJournalError(
-                    "complete setup requires every declared contribution to be applied"
-                )
+        if status is MemorySetupStatus.COMPLETE and (
+            set(self._entry_indexes) != set(self._declared)
+            or any(entry.applied_sequence_number is None for entry in self._entries)
+        ):
+            raise MemorySetupJournalError(
+                "complete setup requires every declared contribution to be applied"
+            )
         self._append(
             "SetupJournalSealed",
             {
@@ -528,13 +528,13 @@ def _replay_sealed(replayed: _ReplayedJournal, payload: dict[str, Any]) -> None:
         payload["phase_evidence_id"],
         "phase_evidence_id",
     )
-    if status is MemorySetupStatus.COMPLETE:
-        if len(replayed.entries) != len(replayed.declared) or any(
-            entry.applied_sequence_number is None for entry in replayed.entries
-        ):
-            raise MemorySetupJournalError(
-                "complete setup requires every declared contribution to be applied"
-            )
+    if status is MemorySetupStatus.COMPLETE and (
+        len(replayed.entries) != len(replayed.declared)
+        or any(entry.applied_sequence_number is None for entry in replayed.entries)
+    ):
+        raise MemorySetupJournalError(
+            "complete setup requires every declared contribution to be applied"
+        )
     replayed.setup_status = status
     replayed.phase_evidence_id = phase_evidence_id
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -26,10 +27,10 @@ from agent_memory_lab.models.evaluation import (
     PrivateEvaluationResult,
     PrivateTestDetail,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
@@ -202,9 +203,11 @@ def sealed_run_records(
         payloads.extend(
             (
                 evidence.task_position,
-                attempt_record(snapshot)
-                if snapshot.phase is EvaluationPhase.ATTEMPT
-                else execution_result(snapshot),
+                (
+                    attempt_record(snapshot)
+                    if snapshot.phase is EvaluationPhase.ATTEMPT
+                    else execution_result(snapshot)
+                ),
             )
             for snapshot in evidence.snapshots
         )
@@ -295,6 +298,36 @@ def test_sealed_run_records_rebuild_continue_episode_and_later_recovery() -> Non
     assert ledger.open_episode_ids == frozenset()
 
 
+def test_sealed_run_records_only_require_guards_active_at_each_task_position() -> None:
+    first_guard = replace(
+        guard("first-visible", GuardVisibility.VISIBLE),
+        active_task_positions=(1,),
+    )
+    second_guard = replace(
+        guard("second-visible", GuardVisibility.VISIBLE),
+        active_task_positions=(2,),
+    )
+    first_evidence = task_evidence(
+        1,
+        (first_guard,),
+        ((ObservationOutcome.PASS,), (ObservationOutcome.PASS,)),
+    )
+    second_evidence = task_evidence(
+        2,
+        (second_guard,),
+        ((ObservationOutcome.PASS,), (ObservationOutcome.PASS,)),
+    )
+
+    ledger = derive_scenario_regression_ledger_from_run_records(
+        code_state_policy=CodeStatePolicy.CONTINUE,
+        guards=(first_guard, second_guard),
+        records=sealed_run_records(first_evidence, second_evidence),
+    )
+
+    assert ledger.coverage_incomplete_guards == ()
+    assert ledger.episodes == ()
+
+
 def test_sealed_run_records_keep_not_run_recovery_unknown_and_open() -> None:
     stable_guard = guard("hidden-stable", GuardVisibility.HIDDEN)
     evidence = (
@@ -356,9 +389,7 @@ def test_sealed_position_without_evaluation_keeps_existing_episode_unknown() -> 
     assert ledger.recoveries == ()
     assert ledger.open_episode_ids == frozenset({episode_id})
     assert ledger.recovery_unknown_episode_ids == frozenset({episode_id})
-    assert tuple(gap.guard_id for gap in ledger.coverage_incomplete_guards) == (
-        "hidden-stable",
-    )
+    assert tuple(gap.guard_id for gap in ledger.coverage_incomplete_guards) == ("hidden-stable",)
 
 
 def test_run_record_derivation_rejects_an_unsealed_reached_position() -> None:

@@ -14,13 +14,17 @@ from agent_memory_lab.models.agent_setup import (
     LocalHookHandler,
     RenderedAgentHookBundle,
     ResolvedAgentHook,
+    SkillBundle,
+    ToolBundle,
     ToolCategory,
 )
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     MemoryAuditPolicy,
     MemoryIntegrationPoint,
+    MemorySetupContext,
     MemorySetupPlan,
+    MemoryStateView,
 )
 
 
@@ -32,17 +36,35 @@ def local_handler(relative_path: str) -> LocalHookHandler:
     )
 
 
+@pytest.mark.parametrize(
+    "capabilities",
+    (
+        set(),
+        frozenset({"instructions"}),
+    ),
+)
+def test_memory_setup_context_requires_typed_frozen_capabilities(
+    capabilities: object,
+) -> None:
+    with pytest.raises(ValueError, match="agent_capabilities"):
+        MemorySetupContext(
+            benchmark_run_id="run-1",
+            scenario_id="scenario-1",
+            coding_task_id="task-1",
+            task_position=1,
+            public_task_specification="Fix the task",
+            agent_capabilities=capabilities,  # type: ignore[arg-type]
+            memory_state_view=MemoryStateView(()),
+        )
+
+
 def test_instruction_content_cannot_forge_managed_block_markers() -> None:
     with pytest.raises(ValueError, match="managed block marker"):
         AgentInstructions(
             contribution_id="instructions",
             owner="mechanism",
             managed_block_id="memory-v1",
-            content=(
-                "Safe text.\n"
-                "<!-- agent-memory-lab:memory-v1:end -->\n"
-                "Unmanaged text."
-            ),
+            content=("Safe text.\n" "<!-- agent-memory-lab:memory-v1:end -->\n" "Unmanaged text."),
         )
 
 
@@ -126,7 +148,7 @@ def test_memory_setup_plan_requires_the_capability_used_by_agent_setup_contribut
         )
 
 
-def test_memory_setup_plan_rejects_duplicate_managed_instruction_block_ids() -> None:
+def test_memory_setup_plan_allows_only_one_instruction_contribution_in_v1() -> None:
     contributions = tuple(
         AgentInstructions(
             contribution_id=contribution_id,
@@ -137,13 +159,40 @@ def test_memory_setup_plan_rejects_duplicate_managed_instruction_block_ids() -> 
         for contribution_id, content in (("first", "First."), ("second", "Second."))
     )
 
-    with pytest.raises(ValueError, match="managed instruction block ids must be unique"):
+    with pytest.raises(ValueError, match="at most one agent instructions contribution"):
         MemorySetupPlan(
             mechanism_id="mechanism",
             coding_task_id="coding-task",
             contributions=contributions,
             state_scopes=(),
             required_agent_capabilities=frozenset({AgentCapability.INSTRUCTIONS}),
+            audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+        )
+
+
+def test_memory_setup_plan_allows_only_one_native_hook_bundle_in_v1() -> None:
+    contributions = tuple(
+        AgentHookBundle(
+            contribution_id=f"hooks-{hook_id}",
+            owner="mechanism",
+            hooks=(
+                AgentHook(
+                    hook_id=hook_id,
+                    event=AgentHookEvent.SESSION_START,
+                    handler=local_handler(f".memory/hooks/{hook_id}.sh"),
+                ),
+            ),
+        )
+        for hook_id in ("first", "second")
+    )
+
+    with pytest.raises(ValueError, match="at most one agent-native hook contribution"):
+        MemorySetupPlan(
+            mechanism_id="mechanism",
+            coding_task_id="coding-task",
+            contributions=contributions,
+            state_scopes=(),
+            required_agent_capabilities=frozenset({AgentCapability.HOOKS}),
             audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
         )
 
@@ -224,6 +273,30 @@ def test_hook_bundle_rejects_distinct_handler_paths_with_an_ancestor_overlap() -
                     local_handler(".memory/hooks/stop.sh"),
                 ),
             ),
+        )
+
+
+def test_skill_bundle_rejects_file_and_parent_collisions() -> None:
+    with pytest.raises(ValueError, match="parent of another file"):
+        SkillBundle(
+            contribution_id="skills",
+            owner="mechanism",
+            files=(
+                DeterministicFile(PurePosixPath("skill/SKILL.md"), b"# Skill\n"),
+                DeterministicFile(PurePosixPath("skill/SKILL.md/nested"), b"invalid\n"),
+            ),
+        )
+
+
+def test_tool_bundle_rejects_host_path_tokens() -> None:
+    with pytest.raises(ValueError, match="safe stable command tokens"):
+        ToolBundle(
+            contribution_id="tools",
+            owner="mechanism",
+            executable="tool",
+            version="1.0.0",
+            source_revision="a" * 40,
+            allowed_subcommands=(("run", "/host/credentials"),),
         )
 
 

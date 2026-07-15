@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Iterator
 
 import pytest
 
@@ -64,9 +63,7 @@ def _docker_is_ready() -> bool:
     )
 
 
-pytestmark = pytest.mark.skipif(
-    not _docker_is_ready(), reason="cached pytest Docker image absent"
-)
+pytestmark = pytest.mark.skipif(not _docker_is_ready(), reason="cached pytest Docker image absent")
 
 
 _PROVIDER_FIXTURE_SCRIPT = """
@@ -163,9 +160,7 @@ class ProviderFixtureExecutionEnvironment(ExecutionEnvironment):
             delegate=self._delegate.open_coding_task_environment(request),
         )
 
-    def run_evaluation_phase(
-        self, request: EvaluationPhaseRequest
-    ) -> EvaluationPhaseExecution:
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
         return self._delegate.run_evaluation_phase(request)
 
 
@@ -188,9 +183,7 @@ class _ProviderFixtureCodingTaskEnvironment(CodingTaskEnvironment):
         return self._delegate.finalization_phase(request)
 
     def detach_memory_mount_bindings(self, *, deadline_monotonic: float) -> None:
-        self._delegate.detach_memory_mount_bindings(
-            deadline_monotonic=deadline_monotonic
-        )
+        self._delegate.detach_memory_mount_bindings(deadline_monotonic=deadline_monotonic)
 
     def close(self) -> EnvironmentCloseResult:
         return self._delegate.close()
@@ -311,10 +304,7 @@ def test_production_agent_completes_minimal_harness_through_public_execution_sea
     assert result.raw_coding_task_result.first_green_attempt == 2
     assert len(attempts) == 2
     assert attempts[0].published_feedback is not None
-    assert (
-        attempts[0].agent_result.agent_session_id
-        == attempts[1].agent_result.agent_session_id
-    )
+    assert attempts[0].agent_result.agent_session_id == attempts[1].agent_result.agent_session_id
     assert [attempt.agent_result.model_turn_count for attempt in attempts] == [1, 1]
     assert [attempt.agent_result.tool_action_count for attempt in attempts] == [0, 1]
     assert finalization.session_summary.model_usage == 0

@@ -34,7 +34,7 @@ class SyntheticSetupMechanism(MemoryMechanism):
                     files=(
                         DeterministicFile(
                             PurePosixPath(".agent-memory/setup/task-position.txt"),
-                            f"task-position={context.task_position}\n".encode("utf-8"),
+                            f"task-position={context.task_position}\n".encode(),
                         ),
                     ),
                 ),

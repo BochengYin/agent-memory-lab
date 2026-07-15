@@ -12,8 +12,11 @@ and must return only fixed-schema sanitized evidence.
 | `container_execution_safety_skeleton` | Can a task container use tmpfs HOME, no recorder/credential mounts, no network, and leave no container behind? |
 | `container_execution_agent_phase_lease` | Can every exit path use one close barrier, with a close clock independent from the Agent clock? |
 | `container_execution_attempt_grant_stream` | Can REVOKING reject new requests, drain/cancel in-flight streams, and retain late usage on the old Attempt? |
+| `container_execution_gateway_only_topology` | Can real internal networks enforce gateway-only fake auth/model routes while independent Attempt grants revoke and drain real streams? |
+| `container_execution_hook_init_only` | Can pinned provider CLIs activate immutable local hook configuration without credentials or model turns, including timeout and failure dispatch? |
 | `container_execution_readonly_finalization` | Can finalization keep candidate code read-only, memory state writable, networking denied, and model usage at zero? |
 | `container_execution_provider_cli_preflight` | Does the pinned Linux image expose the expected Claude/Codex versions, Codex stable hooks, and Claude's credential-free init-only SessionStart seam? |
+| `host_process_hard_deadline` | Can a separate OS-process supervisor kill and reap host adapter code that catches `BaseException` forever? |
 
 Run all currently authorized checks from the repository root:
 
@@ -21,16 +24,22 @@ Run all currently authorized checks from the repository root:
 python3 tools/feasibility_checks/container_execution_safety_skeleton/check.py
 python3 tools/feasibility_checks/container_execution_agent_phase_lease/check.py
 python3 tools/feasibility_checks/container_execution_attempt_grant_stream/check.py
+python3 tools/feasibility_checks/container_execution_gateway_only_topology/check.py
+python3 tools/feasibility_checks/container_execution_hook_init_only/check.py
 python3 tools/feasibility_checks/container_execution_readonly_finalization/check.py
 python3 tools/feasibility_checks/container_execution_provider_cli_preflight/check.py
+python3 tools/feasibility_checks/host_process_hard_deadline/check.py
 ```
 
-The Docker checks require a running daemon and a locally cached
-`python:3.11-alpine` image. They never pull an image.
-The provider CLI preflight instead requires the separately built pinned image
-documented in `container_execution_provider_cli_image/README.md`; it also uses
-`--pull never` and reports the resolved Linux architecture and local content ID
-in its fixed schema.
+Docker-backed checks require a running daemon and never pull an image. The
+safety skeleton, gateway-only fake-upstream topology, and read-only
+finalization checks use a locally cached `python:3.11-alpine` image. Both the
+provider CLI preflight and the hook init-only check instead require the
+separately built provider image documented in
+`container_execution_provider_cli_image/README.md`; both use `--pull never`
+and report the resolved Linux architecture and local content ID in their fixed
+schemas. That local tag is a feasibility input, not the formal per-platform
+production image digest.
 
 ## Explicitly authorized credential-bearing check
 
@@ -52,17 +61,17 @@ unchanged, and force-removes the finite-lifetime container by immutable ID. Its
 direct provider egress is not evidence for refresh or the required gateway-only
 topology.
 
-## Known host-side deadline gate
+## Host-side deadline gate
 
-The current Agent-phase watchdog and main-thread signal interrupt prove bounded
-shutdown for Python-level adapter code and for all work delegated through the
-process transport. Python cannot guarantee hard interruption of an
-uncooperative native extension, or of adapter code that deliberately catches
-`BaseException` and never returns. Production provider adapters therefore must
-either run their host-side control loop behind a separately supervised process
-boundary, or provide equivalent executable evidence that they perform no such
-unbounded host-thread work. This gate must pass before a production OAuth adapter
-is admitted; the credential-free diagnostic harness does not claim that proof.
+Python-level signal interruption remains insufficient for an uncooperative
+native extension or adapter code that catches `BaseException`. The
+`host_process_hard_deadline` tracer now proves the reusable separate-process
+boundary: deadline expiry kills the fresh process group, reaps the direct
+worker, proves no group member remains executable, and fails closed with typed
+evidence in less than the bounded override. Worker result IPC is size-bounded
+and remains under the same absolute deadline.
+Production OAuth adapters must execute their host-side control loop through this
+boundary; the tracer alone does not claim that an adapter has been integrated.
 
 ## Remaining feasibility gates
 
@@ -70,9 +79,27 @@ is admitted; the credential-free diagnostic harness does not claim that proof.
   currently has no authenticated Claude credential source.
 - Codex access-token continuation passes, but forced refresh is deliberately not
   exercised. The real host refresh token is never staged.
-- Gateway-only OAuth refresh remains unimplemented for both providers.
-- Real turn hook cadence, Codex project trust, and exact hook-hash trust remain
-  separate checks; credential-free `--init-only` proves only Claude SessionStart.
+- Real provider OAuth refresh remains unimplemented for both providers. The
+  credential-free fake-upstream topology now proves the network and grant
+  lifecycle substrate, but cannot establish either provider CLI's OAuth route
+  compatibility.
+- Real hook cadence remains unresolved for both the long-lived-process and
+  per-Attempt CLI-resume implementations. This includes Claude
+  `SessionStart`/`SessionEnd`, per-turn `UserPromptSubmit`/`Stop`, and Codex's
+  supported native events.
+- Duplicate-event handler idempotency, real `Stop` exit-2 blocking, Claude
+  `PostToolUse` payload/context injection, and the three pinned
+  SelfImprovementLoop matcher/payload/context mappings remain unproven.
+- Codex project trust and exact hook-hash trust remain separate gates. The
+  credential-free init-only check proves Claude `SessionStart` dispatch,
+  immutable config/handler, all three init-only exit statuses, and
+  timeout/failure mechanics, but cannot substitute for authorized provider
+  turns.
+- `ToolBundle` currently records an `expected_surface_only` declaration and
+  fails closed unless the composition root supplies exact image-provided
+  executable/version/revision/hash evidence. Frozen v8.1 has no whole-shell
+  command-policy seam, so exact subcommand enforcement and proof that an Agent
+  cannot bypass the declared executable remain a formal-run feasibility gate.
 
 Neither the synthetic preflight nor the direct-egress Codex continuation result
 is evidence that the combined provider OAuth/gateway topology works.

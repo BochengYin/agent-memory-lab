@@ -1,0 +1,19 @@
+{
+  "adapter_profile": "default-no-router-v1",
+  "allowed_subcommands": [
+    ["record-reuse"],
+    ["record-reuse-check"]
+  ],
+  "commit": "b6607b01140b095481a0aeaf733ae8553fea94e9",
+  "commit_tree": "be87e182dd7c596f76fd41878cb21674537003e8",
+  "content_module_sha256": "b788610fdcab6c6c082e50691c2c08fcc17fd3414f162c5c3c171c969cbc118a",
+  "generated_home_state_sha256": "a980287afd44f636c7c8d7648296d7e111d9c5d628ad028465e14d597982c996",
+  "generated_repo_state_sha256": "77c66aa288641dd6ced138bdf59b54aa24afe576972860af6ab8dda27134af47",
+  "generated_skill_bundle_sha256": "824afef82406a93f675bc16f02fad46efa5054a2cdef4627c3363bd03cd6b5ba",
+  "license": "MIT",
+  "license_sha256": "afe9b893fb6e09d18ede1f439b19b449e51edc2e49da5923c86529f905b746c2",
+  "package_version": "0.1.40",
+  "repository": "BochengYin/ai-wiki-toolkit",
+  "skills_tree": "212f871994f128eddc4b32be0092be6b9478fe78",
+  "source_tree": "ee083a5b049b5b78eb75330dda361c2e9d026c32"
+}

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import TypeAlias
+from typing import TypeAlias, get_args
 
 from agent_memory_lab.models.agent import (
     AgentPhaseResult,
@@ -26,6 +27,7 @@ from agent_memory_lab.models.execution import (
     FinalizationEvidence,
 )
 from agent_memory_lab.models.feedback import PublicFeedback
+from agent_memory_lab.models.immutability import is_canonical_run_record_graph
 from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
@@ -54,18 +56,36 @@ class PolicyResolutionRecord:
     policies: ResolvedPolicies
 
     def __post_init__(self) -> None:
-        if not self.policy_resolution_id:
-            raise ValueError("policy_resolution_id must not be empty")
+        if type(self.policy_resolution_id) is not str or not self.policy_resolution_id:
+            raise ValueError("policy_resolution_id must be a non-empty string")
+        if type(self.policies) is not ResolvedPolicies:
+            raise ValueError("policies must be ResolvedPolicies")
 
 
 @dataclass(frozen=True)
 class PositionReached:
     task_position: int
 
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
+
 
 @dataclass(frozen=True)
 class PositionSealed:
     task_position: int
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
 
 
 class EnvironmentResourceDisposition(str, Enum):
@@ -139,13 +159,37 @@ class AttemptRecord:
     published_feedback: PublicFeedback | None
 
     def __post_init__(self) -> None:
-        if isinstance(self.task_position, bool) or self.task_position <= 0:
-            raise ValueError("task_position must be positive")
-        if isinstance(self.attempt_number, bool) or self.attempt_number <= 0:
-            raise ValueError("attempt_number must be positive")
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
+        if (
+            isinstance(self.attempt_number, bool)
+            or not isinstance(self.attempt_number, int)
+            or self.attempt_number <= 0
+        ):
+            raise ValueError("attempt_number must be a positive integer")
         for name in ("attempt_id", "policy_resolution_id"):
-            if not getattr(self, name):
-                raise ValueError(f"{name} must not be empty")
+            if type(getattr(self, name)) is not str or not getattr(self, name):
+                raise ValueError(f"{name} must be a non-empty string")
+        if self.input_feedback_source_attempt_id is not None and (
+            type(self.input_feedback_source_attempt_id) is not str
+            or not self.input_feedback_source_attempt_id
+        ):
+            raise ValueError("input_feedback_source_attempt_id must be a non-empty string or None")
+        if type(self.phase_evidence) is not AgentPhaseEvidence:
+            raise ValueError("phase_evidence must be AgentPhaseEvidence")
+        if type(self.agent_result) is not AgentPhaseResult:
+            raise ValueError("agent_result must be AgentPhaseResult")
+        if type(self.evaluation) is not EvaluationExecutionResult:
+            raise ValueError("evaluation must be EvaluationExecutionResult")
+        if (
+            self.published_feedback is not None
+            and type(self.published_feedback) is not PublicFeedback
+        ):
+            raise ValueError("published_feedback must be PublicFeedback or None")
         if self.phase_evidence.attempt_id != self.attempt_id:
             raise ValueError("Agent phase evidence attempt id does not match AttemptRecord")
         if self.agent_result.attempt_id != self.attempt_id:
@@ -196,13 +240,32 @@ class PartialAttemptRecord:
     guard_asset_divergence: GuardAssetDivergenceEvidence
 
     def __post_init__(self) -> None:
-        if isinstance(self.task_position, bool) or self.task_position <= 0:
-            raise ValueError("task_position must be positive")
-        if isinstance(self.attempt_number, bool) or self.attempt_number <= 0:
-            raise ValueError("attempt_number must be positive")
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
+        if (
+            isinstance(self.attempt_number, bool)
+            or not isinstance(self.attempt_number, int)
+            or self.attempt_number <= 0
+        ):
+            raise ValueError("attempt_number must be a positive integer")
         for name in ("attempt_id", "policy_resolution_id"):
-            if not getattr(self, name):
-                raise ValueError(f"{name} must not be empty")
+            if type(getattr(self, name)) is not str or not getattr(self, name):
+                raise ValueError(f"{name} must be a non-empty string")
+        if self.input_feedback_source_attempt_id is not None and (
+            type(self.input_feedback_source_attempt_id) is not str
+            or not self.input_feedback_source_attempt_id
+        ):
+            raise ValueError("input_feedback_source_attempt_id must be a non-empty string or None")
+        if type(self.phase_evidence) is not AgentPhaseEvidence:
+            raise ValueError("phase_evidence must be AgentPhaseEvidence")
+        if type(self.agent_result) is not AgentPhaseResult:
+            raise ValueError("agent_result must be AgentPhaseResult")
+        if type(self.guard_asset_divergence) is not GuardAssetDivergenceEvidence:
+            raise ValueError("guard_asset_divergence must be GuardAssetDivergenceEvidence")
         if self.phase_evidence.attempt_id != self.attempt_id:
             raise ValueError("Agent phase evidence attempt id does not match partial Attempt")
         if self.agent_result.attempt_id != self.attempt_id:
@@ -213,6 +276,35 @@ class PartialAttemptRecord:
         )
         if deadline_exit != timeout_termination:
             raise ValueError("Agent deadline exit and timeout termination must agree")
+
+
+@dataclass(frozen=True)
+class BenchmarkRunSummaryCommitment:
+    """Terminal binding from a record prefix to one summary semantic projection."""
+
+    commitment_version: int
+    prefix_sha256: str
+    prefix_byte_count: int
+    prefix_record_count: int
+    summary_semantic_sha256: str
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.commitment_version, bool)
+            or not isinstance(self.commitment_version, int)
+            or self.commitment_version != 1
+        ):
+            raise ValueError("commitment_version must be 1")
+        for name in ("prefix_sha256", "summary_semantic_sha256"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+                raise ValueError(f"{name} must be a lowercase SHA-256 hex digest")
+        for name in ("prefix_byte_count", "prefix_record_count"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.prefix_byte_count < self.prefix_record_count:
+            raise ValueError("prefix_byte_count cannot be smaller than prefix_record_count")
 
 
 RunRecordPayload: TypeAlias = (
@@ -240,7 +332,10 @@ RunRecordPayload: TypeAlias = (
     | FailedBetweenPositions
     | BenchmarkRunDisposition
     | ScenarioRegressionLedger
+    | BenchmarkRunSummaryCommitment
 )
+
+_RUN_RECORD_PAYLOAD_TYPES = get_args(RunRecordPayload)
 
 
 @dataclass(frozen=True)
@@ -251,6 +346,33 @@ class RunRecordEnvelope:
     recorded_at_utc: datetime
     task_position: int | None
     payload: RunRecordPayload
+
+    def __post_init__(self) -> None:
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError("schema_version must be 1")
+        if type(self.record_id) is not str or not self.record_id:
+            raise ValueError("record_id must be a non-empty string")
+        if (
+            isinstance(self.sequence_number, bool)
+            or not isinstance(self.sequence_number, int)
+            or self.sequence_number <= 0
+        ):
+            raise ValueError("sequence_number must be a positive integer")
+        if not isinstance(self.recorded_at_utc, datetime) or (
+            self.recorded_at_utc.utcoffset() is None
+            or self.recorded_at_utc.utcoffset().total_seconds() != 0
+        ):
+            raise ValueError("recorded_at_utc must be a timezone-aware UTC datetime")
+        if self.task_position is not None and (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer or None")
+        if type(self.payload) not in _RUN_RECORD_PAYLOAD_TYPES:
+            raise ValueError("payload must be a canonical RunRecordPayload value")
+        if not is_canonical_run_record_graph(self.payload):
+            raise ValueError("RunRecordPayload must be deeply immutable and canonical")
 
     @property
     def payload_type(self) -> str:

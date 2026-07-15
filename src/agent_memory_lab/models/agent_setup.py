@@ -4,16 +4,155 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import PurePosixPath
 
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     MemoryIntegrationPoint,
+    validate_deterministic_file_set,
     validate_optional_sha256,
     validate_stable_identifier,
     validate_strict_relative_path,
 )
+
+
+@dataclass(frozen=True)
+class SkillBundle:
+    """Package-owned skill trees, relative to the selected Agent's skill root."""
+
+    contribution_id: str
+    owner: str
+    files: tuple[DeterministicFile, ...]
+    integration_point: MemoryIntegrationPoint = field(
+        init=False,
+        default=MemoryIntegrationPoint.AGENT_SKILLS,
+    )
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("contribution_id", self.contribution_id)
+        validate_stable_identifier("owner", self.owner)
+        validate_deterministic_file_set("files", self.files, allow_empty=False)
+        paths = tuple(file.relative_path for file in self.files)
+        if len(paths) != len(set(paths)):
+            raise ValueError("SkillBundle file paths must be unique")
+        if any(len(path.parts) < 2 for path in paths):
+            raise ValueError("SkillBundle files must be nested below a skill directory")
+        skill_directories = {path.parts[0] for path in paths}
+        if any(
+            PurePosixPath(skill_directory, "SKILL.md") not in set(paths)
+            for skill_directory in skill_directories
+        ):
+            raise ValueError("every skill directory must contain SKILL.md")
+
+
+@dataclass(frozen=True)
+class RenderedSkillBundle:
+    """A package-owned skill tree resolved below one provider's project skill root."""
+
+    contribution_id: str
+    owner: str
+    provider_id: str
+    files: tuple[DeterministicFile, ...]
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("contribution_id", self.contribution_id)
+        validate_stable_identifier("owner", self.owner)
+        validate_stable_identifier("provider_id", self.provider_id)
+        validate_deterministic_file_set("files", self.files, allow_empty=False)
+
+
+@dataclass(frozen=True)
+class ToolBundle:
+    """One pinned local executable with an exact subcommand allowlist."""
+
+    contribution_id: str
+    owner: str
+    executable: str
+    version: str
+    source_revision: str
+    allowed_subcommands: tuple[tuple[str, ...], ...]
+    integration_point: MemoryIntegrationPoint = field(
+        init=False,
+        default=MemoryIntegrationPoint.AGENT_TOOLS,
+    )
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("contribution_id", self.contribution_id)
+        validate_stable_identifier("owner", self.owner)
+        validate_stable_identifier("executable", self.executable)
+        validate_stable_identifier("version", self.version)
+        if (
+            not isinstance(self.source_revision, str)
+            or len(self.source_revision) != 40
+            or any(character not in "0123456789abcdef" for character in self.source_revision)
+        ):
+            raise ValueError("source_revision must be a lowercase 40-character Git object id")
+        if (
+            type(self.allowed_subcommands) is not tuple
+            or not self.allowed_subcommands
+            or any(
+                type(command) is not tuple
+                or not command
+                or any(
+                    not isinstance(token, str)
+                    or not token
+                    or token.startswith("-")
+                    or any(character.isspace() for character in token)
+                    or "\x00" in token
+                    for token in command
+                )
+                for command in self.allowed_subcommands
+            )
+        ):
+            raise ValueError("allowed_subcommands must contain safe non-empty argument tuples")
+        if len(self.allowed_subcommands) != len(set(self.allowed_subcommands)):
+            raise ValueError("allowed_subcommands must be unique")
+        try:
+            for command in self.allowed_subcommands:
+                for token in command:
+                    validate_stable_identifier("command token", token)
+        except ValueError as error:
+            raise ValueError(
+                "allowed_subcommands must contain safe stable command tokens"
+            ) from error
+
+
+@dataclass(frozen=True)
+class ResolvedToolArtifact:
+    """Positive evidence for one exact executable already admitted in the Agent image."""
+
+    evidence_id: str
+    executable: str
+    version: str
+    source_revision: str
+    container_path: PurePosixPath
+    content_sha256: str
+
+    def __post_init__(self) -> None:
+        for name in ("evidence_id", "executable", "version"):
+            validate_stable_identifier(name, getattr(self, name))
+        if (
+            not isinstance(self.source_revision, str)
+            or len(self.source_revision) != 40
+            or any(character not in "0123456789abcdef" for character in self.source_revision)
+        ):
+            raise ValueError("source_revision must be a lowercase 40-character Git object id")
+        if (
+            not isinstance(self.container_path, PurePosixPath)
+            or not self.container_path.is_absolute()
+            or self.container_path == PurePosixPath("/")
+            or ".." in self.container_path.parts
+            or "\x00" in str(self.container_path)
+            or "," in str(self.container_path)
+        ):
+            raise ValueError("container_path must be a strict absolute POSIX executable path")
+        if (
+            not isinstance(self.content_sha256, str)
+            or len(self.content_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in self.content_sha256)
+        ):
+            raise ValueError("content_sha256 must be a lowercase SHA-256 hex digest")
 
 
 @dataclass(frozen=True)
@@ -60,7 +199,7 @@ class RenderedAgentInstructions:
             raise ValueError("content must be non-empty immutable bytes")
 
 
-class AgentHookEvent(str, Enum):
+class AgentHookEvent(StrEnum):
     SESSION_START = "session_start"
     USER_PROMPT_SUBMIT = "user_prompt_submit"
     PRE_TOOL_USE = "pre_tool_use"
@@ -69,11 +208,11 @@ class AgentHookEvent(str, Enum):
     SESSION_END = "session_end"
 
 
-class ToolCategory(str, Enum):
+class ToolCategory(StrEnum):
     SHELL_COMMAND = "shell_command"
 
 
-class HookHandlerExecutionPolicy(str, Enum):
+class HookHandlerExecutionPolicy(StrEnum):
     LOCAL_ONLY = "local_only"
 
 

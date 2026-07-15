@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from inspect import signature
 
@@ -14,6 +15,7 @@ from agent_memory_lab.interfaces.coding_agent import (
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
     AgentProcessDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
 )
 from agent_memory_lab.interfaces.transport import AgentProcessTransport
 from agent_memory_lab.models.agent import (
@@ -23,6 +25,10 @@ from agent_memory_lab.models.agent import (
     AgentProcessResult,
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
+)
+from agent_memory_lab.models.execution import (
+    AgentProcessOutputEvidence,
+    AgentProcessStreamCaptureEvidence,
 )
 from agent_memory_lab.models.policies import AttemptPolicy
 
@@ -76,6 +82,35 @@ def start_session(
 
 def phase(attempt_id: str, input_text: str) -> AgentPhaseRequest:
     return AgentPhaseRequest(attempt_id, input_text, AttemptPolicy())
+
+
+def output_limit_error(partial_stdout: str) -> AgentProcessOutputLimitExceeded:
+    stdout_bytes = partial_stdout.encode("utf-8")
+    return AgentProcessOutputLimitExceeded(
+        "synthetic output limit",
+        partial_stdout=partial_stdout,
+        partial_stderr="",
+        output_evidence=AgentProcessOutputEvidence(
+            output_limit_bytes=len(stdout_bytes),
+            stdout=AgentProcessStreamCaptureEvidence(
+                len(stdout_bytes) + 1,
+                len(stdout_bytes),
+                hashlib.sha256(stdout_bytes + b"x").hexdigest(),
+                True,
+            ),
+            stderr=AgentProcessStreamCaptureEvidence(
+                0,
+                0,
+                hashlib.sha256(b"").hexdigest(),
+                True,
+            ),
+            output_limit_exceeded=True,
+            termination_requested=True,
+            process_reaped=True,
+            streams_drained=True,
+            process_group_quiescent=True,
+        ),
+    )
 
 
 def test_codex_creates_one_thread_then_resumes_it_for_the_next_attempt() -> None:
@@ -161,9 +196,7 @@ def test_codex_treats_leading_dash_inputs_as_prompts_on_start_and_resume() -> No
 
 
 def test_codex_keeps_hook_trust_blocked_even_with_an_external_sandbox() -> None:
-    assert "external_hook_hashes_verified" not in signature(
-        CodexCodingAgent
-    ).parameters
+    assert "external_hook_hashes_verified" not in signature(CodexCodingAgent).parameters
 
     session = start_session(
         CodexCodingAgent(
@@ -302,9 +335,7 @@ def test_codex_maps_malformed_output_and_nonzero_exit_to_typed_failures() -> Non
 
 def test_codex_fails_closed_when_a_process_result_has_no_provider_thread() -> None:
     session = start_session(CodexCodingAgent(executable="codex-fixture"))
-    transport = SequencedTransport(
-        [AgentProcessResult(17, "", "sensitive provider stderr")]
-    )
+    transport = SequencedTransport([AgentProcessResult(17, "", "sensitive provider stderr")])
 
     with pytest.raises(
         AgentSessionContinuityError,
@@ -325,9 +356,7 @@ def test_codex_fails_closed_when_transport_cannot_return_thread_evidence(
     session = start_session(CodexCodingAgent(executable="codex-fixture"))
 
     class RaisingTransport(AgentProcessTransport):
-        def execute_agent_process(
-            self, request: AgentProcessRequest
-        ) -> AgentProcessResult:
+        def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
             del request
             raise transport_error
 
@@ -335,9 +364,7 @@ def test_codex_fails_closed_when_transport_cannot_return_thread_evidence(
         AgentSessionContinuityError,
         match="Codex provider thread could not be proven",
     ) as error:
-        session.run_agent_phase(
-            phase("attempt-1", "Implement the task."), RaisingTransport()
-        )
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), RaisingTransport())
 
     assert "sensitive" not in str(error.value)
 
@@ -347,16 +374,12 @@ def test_codex_preserves_typed_agent_phase_deadline() -> None:
     deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
 
     class DeadlineTransport(AgentProcessTransport):
-        def execute_agent_process(
-            self, request: AgentProcessRequest
-        ) -> AgentProcessResult:
+        def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
             del request
             raise deadline
 
     with pytest.raises(AgentPhaseDeadlineExceeded) as raised:
-        session.run_agent_phase(
-            phase("attempt-1", "Implement the task."), DeadlineTransport()
-        )
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), DeadlineTransport())
 
     assert raised.value is deadline
 
@@ -369,9 +392,7 @@ def test_codex_fails_closed_after_a_first_deadline_without_a_thread_id() -> None
         def __init__(self) -> None:
             self.requests: list[AgentProcessRequest] = []
 
-        def execute_agent_process(
-            self, request: AgentProcessRequest
-        ) -> AgentProcessResult:
+        def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
             self.requests.append(request)
             raise deadline
 
@@ -405,9 +426,7 @@ def test_codex_resumes_a_thread_observed_before_its_first_process_deadline() -> 
         def __init__(self) -> None:
             self.requests: list[AgentProcessRequest] = []
 
-        def execute_agent_process(
-            self, request: AgentProcessRequest
-        ) -> AgentProcessResult:
+        def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
             call_index = len(self.requests)
             self.requests.append(request)
             if call_index == 0:
@@ -433,6 +452,34 @@ def test_codex_resumes_a_thread_observed_before_its_first_process_deadline() -> 
     assert "thread-before-first-deadline" in transport.requests[1].arguments
 
 
+def test_codex_preserves_typed_output_limit_and_resumes_observed_thread() -> None:
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    error = output_limit_error(
+        json.dumps({"type": "thread.started", "thread_id": "thread-before-output-limit"})
+    )
+
+    class OutputLimitThenSuccessTransport(AgentProcessTransport):
+        def __init__(self) -> None:
+            self.requests: list[AgentProcessRequest] = []
+
+        def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
+            self.requests.append(request)
+            if len(self.requests) == 1:
+                raise error
+            return AgentProcessResult(0, codex_output("thread-before-output-limit"), "")
+
+    transport = OutputLimitThenSuccessTransport()
+
+    with pytest.raises(AgentProcessOutputLimitExceeded) as raised:
+        session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    session.run_agent_phase(phase("attempt-2", "Continue after the limit."), transport)
+
+    assert raised.value is error
+    assert "resume" not in transport.requests[0].arguments
+    assert "resume" in transport.requests[1].arguments
+    assert "thread-before-output-limit" in transport.requests[1].arguments
+
+
 def test_codex_resumes_the_observed_thread_after_a_later_deadline() -> None:
     session = start_session(CodexCodingAgent(executable="codex-fixture"))
     deadline = AgentPhaseDeadlineExceeded("typed Agent deadline")
@@ -441,9 +488,7 @@ def test_codex_resumes_the_observed_thread_after_a_later_deadline() -> None:
         def __init__(self) -> None:
             self.requests: list[AgentProcessRequest] = []
 
-        def execute_agent_process(
-            self, request: AgentProcessRequest
-        ) -> AgentProcessResult:
+        def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
             call_index = len(self.requests)
             self.requests.append(request)
             if call_index == 1:

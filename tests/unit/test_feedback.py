@@ -13,16 +13,17 @@ from agent_memory_lab.models.evaluation import (
     PrivateEvaluationResult,
     PrivateTestDetail,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.feedback import PublicFeedback
 
 
 @pytest.mark.parametrize(
     ("overrides", "expected_error"),
     (
+        ({"source_attempt_id": 1}, "source_attempt_id"),
         ({"task_position": 1.0}, "task_position"),
         ({"task_position": True}, "task_position"),
         ({"task_passed": 0}, "task_passed"),

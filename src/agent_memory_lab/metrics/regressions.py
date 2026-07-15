@@ -366,7 +366,7 @@ def _sealed_task_regression_evidence(
     return tuple(
         CodingTaskRegressionEvidence(
             task_position=position,
-            active_guards=guards,
+            active_guards=tuple(guard for guard in guards if guard.is_active_for_task(position)),
             snapshots=tuple(snapshots_by_position[position]),
         )
         for position in snapshots_by_position

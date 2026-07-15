@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -16,6 +17,7 @@ from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
     execute_diagnostic_run,
 )
 from agent_memory_lab.feedback.sanitized_failure_feedback import SanitizedFailureFeedbackProjector
+from agent_memory_lab.implementations.agents.codex.renderer import CodexAgentSetupRenderer
 from agent_memory_lab.implementations.agents.reference_solution import ReferenceSolutionAgent
 from agent_memory_lab.implementations.memory_mechanisms.synthetic_setup import (
     SyntheticSetupMechanism,
@@ -30,6 +32,7 @@ from agent_memory_lab.interfaces.coding_agent import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
     CodingTaskEnvironment,
     ExecutionEnvironment,
     ExecutionEnvironmentError,
@@ -55,6 +58,7 @@ from agent_memory_lab.memory.setup_manager import (
 )
 from agent_memory_lab.memory.state_observer import MemorySurfaceObserver
 from agent_memory_lab.models.agent import (
+    AgentCapability,
     AgentPhaseErrorKind,
     AgentPhaseRequest,
     AgentPhaseResult,
@@ -65,6 +69,7 @@ from agent_memory_lab.models.agent import (
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
+from agent_memory_lab.models.agent_setup import AgentInstructions
 from agent_memory_lab.models.audit import (
     MemoryAuditBoundaryEvidence,
     MemoryAuditEvidenceKind,
@@ -83,13 +88,15 @@ from agent_memory_lab.models.evaluation import (
     PrivateEvaluationResult,
     PrivateTestDetail,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
+    AgentProcessOutputEvidence,
+    AgentProcessStreamCaptureEvidence,
     AttemptGrantState,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
@@ -106,12 +113,17 @@ from agent_memory_lab.models.lifecycle_execution import (
     EvaluationPhaseExecution,
 )
 from agent_memory_lab.models.memory import (
+    DeterministicFile,
+    DeterministicFileInitializer,
     MemoryAuditPolicy,
     MemoryCleanupAttribution,
     MemoryCleanupRecord,
     MemoryCleanupStatus,
+    MemoryMountTarget,
     MemorySetupContext,
     MemorySetupPlan,
+    MemoryStateMount,
+    MemoryStateScope,
 )
 from agent_memory_lab.models.memory_observation import (
     MemoryObservationEvidence,
@@ -194,6 +206,26 @@ class RecordingAgent(CodingAgent):
         del request
         self.start_count += 1
         return self.session
+
+
+class SetupAwareRecordingAgent(RecordingAgent):
+    def __init__(self) -> None:
+        super().__init__()
+        self.start_requests: list[StartCodingTaskSessionRequest] = []
+
+    @property
+    def capabilities(self) -> frozenset[AgentCapability]:
+        return frozenset({AgentCapability.INSTRUCTIONS})
+
+    @property
+    def setup_renderer(self) -> CodexAgentSetupRenderer:
+        return CodexAgentSetupRenderer()
+
+    def start_coding_task_session(
+        self, request: StartCodingTaskSessionRequest
+    ) -> CodingTaskSession:
+        self.start_requests.append(request)
+        return super().start_coding_task_session(request)
 
 
 class EmptyTransport(AgentProcessTransport):
@@ -492,6 +524,23 @@ class SequencedEvaluationEnvironment(ExecutionEnvironment):
         return evaluation_execution(request, passed=passed)
 
 
+class AgentSetupBindingEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self) -> None:
+        super().__init__(passing_attempt=1)
+        self.instruction_bytes: bytes | None = None
+
+    def open_coding_task_environment(
+        self, request: OpenCodingTaskEnvironmentRequest
+    ) -> CodingTaskEnvironment:
+        instruction_binding = next(
+            binding
+            for binding in request.memory_mount_bindings
+            if binding.relative_target == PurePosixPath("AGENTS.md")
+        )
+        self.instruction_bytes = instruction_binding.host_source.read_bytes()
+        return super().open_coding_task_environment(request)
+
+
 class SnapshotOverlayEvaluationEnvironment(SequencedEvaluationEnvironment):
     def __init__(self) -> None:
         super().__init__(passing_attempt=1)
@@ -556,9 +605,7 @@ class SpecialStateTaskEnvironment(FakeCodingTaskEnvironment):
     def agent_phase(self, request: OpenAgentPhaseRequest):
         assert self.open_request is not None
         writable_state = next(
-            binding
-            for binding in self.open_request.memory_mount_bindings
-            if binding.writable
+            binding for binding in self.open_request.memory_mount_bindings if binding.writable
         )
         os.mkfifo(writable_state.host_source / "candidate-created-fifo")
         with super().agent_phase(request) as lease:
@@ -585,9 +632,7 @@ class FinalizationQuiescenceTaskEnvironment(FakeCodingTaskEnvironment):
         def flush_stopped_finalization_process() -> None:
             assert self.open_request is not None
             writable_state = next(
-                binding
-                for binding in self.open_request.memory_mount_bindings
-                if binding.writable
+                binding for binding in self.open_request.memory_mount_bindings if binding.writable
             )
             (writable_state.host_source / "finalization-flush.txt").write_text(
                 "flushed while the finalization lease became quiescent\n",
@@ -643,6 +688,66 @@ class CountingMemoryMechanism(MemoryMechanism):
             state_scopes=(),
             required_agent_capabilities=frozenset(),
             audit_policy=MemoryAuditPolicy.NO_EXTERNAL_STATE,
+        )
+
+
+class InstructionMemoryMechanism(MemoryMechanism):
+    mechanism_id = "instruction-memory-v1"
+
+    def __init__(self) -> None:
+        self.contexts: list[MemorySetupContext] = []
+
+    def build_coding_task_setup(self, context: MemorySetupContext) -> MemorySetupPlan:
+        self.contexts.append(context)
+        return MemorySetupPlan(
+            mechanism_id=self.mechanism_id,
+            coding_task_id=context.coding_task_id,
+            contributions=(
+                AgentInstructions(
+                    contribution_id="instruction-memory",
+                    owner=self.mechanism_id,
+                    managed_block_id="workflow-v1",
+                    content="Read the declared memory before editing.",
+                ),
+            ),
+            state_scopes=(),
+            required_agent_capabilities=frozenset({AgentCapability.INSTRUCTIONS}),
+            audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+        )
+
+
+class AgentHomeStateMemoryMechanism(MemoryMechanism):
+    mechanism_id = "agent-home-state-v1"
+
+    def build_coding_task_setup(self, context: MemorySetupContext) -> MemorySetupPlan:
+        scope = MemoryStateScope(
+            scope_id="agent-home-state",
+            relative_path=PurePosixPath("agent-home-state"),
+            writable=True,
+        )
+        return MemorySetupPlan(
+            mechanism_id=self.mechanism_id,
+            coding_task_id=context.coding_task_id,
+            contributions=(
+                MemoryStateMount(
+                    contribution_id="agent-home-state-mount",
+                    owner=self.mechanism_id,
+                    state_scope_id=scope.scope_id,
+                    mount_path=PurePosixPath("memory/system"),
+                    mount_target=MemoryMountTarget.AGENT_HOME,
+                    initializer=DeterministicFileInitializer(
+                        files=(
+                            DeterministicFile(
+                                PurePosixPath("state-version.txt"),
+                                b"agent-home-state-v1\n",
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            state_scopes=(scope,),
+            required_agent_capabilities=frozenset(),
+            audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
         )
 
 
@@ -738,6 +843,55 @@ def test_failed_attempt_publishes_feedback_and_continues_the_same_session(
     )
 
 
+def test_canonical_attempt_limit_exhausts_after_exactly_ten_attempts(
+    tmp_path: Path,
+) -> None:
+    repository_root = Path(__file__).resolve().parents[2]
+    benchmark_root = repository_root / "benchmarks/coding_agent_memory_continuity"
+    expansion = expand_benchmark_suite(
+        benchmark_root / "suites/minimal-harness-v1/suite.yaml",
+        benchmark_root / "repository_scenarios",
+    )
+    policies = resolve_suite_policies(
+        expansion.suite,
+        phase_deadline_policy_override=PhaseDeadlinePolicy(2, 2, 3, 8, 2, 2, 2, 2),
+    )
+    agent = RecordingAgent()
+    mechanism = CountingMemoryMechanism()
+    environment = SequencedEvaluationEnvironment(passing_attempt=11)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            benchmark_run_id="ten-attempt-exhaustion",
+            scenario=expansion.repository_scenarios[0],
+            task_position=1,
+            work_root=tmp_path / "work",
+            policies=policies,
+            agent=agent,
+            memory_mechanism=mechanism,
+            execution_environment=environment,
+            feedback_projector=SanitizedFailureFeedbackProjector(),
+            recorder=recorder,
+        )
+    )
+
+    assert policies.attempt_policy.max_attempts_per_coding_task == 10
+    assert isinstance(result.raw_coding_task_result.outcome, Exhausted)
+    assert result.raw_coding_task_result.outcome.max_attempts == 10
+    assert result.raw_coding_task_result.first_green_attempt is None
+    assert len(agent.session.requests) == 10
+    assert len(environment.task_environment.leases) == 10
+    assert len(mechanism.contexts) == 1
+    assert agent.start_count == 1
+    assert agent.session.finalize_count == 1
+    assert [
+        envelope.payload.attempt_number
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, AttemptRecord)
+    ] == list(range(1, 11))
+
+
 def test_evaluator_snapshots_include_the_workspace_overlay_seen_by_the_agent(
     tmp_path: Path,
 ) -> None:
@@ -765,6 +919,87 @@ def test_evaluator_snapshots_include_the_workspace_overlay_seen_by_the_agent(
         EvaluationPhase.TASK_ENTRY: "task-position=1\n",
         EvaluationPhase.ATTEMPT: "task-position=1\n",
     }
+
+
+def test_diagnostic_composition_uses_agent_capabilities_renderer_and_readonly_binding(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    agent = SetupAwareRecordingAgent()
+    mechanism = InstructionMemoryMechanism()
+    environment = AgentSetupBindingEnvironment()
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "agent-setup-composition-run",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            agent,
+            mechanism,
+            environment,
+            SanitizedFailureFeedbackProjector(),
+            RunRecorder(tmp_path / "records"),
+        )
+    )
+
+    assert isinstance(result.raw_coding_task_result.outcome, Completed)
+    assert mechanism.contexts[0].agent_capabilities == agent.capabilities
+    assert agent.start_requests[0].agent_capabilities == agent.capabilities
+    assert environment.instruction_bytes == (
+        b"<!-- agent-memory-lab:instruction-memory:workflow-v1:start -->\n"
+        b"Read the declared memory before editing.\n"
+        b"<!-- agent-memory-lab:instruction-memory:workflow-v1:end -->\n"
+    )
+
+
+def test_public_diagnostic_observes_agent_home_binding_without_host_home_surface(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "records")
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "agent-home-observation-run",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            AgentHomeStateMemoryMechanism(),
+            SequencedEvaluationEnvironment(passing_attempt=1),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    observations = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryObservationEvidence)
+    ]
+    observed_surfaces = [observation.snapshot.surfaces for observation in observations]
+
+    assert isinstance(result.raw_coding_task_result.outcome, Completed)
+    assert [observation.observation_point for observation in observations] == [
+        MemoryObservationPoint.AFTER_SETUP,
+        MemoryObservationPoint.AFTER_FINALIZATION,
+        MemoryObservationPoint.AFTER_CLEANUP,
+    ]
+    assert all(len(surfaces) == 1 for surfaces in observed_surfaces)
+    assert [surfaces[0].present for surfaces in observed_surfaces] == [True, True, False]
+    observed_path = observed_surfaces[0][0].path
+    assert observed_path.is_relative_to(tmp_path / "work")
+    assert observed_path.parts[-4:] == (
+        "harness-memory-surfaces",
+        "agent-home-state-bindings",
+        "agent-home-state-mount",
+        "binding.json",
+    )
+    assert not observed_path.is_relative_to(Path.home())
+    assert all(surfaces[0].path == observed_path for surfaces in observed_surfaces)
 
 
 def test_after_finalization_observation_waits_for_lease_quiescence(
@@ -838,10 +1073,7 @@ def test_after_finalization_observation_waits_for_lease_quiescence(
         finalization_phase.resolved_timeout_seconds
         == policies.phase_deadline_policy.finalization_timeout_seconds
     )
-    assert (
-        after_finalization.snapshot.memory_state_view
-        == after_cleanup.snapshot.memory_state_view
-    )
+    assert after_finalization.snapshot.memory_state_view == after_cleanup.snapshot.memory_state_view
 
 
 def test_continue_policy_seeds_the_next_task_with_the_prior_candidate_product(
@@ -1001,6 +1233,34 @@ class FaultingAgent(CodingAgent):
         return self.session
 
 
+def synthetic_output_limit_error() -> AgentProcessOutputLimitExceeded:
+    return AgentProcessOutputLimitExceeded(
+        "synthetic Agent output quota exceeded",
+        partial_stdout="x",
+        partial_stderr="",
+        output_evidence=AgentProcessOutputEvidence(
+            output_limit_bytes=1,
+            stdout=AgentProcessStreamCaptureEvidence(
+                2,
+                1,
+                hashlib.sha256(b"xx").hexdigest(),
+                True,
+            ),
+            stderr=AgentProcessStreamCaptureEvidence(
+                0,
+                0,
+                hashlib.sha256(b"").hexdigest(),
+                True,
+            ),
+            output_limit_exceeded=True,
+            termination_requested=True,
+            process_reaped=True,
+            streams_drained=True,
+            process_group_quiescent=True,
+        ),
+    )
+
+
 def test_session_continuity_failure_aborts_before_attempt_evaluation(
     tmp_path: Path,
 ) -> None:
@@ -1012,9 +1272,7 @@ def test_session_continuity_failure_aborts_before_attempt_evaluation(
             super().__init__(passing_attempt=1)
             self.evaluation_phases: list[EvaluationPhase] = []
 
-        def run_evaluation_phase(
-            self, request: EvaluationPhaseRequest
-        ) -> EvaluationPhaseExecution:
+        def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
             self.evaluation_phases.append(request.phase)
             return super().run_evaluation_phase(request)
 
@@ -1032,9 +1290,7 @@ def test_session_continuity_failure_aborts_before_attempt_evaluation(
                 work_root=tmp_path / "work",
                 policies=policies,
                 agent=FaultingAgent(
-                    AgentSessionContinuityError(
-                        "provider session continuity could not be proven"
-                    )
+                    AgentSessionContinuityError("provider session continuity could not be proven")
                 ),
                 memory_mechanism=CountingMemoryMechanism(),
                 execution_environment=environment,
@@ -1053,9 +1309,7 @@ def test_session_continuity_failure_aborts_before_attempt_evaluation(
     assert incident.kind is IncidentKind.INFRASTRUCTURE
     assert incident.actor is IncidentActor.INFRASTRUCTURE
     assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
-    assert any(
-        isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes
-    )
+    assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
     assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 
 
@@ -1113,6 +1367,11 @@ def test_start_session_failure_closes_and_seals_the_reached_position(tmp_path: P
             CodingAgentError("synthetic typed Agent failure"),
             AgentPhaseTerminationReason.ERROR,
             AgentPhaseErrorKind.UNKNOWN,
+        ),
+        (
+            synthetic_output_limit_error(),
+            AgentPhaseTerminationReason.ERROR,
+            AgentPhaseErrorKind.RESOURCE_LIMIT,
         ),
     ],
 )
@@ -2246,20 +2505,26 @@ def test_finalization_infrastructure_failure_cannot_erase_sealed_exhaustion(
     assert result.raw_coding_task_result == task_result
     assert result.raw_benchmark_run_outcome == run_outcome
     assert result.disposition is BenchmarkRunDisposition.SCORED
-    assert len(
-        [
-            envelope
-            for envelope in recorder.envelopes
-            if isinstance(envelope.payload, ScenarioRegressionLedger)
-        ]
-    ) == 1
-    assert len(
-        [
-            envelope
-            for envelope in recorder.envelopes
-            if isinstance(envelope.payload, MemoryAuditVerdict)
-        ]
-    ) == 1
+    assert (
+        len(
+            [
+                envelope
+                for envelope in recorder.envelopes
+                if isinstance(envelope.payload, ScenarioRegressionLedger)
+            ]
+        )
+        == 1
+    )
+    assert (
+        len(
+            [
+                envelope
+                for envelope in recorder.envelopes
+                if isinstance(envelope.payload, MemoryAuditVerdict)
+            ]
+        )
+        == 1
+    )
 
 
 def test_secondary_infrastructure_path_retains_later_scored_cleanup_failure(
@@ -2600,8 +2865,7 @@ def test_close_infrastructure_failure_cannot_erase_sealed_protocol_failure(
     assert result.raw_coding_task_result == task_result
     assert result.disposition is BenchmarkRunDisposition.SCORED
     assert any(
-        isinstance(envelope.payload, ScenarioRegressionLedger)
-        for envelope in recorder.envelopes
+        isinstance(envelope.payload, ScenarioRegressionLedger) for envelope in recorder.envelopes
     )
     assert any(isinstance(envelope.payload, MemoryAuditVerdict) for envelope in recorder.envelopes)
 
@@ -2652,11 +2916,11 @@ def test_stale_surface_observed_before_seal_fails_the_current_position(
 
     def leave_workspace_surface_installed(
         self,
-        cleanup,
+        request,
         context,
     ) -> RemovedContribution:
         del self, context
-        return RemovedContribution(cleanup.contribution_id)
+        return RemovedContribution(request.cleanup_descriptor.contribution_id)
 
     monkeypatch.setattr(
         WorkspaceOverlayApplier,
@@ -2819,11 +3083,11 @@ def test_earlier_attempt_protocol_failure_wins_over_later_cleanup_protocol_failu
 
     def leave_workspace_surface_installed(
         self,
-        cleanup,
+        request,
         context,
     ) -> RemovedContribution:
         del self, context
-        return RemovedContribution(cleanup.contribution_id)
+        return RemovedContribution(request.cleanup_descriptor.contribution_id)
 
     monkeypatch.setattr(
         WorkspaceOverlayApplier,

@@ -219,14 +219,14 @@ def _parse_probe(stdout: str) -> dict[str, bool] | None:
 def _is_sha256_image_id(value: str) -> bool:
     prefix = "sha256:"
     digest = value.removeprefix(prefix)
-    return value.startswith(prefix) and len(digest) == 64 and all(
-        character in "0123456789abcdef" for character in digest
+    return (
+        value.startswith(prefix)
+        and len(digest) == 64
+        and all(character in "0123456789abcdef" for character in digest)
     )
 
 
-def _container_absence_is_proven(
-    inspection: subprocess.CompletedProcess[str], name: str
-) -> bool:
+def _container_absence_is_proven(inspection: subprocess.CompletedProcess[str], name: str) -> bool:
     return inspection.returncode != 0 and f"No such container: {name}" in inspection.stderr
 
 

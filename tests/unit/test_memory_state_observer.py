@@ -179,9 +179,7 @@ def test_one_contribution_can_observe_staging_and_every_candidate_mount_point(
     )
 
     assert [surface.present for surface in partially_removed.surfaces] == [False, True]
-    assert observer.diff(installed, partially_removed).changed_contribution_ids == (
-        "overlay",
-    )
+    assert observer.diff(installed, partially_removed).changed_contribution_ids == ("overlay",)
 
 
 def test_observed_surface_requires_an_absolute_harness_path() -> None:

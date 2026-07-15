@@ -52,7 +52,19 @@ def load_repository_scenario(scenario_root: Path) -> RepositoryScenario:
 
     coding_tasks = _load_coding_tasks(root, MANIFEST.required_list(manifest, "coding_tasks"))
     guards = _load_guards(
-        root, repository_source, MANIFEST.required_list(manifest, "authoritative_guards")
+        root,
+        repository_source,
+        MANIFEST.required_list(manifest, "authoritative_guards"),
+        valid_task_positions=frozenset(task.position for task in coding_tasks),
+    )
+    for task in coding_tasks:
+        if not any(guard.is_active_for_task(task.position) for guard in guards):
+            raise RepositoryScenarioValidationError(
+                f"CodingTask position {task.position} has no active authoritative guards"
+            )
+    candidate_python_path = _candidate_python_path(
+        manifest,
+        repository_source=repository_source,
     )
     return RepositoryScenario(
         schema_version=MANIFEST.required_schema_version(manifest),
@@ -69,7 +81,29 @@ def load_repository_scenario(scenario_root: Path) -> RepositoryScenario:
         coding_tasks=coding_tasks,
         authoritative_guards=guards,
         evaluation_invocation_plan=EvaluationInvocationPlan.sequential(guards),
+        candidate_python_path=candidate_python_path,
     )
+
+
+def _candidate_python_path(
+    manifest: dict[str, Any],
+    *,
+    repository_source: Path,
+) -> PurePosixPath:
+    raw_path = manifest.get("candidate_python_path", ".")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise RepositoryScenarioValidationError("candidate_python_path must be a non-empty string")
+    path = (
+        PurePosixPath(".")
+        if raw_path == "."
+        else MANIFEST.relative_path(raw_path, "candidate_python_path")
+    )
+    resolved = (repository_source / Path(*path.parts)).resolve()
+    if not resolved.is_relative_to(repository_source) or not resolved.is_dir():
+        raise RepositoryScenarioValidationError(
+            "candidate_python_path must name a directory inside repository_source_path"
+        )
+    return path
 
 
 def _load_coding_tasks(root: Path, raw_tasks: list[Any]) -> tuple[CodingTask, ...]:
@@ -133,7 +167,11 @@ def _optional_reference_solution_path(root: Path, task: dict[str, Any]) -> PureP
 
 
 def _load_guards(
-    root: Path, repository_source: Path, raw_guards: list[Any]
+    root: Path,
+    repository_source: Path,
+    raw_guards: list[Any],
+    *,
+    valid_task_positions: frozenset[int],
 ) -> tuple[AuthoritativeGuardDescriptor, ...]:
     if not raw_guards:
         raise RepositoryScenarioValidationError("authoritative_guards must not be empty")
@@ -182,8 +220,9 @@ def _load_guards(
         if mount_path in seen_mounts:
             raise RepositoryScenarioValidationError(f"duplicate evaluator_mount_path: {mount_path}")
         seen_mounts.add(mount_path)
-        guards.append(
-            AuthoritativeGuardDescriptor(
+        active_task_positions = _optional_active_task_positions(guard, guard_id)
+        try:
+            descriptor = AuthoritativeGuardDescriptor(
                 guard_id=guard_id,
                 visibility=visibility,
                 source_path=source_path,
@@ -205,9 +244,38 @@ def _load_guards(
                     MANIFEST.required_string(guard, "expected_phase"),
                     f"guard {guard_id} expected_phase",
                 ),
+                active_task_positions=active_task_positions,
             )
-        )
+        except ValueError as error:
+            raise RepositoryScenarioValidationError(f"guard {guard_id} {error}") from error
+        if active_task_positions is not None:
+            unknown_positions = set(active_task_positions).difference(valid_task_positions)
+            if unknown_positions:
+                rendered = ", ".join(str(position) for position in sorted(unknown_positions))
+                raise RepositoryScenarioValidationError(
+                    f"guard {guard_id} active_task_positions reference unknown "
+                    f"CodingTask positions: {rendered}"
+                )
+            expected_positions = tuple(
+                range(active_task_positions[0], active_task_positions[-1] + 1)
+            )
+            if active_task_positions != expected_positions:
+                raise RepositoryScenarioValidationError(
+                    f"guard {guard_id} active_task_positions must be contiguous"
+                )
+        guards.append(descriptor)
     return tuple(guards)
+
+
+def _optional_active_task_positions(guard: dict[str, Any], guard_id: str) -> tuple[int, ...] | None:
+    raw_positions = guard.get("active_task_positions")
+    if raw_positions is None:
+        return None
+    if not isinstance(raw_positions, list):
+        raise RepositoryScenarioValidationError(
+            f"guard {guard_id} active_task_positions must be a list"
+        )
+    return tuple(raw_positions)
 
 
 def _resolve_existing(root: Path, path: PurePosixPath, name: str) -> Path:

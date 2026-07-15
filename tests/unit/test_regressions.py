@@ -16,10 +16,10 @@ from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
     EvaluationPhase,
     EvaluationSnapshot,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
-from agent_memory_lab.models.evaluation import TestExecutionState as ObservationExecutionState
-from agent_memory_lab.models.evaluation import TestObservation as Observation
-from agent_memory_lab.models.evaluation import TestOutcome as ObservationOutcome
 from agent_memory_lab.models.regressions import (
     BehaviorRegression,
     RegressionKind,

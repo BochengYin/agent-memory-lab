@@ -15,11 +15,13 @@ def test_repeated_deadline_interrupts_restore_the_entry_signal_mask() -> None:
     entry_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
 
     for _ in range(3):
-        with pytest.raises(HostDeadlineExpired):
-            with interrupt_at_host_deadline(
+        with (
+            pytest.raises(HostDeadlineExpired),
+            interrupt_at_host_deadline(
                 deadline_monotonic=time.monotonic() + 0.01,
                 monotonic_clock=time.monotonic,
                 phase_label="test phase",
-            ):
-                time.sleep(1)
+            ),
+        ):
+            time.sleep(1)
         assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == entry_mask

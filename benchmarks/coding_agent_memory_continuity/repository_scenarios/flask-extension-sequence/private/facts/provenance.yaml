@@ -1,0 +1,22 @@
+schema_version: 1
+upstream:
+  project: Flask
+  repository: pallets/flask
+  version: 2.3.3
+  license: BSD-3-Clause
+historical_fixture:
+  repository: membench
+  inspected_revision: 9040270b7bb6834ab4dd0ba3e17af0868e47840f
+  introducing_revision: f043819df60ef3bd7ebfab2fda3b1de571960c16
+  builder: scripts/build_flask_world.py
+import:
+  copied_assets:
+    - worlds/flask/base
+    - worlds/flask/steps/*/spec.md
+    - worlds/flask/gold/*
+  excluded_patterns:
+    - __pycache__
+local_diagnostic_image:
+  repository: swe-chain
+  tag: flask-2.3.3
+  image_id: sha256:b5bf087e258648eb81438dab7a8b8a841309202899e65ff6f4f3143ebde72d0f

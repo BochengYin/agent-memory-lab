@@ -8,7 +8,6 @@ from pathlib import Path
 
 from tools.feasibility_checks.container_execution_provider_cli_preflight import check
 
-
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 CHECK = (
     REPOSITORY_ROOT
@@ -173,9 +172,7 @@ def test_preflight_reports_only_fixed_non_sensitive_success_schema(tmp_path: Pat
     assert "claude --version" in probe_script
     assert "codex --version" in probe_script
     assert "codex features list" in probe_script
-    assert probe_script.index('mkdir -p "$CODEX_HOME"') < probe_script.index(
-        "codex features list"
-    )
+    assert probe_script.index('mkdir -p "$CODEX_HOME"') < probe_script.index("codex features list")
     assert "claude --init-only" in probe_script
     assert "claude -p" not in probe_script
     assert "codex exec" not in probe_script
