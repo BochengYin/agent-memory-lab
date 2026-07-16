@@ -12,7 +12,7 @@ and must return only fixed-schema sanitized evidence.
 | `container_execution_safety_skeleton` | Can a task container use tmpfs HOME, no recorder/credential mounts, no network, and leave no container behind? |
 | `container_execution_agent_phase_lease` | Can every exit path use one close barrier, with a close clock independent from the Agent clock? |
 | `container_execution_attempt_grant_stream` | Can REVOKING reject new requests, drain/cancel in-flight streams, and retain late usage on the old Attempt? |
-| `container_execution_gateway_only_topology` | Can real internal networks enforce gateway-only fake auth/model routes while independent Attempt grants revoke and drain real streams? |
+| `container_execution_gateway_only_topology` | Can real internal networks enforce separately declared fake auth/model gateway routes while independent Attempt grants revoke and drain real streams? |
 | `container_execution_hook_init_only` | Can pinned provider CLIs activate immutable local hook configuration without credentials or model turns, including timeout and failure dispatch? |
 | `container_execution_readonly_finalization` | Can finalization keep candidate code read-only, memory state writable, networking denied, and model usage at zero? |
 | `container_execution_provider_cli_preflight` | Does the pinned Linux image expose the expected Claude/Codex versions, Codex stable hooks, and Claude's credential-free init-only SessionStart seam? |
@@ -60,7 +60,7 @@ The check pins the local Docker client and provider image content, streams
 selected values into a tmpfs HOME, substitutes an unusable refresh placeholder,
 never emits raw provider output, proves both isolated and host sources stayed
 unchanged, and force-removes the finite-lifetime container by immutable ID. Its
-direct provider egress is not evidence for refresh or the required gateway-only
+direct provider egress is not evidence for refresh or the required declared-gateways
 topology.
 
 ## Host-side deadline gate
@@ -77,12 +77,12 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
 
 ## Remaining feasibility gates
 
-- Claude OAuth/headless continuation and refresh are blocked because this host
-  currently has no authenticated Claude credential source.
+- Claude host OAuth/headless smoke passes through the official CLI. Isolated Linux
+  credential materialization and forced refresh through declared gateways remain open.
 - Codex access-token continuation passes, but forced refresh is deliberately not
   exercised. The real host refresh token is never staged.
 - Real provider OAuth refresh remains unimplemented for both providers. The
-  credential-free fake-upstream topology now proves the network and grant
+  credential-free fake-upstream topology now proves the separately declared network and grant
   lifecycle substrate, but cannot establish either provider CLI's OAuth route
   compatibility.
 - Real hook cadence remains unresolved for both the long-lived-process and
@@ -103,5 +103,5 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
   command-policy seam, so exact subcommand enforcement and proof that an Agent
   cannot bypass the declared executable remain a formal-run feasibility gate.
 
-Neither the synthetic preflight nor the direct-egress Codex continuation result
-is evidence that the combined provider OAuth/gateway topology works.
+Neither the synthetic preflight nor either host/direct-egress continuation result
+is evidence that the combined provider OAuth declared-gateways topology works.

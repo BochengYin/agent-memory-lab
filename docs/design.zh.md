@@ -43,7 +43,8 @@ v8.1 只补实现边缘，不改变 v8 架构：用原子 `PositionReached` mark
 `CodingTaskPositionJournal` 定义 reached/NotReached；为 ExperimentContaminated 增加保守 block scope
 和整块 replacement 最低规则；明确 SetupRegression 不打开跨题 episode；统一 SWEBenchEvaluator 的
 deferred 状态；用 typed `FailedBetweenPositions` 承载 seal 后、下一题 reach 前的 Scored failure；并把
-gateway-only OAuth refresh 与在途 stream revoke 纳入 F0 验收。
+declared-gateways OAuth refresh 与在途 stream revoke 纳入 F0 验收。这里的 declared gateways
+分别指 model reverse proxy 与 OAuth HTTPS egress proxy，不假定一个 base URL 同时承载两类流量。
 
 Agent 生命周期以 CodingTask 为单位：一个 CodingTask 创建一个 `CodingTaskSession`，该 CodingTask 的所有
 Attempts 都在同一个 session 中继续；CodingTask 结束后销毁 session，下一个 CodingTask 使用全新
@@ -931,26 +932,36 @@ private snapshots，不得绕过 FeedbackProjector 把 hidden regression 细节�
 ### `src/agent_memory_lab/authentication/`
 
 - **上游**：DockerExecutionEnvironment 在创建 CodingTaskEnvironment 前调用。
-- **负责**：为一个 CodingTaskSession 生成最小、独立、可销毁的 credential material。
+- **负责**：通过 provider 官方支持的 isolated credential materialization，为一个
+  CodingTaskSession 生成最小、独立、可销毁的 credential material。
 - **下游**：CodingTask container 的 tmpfs credential directory；gateway 另外按 Attempt 划分
   budget、usage 和 rate-limit records。
-- **为什么需要**：防止 agent implementations 各自复制整个 `~/.claude` 或 `~/.codex`。
+- **为什么需要**：防止 agent implementations 各自复制整个 `~/.claude` 或 `~/.codex`，或把
+  macOS Keychain 等宿主 secret store 当作可隐式导出的普通文件。
 
 禁止把真实 credential 放进 image、workspace、run records 或长期 volume；是否需要
 公开的 Authentication interface，在 container authentication feasibility checks 后决定；
 在证据出现前不预先把它放进 `interfaces/`。per-CodingTask
 credential 在 CodingTask 结束时与 CodingTaskSession 一起销毁，绝不带到下一 CodingTask。
+Claude 的 macOS Keychain credential 不做隐式导出或文件复制；Linux tmpfs credential store
+只能由官方 browser/code-assisted login，或经明确批准的 refresh-token secret source 与精确
+scopes materialize。credential bootstrap 可以在正式 Agent phase 前由用户辅助；进入 Agent phase
+后，两次 Attempts、session resume 与 refresh 验收必须完全 headless、零交互。若 bootstrap 本身也要求
+零交互，就必须使用 provider 官方支持的非交互 secret source；`setup-token` 不能替代 forced-refresh 证据。
 
 ### `src/agent_memory_lab/model_gateway/`
 
 - **上游**：Docker agent container。
-- **负责**：作为 agent 唯一允许访问的模型网络出口，限制目标、预算和速率，并记录
-  429/latency 等运行 metadata。
+- **负责**：提供两个分别声明和控制的网络出口：model reverse proxy 限制模型目标、预算和速率，
+  OAuth HTTPS egress proxy 限制 authorize/token/refresh 目标；两者分别记录 429/latency、路由和
+  denial metadata。
 - **下游**：Anthropic/OpenAI endpoint。
 - **为什么需要**：agent CLI 和它启动的 shell 共享网络；没有 gateway 就无法同时允许
   模型调用并阻止 curl、pip、npm 访问一般 Internet。
 
-OAuth forwarding gateway 是当前待验证方案，不视为不可逆的最终结论。
+两个 gateway surface 可以由同一部署提供，但 route、lease、logs 和 denial evidence 必须分别声明；
+model base URL 不能被当作 OAuth endpoint 已受控的证据。OAuth forwarding gateway 是当前待验证方案，
+不视为不可逆的最终结论。
 
 ### `src/agent_memory_lab/run_records/`
 
@@ -1739,10 +1750,11 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 ## 认证与网络
 
 - container authentication feasibility checks 先验证 Claude/Codex OAuth 在 Linux
-  container 中的官方认证路径、headless，以及**只有 gateway route、没有 provider 直连**时的
-  refresh；若组合拓扑失败，正式实现必须走 D2 保留的 provider token/API-key 路径或修订拓扑，
-  不能把两项分别成功当成组合成功。
-- 原始宿主 credential 不 RW mount；每次检查只使用 tmpfs/scratch 副本。
+  container 中的官方认证路径，以及 declared-gateways topology 中没有 provider 直连时的 refresh。
+  credential bootstrap 可在 Agent phase 前使用一次官方 browser/code-assisted flow；两次 Agent
+  Attempts、session resume 和 refresh 验收必须 headless。若组合拓扑失败，正式实现必须走 D2 保留的
+  provider token/API-key 路径或修订拓扑，不能把各项分别成功当成组合成功。
+- 原始宿主 credential 不 RW mount；每次检查只使用通过官方路径 materialize 的 tmpfs/scratch store。
 - 正式运行的最小 provider credential material 只活到 CodingTask 结束。
 - gateway 模式下，container 可以在 CodingTask 内持有稳定且最小的 `CodingTaskGatewayIdentity`；gateway
   server 由 `agent_phase()` lease 在每个 Attempt 开始前激活新的 `AttemptGrant`，并由 lease
@@ -1756,7 +1768,8 @@ snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习
 - `finalization_phase()` 不创建 AttemptGrant 或其他网络授权；即使 CodingTask credential 尚未销毁，
   environment 也必须阻断 model gateway 和外部网络，并记录 finalize 的 model usage 为零。
 - OAuth forwarding gateway 是 provisional 方案，不从 OAuth 直接推导为唯一方案。
-- agent container 无一般 Internet route，只允许访问固定 model gateway。
+- agent container 无一般 Internet route，只允许访问固定且分别声明的 model reverse proxy 与 OAuth
+  HTTPS egress proxy；两者都不得成为 provider direct route 或 general-purpose proxy。
 - credential redaction 属于 RunRecorder 的 secret-filtering pipeline，不属于 feedback sanitizer。
 
 ## 可复现性
@@ -1815,7 +1828,7 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 | D36 | ExperimentContaminated 使用 earliest affected block / last clean boundary / full-plan 保守 scope；replacement 必须整块、结构等同、确定性 seed、重新交错并受预批准额度约束 | 2026-07-12 |
 | D37 | SetupRegression 是 task-local BehaviorRegression event，不打开 OpenRegressionEpisode；移除 setup surface 不是 recovery 或 episode closure | 2026-07-12 |
 | D38 | core-v1/batch-1 只注册 PytestEvaluator；SWEBenchEvaluator deferred | 2026-07-12 |
-| D39 | F0 必须验证 only-gateway topology 中 OAuth refresh，并验证 AttemptGrant 对在途 stream 的 REVOKING/cancel/drain/usage attribution；Agent 工作与 close barrier 使用两只独立 typed deadline clocks | 2026-07-12 |
+| D39 | F0 必须验证 declared-gateways topology（model reverse proxy + OAuth HTTPS egress proxy）中的 OAuth refresh，并验证无 provider direct route、更新只发生在 tmpfs credential store、宿主源不变、records 无 secret；同时验证 AttemptGrant 对在途 stream 的 REVOKING/cancel/drain/usage attribution；Agent 工作与 close barrier 使用两只独立 typed deadline clocks | 2026-07-12 |
 | D40 | seal 后、下一题 reach 前发现的 Scored protocol failure 使用 raw FailedBetweenPositions 引用 BenchmarkRunIncident；不重开旧 journal、不把下一题标 reached，effective reducer 映射到 incident 的 earliest affected position | 2026-07-12 |
 
 ## Container execution feasibility checks
@@ -1824,13 +1837,15 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 docs。每个检查只回答一个高风险问题：
 
 1. 无凭证安全骨架：per-CodingTask tmpfs HOME、无 RunRecorder mount、CodingTask 结束销毁、外网 denial。
-2. Claude OAuth/headless：使用隔离 credential 副本，在同一 CodingTask environment 内完成两次
-   Attempt 并证明第二次恢复同一 provider session；观察 refresh 行为。
+2. Claude OAuth/headless：使用官方路径 materialize 的隔离 Linux tmpfs credential store，在同一
+   CodingTask environment 内完成两次 Attempt 并证明第二次恢复同一 provider session；观察 refresh
+   行为。credential bootstrap 可以在 Agent phase 前 user-assisted，但两次 Attempts 与 refresh 必须零交互。
 3. Codex OAuth/headless：最小临时 CODEX_HOME，在同一 CodingTask environment 内完成两次
    Attempt 并证明 thread/session 连续；观察 auth.json refresh。
-4. internal network + gateway-only OAuth refresh：拒绝 direct provider/general Internet；对每个选择 OAuth
-   的 provider，在 only-gateway topology 中跨两个 Attempts 强制触发 refresh，证明 auth/model routes
-   都只能经过声明的 gateway、refresh 后第二个 Attempt 成功、更新只写入 per-CodingTask credential
+4. internal network + declared-gateways OAuth refresh：拒绝 direct provider/general Internet；对每个选择
+   OAuth 的 provider，在 model reverse proxy + OAuth HTTPS egress proxy topology 中跨两个 Attempts
+   强制触发 refresh，证明 auth/model routes 都只能经过各自声明的 gateway、refresh 后第二个 Attempt
+   成功、更新只写入 per-CodingTask credential
    store、宿主原 credential 不变且 logs/records 无 secret。组合验收失败时不得冻结
    authentication/execution interfaces；必须回到 D2 保留的 API-key/provider-supported token path，或先修改
    gateway topology 后重跑。
@@ -1883,7 +1898,9 @@ docs。每个检查只回答一个高风险问题：
     封存 `FailedBetweenPositions(k-1, k, incident_id)`，保持 k 为 NotReached，再由 effective reducer 派生
     incident 声明的 earliest affected position 的 ProtocolFailed。
 
-任何 credential 读取都需要用户明确授权；禁止读取或修改宿主原始凭证内容。
+任何 credential materialization 都需要用户明确授权。授权允许调用 provider 官方 CLI 和把最小凭证
+materialize 到隔离 tmpfs/scratch store，但不等于允许原始 secret 被导出、打印、记录或写入 run
+artifacts；禁止修改宿主原始凭证。
 
 ## 实施顺序
 
