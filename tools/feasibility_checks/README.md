@@ -38,8 +38,10 @@ provider CLI preflight and the hook init-only check instead require the
 separately built provider image documented in
 `container_execution_provider_cli_image/README.md`; both use `--pull never`
 and report the resolved Linux architecture and local content ID in their fixed
-schemas. That local tag is a feasibility input, not the formal per-platform
-production image digest.
+schemas. The safety skeleton and read-only finalization checks likewise resolve
+their cached tag once, execute by immutable local content ID with `--pull never`,
+and report that ID and platform. A local tag remains a feasibility input, not
+the formal per-platform production image digest.
 
 ## Explicitly authorized credential-bearing check
 

@@ -4,13 +4,30 @@ from __future__ import annotations
 
 import json
 import socket
-import subprocess
 import sys
 import tempfile
 import uuid
 from pathlib import Path
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from tools.feasibility_checks._support.isolated_docker_client import (
+    ExpectedContainerIdentity,
+    IsolatedDockerClient,
+)
+
 IMAGE = "python:3.11-alpine"
+OWNERSHIP_LABEL_KEY = "agent-memory-lab.feasibility-owner"
+FINALIZATION_PROBE_KEYS = frozenset(
+    {
+        "candidate_read_only",
+        "candidate_unchanged",
+        "memory_flushed",
+        "model_gateway_denied",
+        "network_denied",
+    }
+)
 
 FINALIZATION_PROBE = r"""
 import json
@@ -57,18 +74,55 @@ print(json.dumps({
 """
 
 
-def run_docker(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["docker", *arguments],
-        check=check,
-        capture_output=True,
-        text=True,
-        timeout=15,
+def build_finalization_create_arguments(
+    *,
+    name: str,
+    image_content_id: str,
+    model_gateway_port: int,
+    candidate: Path,
+    memory: Path,
+) -> tuple[str, ...]:
+    return (
+        "create",
+        "--name",
+        name,
+        "--label",
+        "agent-memory-lab.feasibility=readonly-finalization",
+        "--label",
+        f"{OWNERSHIP_LABEL_KEY}={name}",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=16m",
+        "--env",
+        "MODEL_GATEWAY_HOST=host.docker.internal",
+        "--env",
+        f"MODEL_GATEWAY_PORT={model_gateway_port}",
+        "--mount",
+        f"type=bind,source={candidate},target=/candidate,readonly",
+        "--mount",
+        f"type=bind,source={memory},target=/memory",
+        image_content_id,
+        "python",
+        "-c",
+        FINALIZATION_PROBE,
     )
 
 
 def main() -> int:
-    if run_docker("image", "inspect", IMAGE, check=False).returncode != 0:
+    with tempfile.TemporaryDirectory(
+        prefix="agent-memory-lab-readonly-finalization-client-"
+    ) as temporary:
+        return _run_check(Path(temporary))
+
+
+def _run_check(client_root: Path) -> int:
+    docker = IsolatedDockerClient(client_root)
+    image = docker.resolve_local_image(IMAGE)
+    if image is None:
         print(json.dumps({"status": "blocked", "gate": "cached_image_missing", "image": IMAGE}))
         return 2
 
@@ -84,34 +138,15 @@ def main() -> int:
         candidate.mkdir()
         memory.mkdir()
         (candidate / "product.py").write_text("answer = 42\n", encoding="utf-8")
-        command = [
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--label",
-            "agent-memory-lab.feasibility=readonly-finalization",
-            "--network",
-            "none",
-            "--read-only",
-            "--tmpfs",
-            "/tmp:rw,noexec,nosuid,size=16m",
-            "--env",
-            "MODEL_GATEWAY_HOST=host.docker.internal",
-            "--env",
-            f"MODEL_GATEWAY_PORT={model_gateway_port}",
-            "--mount",
-            f"type=bind,source={candidate},target=/candidate,readonly",
-            "--mount",
-            f"type=bind,source={memory},target=/memory",
-            IMAGE,
-            "python",
-            "-c",
-            FINALIZATION_PROBE,
-        ]
         try:
-            completed = run_docker(*command)
-            probe = json.loads(completed.stdout.strip().splitlines()[-1])
+            probe, container_removed = run_finalization_probe_container(
+                docker=docker,
+                name=name,
+                image_content_id=image.content_id,
+                model_gateway_port=model_gateway_port,
+                candidate=candidate,
+                memory=memory,
+            )
         finally:
             model_gateway_observer.setblocking(False)
             observed_model_requests = 0
@@ -130,13 +165,68 @@ def main() -> int:
             "finalize_exactly_once": (memory / "finalize-count").read_text(encoding="utf-8") == "1",
             "host_candidate_unchanged": (candidate / "product.py").read_text(encoding="utf-8")
             == "answer = 42\n",
-            "container_removed": run_docker("inspect", name, check=False).returncode != 0,
+            "container_removed": container_removed,
         }
         if not all(assertions.values()):
             raise AssertionError(assertions)
 
-    print(json.dumps({"status": "passed", "assertions": assertions}, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "status": "passed",
+                "image": {"content_id": image.content_id, "platform": image.platform},
+                "assertions": assertions,
+            },
+            sort_keys=True,
+        )
+    )
     return 0
+
+
+def run_finalization_probe_container(
+    *,
+    docker: IsolatedDockerClient,
+    name: str,
+    image_content_id: str,
+    model_gateway_port: int,
+    candidate: Path,
+    memory: Path,
+) -> tuple[dict[str, object], bool]:
+    container_id: str | None = None
+    removed = False
+    try:
+        container_id = docker.create_container(
+            *build_finalization_create_arguments(
+                name=name,
+                image_content_id=image_content_id,
+                model_gateway_port=model_gateway_port,
+                candidate=candidate,
+                memory=memory,
+            )
+        )
+        completed = docker.run("start", "--attach", container_id)
+        probe = validate_finalization_probe(json.loads(completed.stdout.strip().splitlines()[-1]))
+    finally:
+        removed = docker.force_remove_container(
+            container_id,
+            fallback_identity=ExpectedContainerIdentity(
+                name=name,
+                image_content_id=image_content_id,
+                ownership_label_key=OWNERSHIP_LABEL_KEY,
+                ownership_label_value=name,
+            ),
+        )
+        if not removed:
+            raise RuntimeError("finalization container removal could not be proven")
+    return probe, removed
+
+
+def validate_finalization_probe(probe: object) -> dict[str, object]:
+    if not isinstance(probe, dict) or set(probe) != FINALIZATION_PROBE_KEYS:
+        raise ValueError("finalization probe keys do not match the contract")
+    if any(type(probe[key]) is not bool for key in FINALIZATION_PROBE_KEYS):
+        raise ValueError("finalization probe assertions must be booleans")
+    return probe
 
 
 if __name__ == "__main__":
