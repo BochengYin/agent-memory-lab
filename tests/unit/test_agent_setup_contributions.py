@@ -22,7 +22,10 @@ from agent_memory_lab.memory.filesystem_contributions import (
     create_filesystem_memory_setup_manager,
     recover_workspace_manager_for_cleanup,
 )
-from agent_memory_lab.memory.setup_journal import AppliedMemorySetupJournal
+from agent_memory_lab.memory.setup_journal import (
+    AppliedMemorySetupJournal,
+    MemorySetupJournalError,
+)
 from agent_memory_lab.memory.setup_manager import MemorySetupTransactionFailed
 from agent_memory_lab.memory.state_store import RunMemoryStateStore
 from agent_memory_lab.models.agent import AgentCapability
@@ -38,6 +41,7 @@ from agent_memory_lab.models.agent_setup import (
 )
 from agent_memory_lab.models.benchmark import CodeStatePolicy, CodingTask, RepositoryScenario
 from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
+from agent_memory_lab.models.hook_dispatch import HookEffectPolicy
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     MemoryAuditPolicy,
@@ -399,6 +403,7 @@ def test_hook_bundle_records_exact_resolution_and_preserves_existing_config(
                             PurePosixPath(".memory/hooks/pre-flight.sh"),
                             b"#!/bin/sh\nexit 0\n",
                             20,
+                            HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
                         ),
                     ),
                 ),
@@ -439,9 +444,18 @@ def test_hook_bundle_records_exact_resolution_and_preserves_existing_config(
     assert descriptor["resolution_evidence"] == {
         "native_hook_contract_version": "codex-cli-0.144.1-hooks",
         "provider_id": "codex",
+        "relay_entrypoint": "/opt/agent-memory-lab/bin/hook-dispatch-relay",
         "required_feature_flags": ["features.hooks"],
         "resolved_hooks": [
             {
+                "dispatch_policy": {
+                    "cadence_effect_evidence": None,
+                    "deduplication_policy": "same_dispatch_id_transport_retry_only",
+                    "effect_policy": "context_only_read_only",
+                    "formal_admission_ready": False,
+                    "identity_source": "harness_dispatch_id",
+                    "provider_exactly_once_claimed": False,
+                },
                 "handler_content_sha256": (
                     "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
                 ),
@@ -449,6 +463,15 @@ def test_hook_bundle_records_exact_resolution_and_preserves_existing_config(
                 "hook_id": "pre-flight",
                 "native_event": "SessionStart",
                 "native_matcher": None,
+                "relay_command": [
+                    "/opt/agent-memory-lab/bin/hook-dispatch-relay",
+                    "--provider-id",
+                    "codex",
+                    "--contribution-id",
+                    "memory-hooks",
+                    "--hook-id",
+                    "pre-flight",
+                ],
                 "timeout_seconds": 20,
             }
         ],
@@ -505,7 +528,7 @@ def test_tool_bundle_fails_closed_without_exact_image_artifact_evidence(
         )
 
 
-def test_tool_bundle_materializes_an_auditable_expected_surface_from_verified_evidence(
+def test_tool_bundle_materializes_an_authoritative_mediator_descriptor_from_verified_evidence(
     tmp_path: Path,
 ) -> None:
     scenario = _scenario(tmp_path)
@@ -554,17 +577,54 @@ def test_tool_bundle_materializes_an_auditable_expected_surface_from_verified_ev
         ".agent-memory-lab/tool-declarations/memory-tool.json"
     )
     assert declaration == {
-        "allowed_subcommands": [["record"]],
-        "artifact": {
-            "container_path": "/opt/agent-memory-lab/bin/memory-cli",
-            "content_sha256": "b" * 64,
-            "evidence_id": "agent-image:memory-cli:1.2.3",
-            "executable": "memory-cli",
-            "source_revision": "a" * 40,
-            "version": "1.2.3",
+        "schema_version": 1,
+        "authoritative_descriptor": {
+            "allowed_argv_prefixes": [["memory-cli", "record"]],
+            "artifact": {
+                "container_path": "/opt/agent-memory-lab/bin/memory-cli",
+                "content_sha256": "b" * 64,
+                "evidence_id": "agent-image:memory-cli:1.2.3",
+                "executable": "memory-cli",
+                "source_revision": "a" * 40,
+                "version": "1.2.3",
+            },
+            "contribution_id": "memory-tool",
+            "denial_policy": "exact_argv_prefix_fail_closed",
+            "mediator_configuration_sha256": setup.entries[
+                0
+            ].authoritative_tool_descriptor.mediator_configuration_sha256,
+            "mediator_implementation_id": "agent-memory-lab-tool-mediator",
+            "mediator_implementation_version": "1",
+            "public_executable": "memory-cli",
         },
-        "enforcement": "expected_surface_only",
     }
+    assert setup.entries[0].authoritative_tool_descriptor is not None
+    assert setup.entries[0].authoritative_tool_descriptor.allowed_argv_prefixes == (
+        ("memory-cli", "record"),
+    )
+    recovered = AppliedMemorySetupJournal.recover_setup_record(tmp_path / "tool.jsonl")
+    assert recovered.entries[0].authoritative_tool_descriptor == (
+        setup.entries[0].authoritative_tool_descriptor
+    )
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "tool.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    prepared_event = next(
+        event for event in events if event["event_type"] == "ContributionPrepared"
+    )
+    prepared_event["payload"]["authoritative_tool_descriptor"]["allowed_argv_prefixes"][0][
+        1
+    ] = "route"
+    tampered_journal = tmp_path / "tool-tampered.jsonl"
+    tampered_journal.write_text(
+        "".join(
+            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n" for event in events
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(MemorySetupJournalError, match="configuration_sha256"):
+        AppliedMemorySetupJournal.recover_setup_record(tampered_journal)
 
     cleanup = manager.reconcile(
         setup,
@@ -907,6 +967,7 @@ def test_hook_setup_rejects_ambiguous_existing_json_before_wal_apply(
                             PurePosixPath(".memory/hooks/start.sh"),
                             b"#!/bin/sh\nexit 0\n",
                             10,
+                            HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
                         ),
                     ),
                 ),

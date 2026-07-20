@@ -28,6 +28,12 @@ from agent_memory_lab.interfaces.execution_environment import (
 )
 from agent_memory_lab.interfaces.transport import AgentPhaseLease, FinalizationPhaseLease
 from agent_memory_lab.memory.setup_journal import AppliedMemorySetupJournal
+from agent_memory_lab.model_gateway import (
+    AgentPhaseClockEvidence,
+    AgentPhaseClosePartialEvidence,
+    GatewayAttemptBinding,
+    GatewayRevocationStartedEvidence,
+)
 from agent_memory_lab.models.agent import (
     AgentPhaseResult,
     AgentProcessRequest,
@@ -83,6 +89,9 @@ from agent_memory_lab.models.outcomes import (
 )
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 from agent_memory_lab.models.run_records import (
+    AgentPhaseCloseFailureKind,
+    AgentPhaseClosePartialRecord,
+    AttemptRecord,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
     PositionReached,
@@ -502,6 +511,112 @@ class UntypedCloseFailingTaskEnvironment(CloseFailingTaskEnvironment):
 class UntypedCloseFailingEnvironment(CloseFailingEnvironment):
     def __init__(self) -> None:
         self.task_environment = UntypedCloseFailingTaskEnvironment()
+
+
+class PartialAgentCloseTaskEnvironment(CodingTaskEnvironment):
+    def __init__(self) -> None:
+        self.open_request: OpenCodingTaskEnvironmentRequest | None = None
+        self.close_result: EnvironmentCloseResult | None = None
+
+    def bind_open_request(self, request: OpenCodingTaskEnvironmentRequest) -> None:
+        self.open_request = request
+
+    @contextmanager
+    def agent_phase(self, request: OpenAgentPhaseRequest):
+        yield SuccessfulTransport()
+        assert self.open_request is not None
+        binding = GatewayAttemptBinding(
+            coding_task_id=self.open_request.coding_task_id or "task-1",
+            gateway_identity_id="gateway-1",
+            attempt_id=request.attempt_id,
+            grant_id=f"{request.attempt_id}:grant",
+        )
+        partial_record = AgentPhaseClosePartialRecord(
+            task_position=self.open_request.task_position,
+            policy_resolution_id=self.open_request.policy_resolution_id,
+            failure_kind=AgentPhaseCloseFailureKind.OPERATION_FAILED,
+            partial_evidence=AgentPhaseClosePartialEvidence(
+                agent_phase=AgentPhaseClockEvidence(
+                    binding=binding,
+                    resolved_timeout_seconds=(request.attempt_policy.agent_phase_timeout_seconds),
+                    started_monotonic=0.0,
+                    deadline_monotonic=float(request.attempt_policy.agent_phase_timeout_seconds),
+                    ended_monotonic=1.0,
+                    deadline_reached=False,
+                ),
+                resolved_close_timeout_seconds=(
+                    request.phase_deadline_policy.agent_phase_close_timeout_seconds
+                ),
+                close_started_monotonic=1.0,
+                close_deadline_monotonic=(
+                    1.0 + request.phase_deadline_policy.agent_phase_close_timeout_seconds
+                ),
+                close_ended_monotonic=2.0,
+                grant_state=AttemptGrantState.REVOKING,
+                operations=("grant_revoke_started",),
+                failed_operation="agent_processes_stopped",
+                gateway_revocation_started=GatewayRevocationStartedEvidence(
+                    binding=binding,
+                    model_grant_state=AttemptGrantState.REVOKING,
+                    oauth_grant_state=AttemptGrantState.REVOKING,
+                    model_new_requests_rejected=True,
+                    oauth_new_requests_rejected=True,
+                    surfaces_transitioned_atomically=True,
+                    model_active_request_count_at_revoke=1,
+                    oauth_active_request_count_at_revoke=0,
+                    model_cancellation_initiated_request_count=1,
+                    oauth_cancellation_initiated_request_count=0,
+                ),
+            ),
+        )
+        phase_instance_id = f"{request.attempt_id}:emergency-environment-close"
+        phase_evidence = lifecycle_evidence_for_request(
+            self.open_request,
+            evidence_id=f"{phase_instance_id}:evidence",
+            phase_instance_id=phase_instance_id,
+            policy_field=DeadlinePolicyField.ENVIRONMENT_CLOSE,
+            started_monotonic=10.0,
+            ended_monotonic=11.0,
+        )
+        self.close_result = EnvironmentCloseResult(
+            EnvironmentCloseEvidence(
+                task_position=self.open_request.task_position,
+                environment_closed=True,
+                credential_state_destroyed=True,
+                evidence_integrity=True,
+                phase_evidence_id=phase_evidence.evidence_id,
+            ),
+            phase_evidence,
+        )
+        raise ExecutionEnvironmentError(
+            "synthetic partial Agent close failure",
+            lifecycle_evidence=(phase_evidence,),
+            agent_phase_close_partial_record=partial_record,
+        )
+
+    @contextmanager
+    def finalization_phase(self, request: OpenFinalizationPhaseRequest):
+        del request
+        raise AssertionError("partial Agent close must skip finalization")
+        yield
+
+    def close(self) -> EnvironmentCloseResult:
+        assert self.close_result is not None
+        return self.close_result
+
+
+class PartialAgentCloseEnvironment(ExecutionEnvironment):
+    def __init__(self) -> None:
+        self.task_environment = PartialAgentCloseTaskEnvironment()
+
+    def open_coding_task_environment(
+        self, request: OpenCodingTaskEnvironmentRequest
+    ) -> CodingTaskEnvironment:
+        self.task_environment.bind_open_request(request)
+        return self.task_environment
+
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
+        return evaluation_execution(request, passed=True)
 
 
 class NoOpenAfterSetupDeadlineEnvironment(ExecutionEnvironment):
@@ -1080,6 +1195,57 @@ def test_environment_open_failure_records_one_typed_close_verdict_and_seals(
         assert close_lifecycle[0].attribution is expected_actor
     assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
     assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_partial_agent_close_is_recorded_before_incident_and_excluded_from_metrics(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+
+    with pytest.raises(DiagnosticRunError, match="partial Agent close"):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "run-close-error",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                PartialAgentCloseEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    partial_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, AgentPhaseClosePartialRecord)
+    )
+    close_lifecycle_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, LifecyclePhaseEvidence)
+        and payload.policy_field is DeadlinePolicyField.ENVIRONMENT_CLOSE
+    )
+    incident_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, BenchmarkRunIncident) and payload.kind is IncidentKind.INFRASTRUCTURE
+    )
+    assert partial_index < close_lifecycle_index < incident_index
+    partial = payloads[partial_index]
+    assert isinstance(partial, AgentPhaseClosePartialRecord)
+    assert partial.completed_safe_prefix == ("grant_revoke_started",)
+    assert partial.grant_state is AttemptGrantState.REVOKING
+    assert partial.evidence_segment_sealed is False
+    assert partial.grant_revoked is False
+    assert not any(isinstance(payload, AttemptRecord) for payload in payloads)
+    assert any(isinstance(payload, RunAbort) for payload in payloads)
     assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 
 

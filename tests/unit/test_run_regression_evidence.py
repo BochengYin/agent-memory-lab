@@ -336,6 +336,179 @@ def test_run_regression_evidence_comes_from_sealed_snapshots_and_marks_gaps() ->
     )
 
 
+def test_sealed_snapshots_recompute_setup_regression_recovery_and_later_regression() -> None:
+    descriptors = (
+        guard("visible-setup", GuardVisibility.VISIBLE),
+        guard("hidden-setup", GuardVisibility.HIDDEN),
+        guard("visible-attempt", GuardVisibility.VISIBLE),
+        guard("hidden-attempt", GuardVisibility.HIDDEN),
+    )
+
+    def result(
+        snapshot_id: str,
+        phase: EvaluationPhase,
+        outcomes: tuple[
+            ObservationOutcome,
+            ObservationOutcome,
+            ObservationOutcome,
+            ObservationOutcome,
+        ],
+        attempt_number: int | None = None,
+    ) -> EvaluationExecutionResult:
+        observations = tuple(
+            observation(descriptor.guard_id, descriptor.visibility, outcome)
+            for descriptor, outcome in zip(descriptors, outcomes, strict=True)
+        )
+        return EvaluationExecutionResult(
+            private_result=PrivateEvaluationResult(
+                snapshot=EvaluationSnapshot(
+                    snapshot_id=snapshot_id,
+                    phase=phase,
+                    task_position=1,
+                    attempt_number=attempt_number,
+                    observations=observations,
+                ),
+                correctness=(
+                    TaskCorrectnessVerdict.PASS
+                    if all(outcome is ObservationOutcome.PASS for outcome in outcomes)
+                    else TaskCorrectnessVerdict.FAIL
+                ),
+                details=tuple(
+                    PrivateTestDetail(item.invocation_id, "", "") for item in observations
+                ),
+            ),
+            guard_assets_verified=True,
+            evaluator_containers_removed=True,
+            phase_evidence_id=f"{snapshot_id}:phase",
+            invocation_evidence_ids=tuple(
+                f"{snapshot_id}:{item.invocation_id}" for item in observations
+            ),
+        )
+
+    records = (
+        envelope(1, PositionReached(1)),
+        envelope(
+            2,
+            result(
+                "pre-setup",
+                EvaluationPhase.PRE_SETUP,
+                (
+                    ObservationOutcome.PASS,
+                    ObservationOutcome.PASS,
+                    ObservationOutcome.PASS,
+                    ObservationOutcome.PASS,
+                ),
+            ),
+        ),
+        envelope(
+            3,
+            result(
+                "task-entry",
+                EvaluationPhase.TASK_ENTRY,
+                (
+                    ObservationOutcome.FAIL,
+                    ObservationOutcome.FAIL,
+                    ObservationOutcome.PASS,
+                    ObservationOutcome.PASS,
+                ),
+            ),
+        ),
+        envelope(
+            4,
+            attempt_record(
+                result(
+                    "attempt-1",
+                    EvaluationPhase.ATTEMPT,
+                    (
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                    ),
+                    1,
+                )
+            ),
+        ),
+        envelope(
+            5,
+            attempt_record(
+                result(
+                    "attempt-2",
+                    EvaluationPhase.ATTEMPT,
+                    (
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.PASS,
+                        ObservationOutcome.PASS,
+                    ),
+                    2,
+                )
+            ),
+        ),
+        envelope(
+            6,
+            attempt_record(
+                result(
+                    "attempt-3",
+                    EvaluationPhase.ATTEMPT,
+                    (
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                        ObservationOutcome.FAIL,
+                    ),
+                    3,
+                )
+            ),
+        ),
+        envelope(7, PositionSealed(1)),
+    )
+
+    evidence = derive_run_regression_evidence(
+        scenario(guards=descriptors),
+        records,
+    )
+
+    assert tuple(
+        (
+            comparison.kind,
+            comparison.attempt_number,
+            comparison.introduced_partitions,
+        )
+        for comparison in evidence.comparisons
+    ) == (
+        (
+            RegressionComparisonKind.SETUP,
+            None,
+            frozenset({GuardVisibility.VISIBLE, GuardVisibility.HIDDEN}),
+        ),
+        (
+            RegressionComparisonKind.ATTEMPT,
+            1,
+            frozenset({GuardVisibility.VISIBLE, GuardVisibility.HIDDEN}),
+        ),
+        (RegressionComparisonKind.ATTEMPT, 2, frozenset()),
+        (
+            RegressionComparisonKind.ATTEMPT,
+            3,
+            frozenset({GuardVisibility.VISIBLE, GuardVisibility.HIDDEN}),
+        ),
+    )
+    assert tuple(
+        (episode.visibility, episode.outcome, episode.recovery_attempts)
+        for episode in evidence.episodes
+    ) == (
+        (GuardVisibility.VISIBLE, RegressionEpisodeOutcome.RECOVERED, 1),
+        (GuardVisibility.HIDDEN, RegressionEpisodeOutcome.RECOVERED, 1),
+        (GuardVisibility.VISIBLE, RegressionEpisodeOutcome.PERSISTENT, None),
+        (GuardVisibility.HIDDEN, RegressionEpisodeOutcome.PERSISTENT, None),
+    )
+    assert evidence.coverage_incomplete_guard_ids == ()
+    assert evidence.persistent_visible_count == 1
+    assert evidence.persistent_hidden_count == 1
+    assert derive_run_regression_evidence(scenario(guards=descriptors), records) == evidence
+
+
 def test_partial_attempt_is_terminal_and_cannot_precede_recovery_evidence() -> None:
     stable_guard = guard("visible-stable", GuardVisibility.VISIBLE)
     pre_setup = single_guard_evaluation(

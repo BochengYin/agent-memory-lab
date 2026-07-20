@@ -34,6 +34,8 @@ EXPECTED_CHECKS = {
     "claude_config_write_denied": True,
     "claude_handler_write_denied": True,
     "claude_handler_hash_matches_before_after": True,
+    "claude_all_assets_write_denied": True,
+    "claude_all_asset_hashes_match_before_after": True,
     "claude_timeout_enforced": True,
     "claude_timeout_init_exit_zero": True,
     "claude_exit_two_handler_observed": True,
@@ -42,7 +44,7 @@ EXPECTED_CHECKS = {
 }
 
 EXPECTED = {
-    "schema_version": "agent-memory-lab.hook-init-only/v1",
+    "schema_version": "agent-memory-lab.hook-init-only/v2",
     "status": "passed",
     "gate": "none",
     "expected": {
@@ -70,7 +72,7 @@ EXPECTED = {
     "checks": EXPECTED_CHECKS,
     "requires_authorized_turn": {
         "claude_cli_resume_session_start_end_cadence": True,
-        "hook_handler_duplicate_event_idempotency": True,
+        "provider_cadence_and_repeated_dispatch_effect_evidence": True,
         "claude_long_lived_process_session_start_end_cadence": True,
         "claude_post_tool_use_payload_and_context_injection": True,
         "claude_stop_exit_two_block_effect": True,
@@ -247,6 +249,10 @@ def test_hook_init_only_uses_owned_read_only_assets_and_a_hard_deadline(
     timeout_settings = json.loads(check.TIMEOUT_SETTINGS)
     assert timeout_settings["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] == 1
     assert "sha256sum" in probe_script
+    assert "expected_asset_hashes" in probe_script
+    assert "asset_hashes_before" in probe_script
+    assert "asset_hashes_after" in probe_script
+    assert "for asset do" in probe_script
 
 
 def test_hook_init_only_fails_closed_without_echoing_untrusted_output(tmp_path: Path) -> None:

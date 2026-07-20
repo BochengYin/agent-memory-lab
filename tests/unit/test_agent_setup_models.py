@@ -18,6 +18,11 @@ from agent_memory_lab.models.agent_setup import (
     ToolBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.hook_dispatch import (
+    HOOK_DISPATCH_RELAY_ENTRYPOINT,
+    HookEffectPolicy,
+    resolve_hook_dispatch_policy,
+)
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     MemoryAuditPolicy,
@@ -33,6 +38,7 @@ def local_handler(relative_path: str) -> LocalHookHandler:
         relative_path=PurePosixPath(relative_path),
         content=b"#!/bin/sh\nexit 0\n",
         timeout_seconds=30,
+        effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
     )
 
 
@@ -228,6 +234,7 @@ def test_local_hook_handler_requires_immutable_owned_content() -> None:
             relative_path=PurePosixPath(".memory/hooks/start.sh"),
             content="#!/bin/sh\nexit 0\n",  # type: ignore[arg-type]
             timeout_seconds=30,
+            effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
         )
 
 
@@ -243,6 +250,7 @@ def test_hook_bundle_rejects_one_path_with_different_handler_content() -> None:
         relative_path=first.relative_path,
         content=b"#!/bin/sh\nexit 1\n",
         timeout_seconds=30,
+        effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
     )
 
     with pytest.raises(ValueError, match="different local content"):
@@ -320,7 +328,15 @@ def test_rendered_hook_hash_must_match_the_owned_handler_bytes() -> None:
                     handler_content_sha256="0" * 64,
                     handler_execution_policy=HookHandlerExecutionPolicy.LOCAL_ONLY,
                     timeout_seconds=30,
+                    dispatch_policy=resolve_hook_dispatch_policy(
+                        provider_id="synthetic-agent",
+                        native_hook_contract_version="synthetic-hooks-v1",
+                        effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
+                        provider_native_event_id_available=True,
+                    ),
+                    relay_command=(str(HOOK_DISPATCH_RELAY_ENTRYPOINT), "--hook-id", "start"),
                 ),
             ),
             handler_files=(DeterministicFile(handler_path, b"#!/bin/sh\nexit 0\n"),),
+            relay_entrypoint=HOOK_DISPATCH_RELAY_ENTRYPOINT,
         )

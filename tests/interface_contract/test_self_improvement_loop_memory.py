@@ -21,6 +21,7 @@ from agent_memory_lab.models.agent_setup import (
     SkillBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.hook_dispatch import HookEffectPolicy
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     MemoryAuditPolicy,
@@ -208,6 +209,9 @@ def test_hooks_are_local_only_and_use_the_exact_pinned_transformed_scripts() -> 
     )
     assert all(
         hook.handler.execution_policy is HookHandlerExecutionPolicy.LOCAL_ONLY for hook in hooks
+    )
+    assert all(
+        hook.handler.effect_policy is HookEffectPolicy.CONTEXT_ONLY_READ_ONLY for hook in hooks
     )
     assert tuple(hook.handler.timeout_seconds for hook in hooks) == (5, 5, 5)
 

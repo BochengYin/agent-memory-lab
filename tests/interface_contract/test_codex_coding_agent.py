@@ -195,7 +195,7 @@ def test_codex_treats_leading_dash_inputs_as_prompts_on_start_and_resume() -> No
     )
 
 
-def test_codex_keeps_hook_trust_blocked_even_with_an_external_sandbox() -> None:
+def test_codex_keeps_workspace_write_and_hook_trust_blocked_with_external_isolation() -> None:
     assert "external_hook_hashes_verified" not in signature(CodexCodingAgent).parameters
 
     session = start_session(
@@ -204,16 +204,34 @@ def test_codex_keeps_hook_trust_blocked_even_with_an_external_sandbox() -> None:
             externally_sandboxed=True,
         )
     )
-    transport = SequencedTransport([AgentProcessResult(0, codex_output("thread-123"), "")])
+    transport = SequencedTransport(
+        [
+            AgentProcessResult(0, codex_output("thread-123"), ""),
+            AgentProcessResult(0, codex_output("thread-123"), ""),
+        ]
+    )
 
     session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
+    session.run_agent_phase(phase("attempt-2", "Fix the task."), transport)
 
-    assert transport.requests[0].arguments[:3] == (
+    expected_prefix = (
         "codex-fixture",
-        "--dangerously-bypass-approvals-and-sandbox",
+        "--ask-for-approval",
+        "never",
+        "--sandbox",
+        "workspace-write",
         "exec",
     )
-    assert "--dangerously-bypass-hook-trust" not in transport.requests[0].arguments
+    assert all(request.arguments[:6] == expected_prefix for request in transport.requests)
+    assert transport.requests[0].arguments[6] == "--json"
+    assert transport.requests[1].arguments[6:8] == ("resume", "--json")
+    assert all(
+        "--dangerously-bypass-approvals-and-sandbox" not in request.arguments
+        for request in transport.requests
+    )
+    assert all(
+        "--dangerously-bypass-hook-trust" not in request.arguments for request in transport.requests
+    )
 
 
 @pytest.mark.parametrize(

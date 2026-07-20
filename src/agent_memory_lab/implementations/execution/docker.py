@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import json
 import os
 import signal
 import stat
@@ -74,6 +76,7 @@ from agent_memory_lab.models.execution import (
     AgentProcessStreamCaptureEvidence,
     AgentProcessTranscriptEntry,
     AttemptGrantState,
+    HarnessHookHandlerBinding,
     HarnessMemoryMountBinding,
     HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
@@ -89,7 +92,11 @@ from agent_memory_lab.models.lifecycle_execution import (
     EnvironmentCloseResult,
     EvaluationPhaseExecution,
 )
-from agent_memory_lab.models.memory import MemoryMountTarget, MemoryStatePathPolicy
+from agent_memory_lab.models.memory import (
+    MemoryMountTarget,
+    MemoryStatePathPolicy,
+    validate_stable_identifier,
+)
 from agent_memory_lab.models.outcomes import IncidentActor
 from agent_memory_lab.models.policies import ResolvedPolicies
 from agent_memory_lab.models.run_records import (
@@ -104,6 +111,28 @@ AgentProcessRunner = Callable[
 ]
 
 _DEFAULT_AGENT_PROCESS_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
+PRODUCTION_AGENT_UID_GID = "10001:10001"
+PRODUCTION_AI_WIKI_ARTIFACT_PATH = PurePosixPath(
+    "/opt/agent-memory-lab/raw-tools/aiwiki-toolkit.pyz"
+)
+PRODUCTION_AI_WIKI_RAW_TOOL_ROOT = PurePosixPath("/opt/agent-memory-lab/raw-tools")
+PRODUCTION_AI_WIKI_MEDIATOR_SERVER_PATH = PurePosixPath(
+    "/opt/agent-memory-lab/runtime/aiwiki_toolkit_mediator_server.py"
+)
+PRODUCTION_AI_WIKI_MEDIATOR_SOCKET_ROOT = PurePosixPath("/run/agent-memory-lab")
+PRODUCTION_HOOK_DISPATCH_CLIENT_PATH = PurePosixPath(
+    "/opt/agent-memory-lab/bin/hook-dispatch-relay"
+)
+PRODUCTION_HOOK_DISPATCH_SERVER_PATH = PurePosixPath(
+    "/opt/agent-memory-lab/runtime/hook_dispatch_mediator_server.py"
+)
+PRODUCTION_HOOK_DISPATCH_PRIVATE_ROOT = PurePosixPath("/run/agent-memory-lab/hook-dispatch")
+PRODUCTION_HOOK_DISPATCH_SOCKET_PATH = (
+    PRODUCTION_AI_WIKI_MEDIATOR_SOCKET_ROOT / "hook-dispatch.sock"
+)
+PRODUCTION_HOOK_TERMINATION_TIMEOUT_SECONDS = 1.0
+PRODUCTION_HOOK_INPUT_LIMIT_BYTES = 64 * 1024
+PRODUCTION_HOOK_OUTPUT_LIMIT_BYTES = 64 * 1024
 
 
 def _require_docker_bind_source(source: Path, *, label: str) -> None:
@@ -231,6 +260,7 @@ def _capture_docker_bind_source_seals(
     candidate_source: Path,
     visible_guard_root: Path | None,
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...],
+    hook_handler_bindings: tuple[HarnessHookHandlerBinding, ...] = (),
 ) -> tuple[_DockerBindSourceSeal, ...]:
     sources: list[tuple[Path, HarnessSourceFileSeal | None]] = [(candidate_source, None)]
     if visible_guard_root is not None:
@@ -242,6 +272,9 @@ def _capture_docker_bind_source_seals(
                 (binding.host_source.joinpath(*relative_path.parts), None)
                 for relative_path in binding.path_policy.writable_paths
             )
+    sources.extend(
+        (binding.host_source, binding.source_file_seal) for binding in hook_handler_bindings
+    )
     return tuple(
         _DockerBindSourceSeal.capture(source, source_file_seal=source_file_seal)
         for source, source_file_seal in sources
@@ -490,6 +523,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         agent_process_runner: AgentProcessRunner = _bounded_agent_process_runner,
         agent_process_output_limit_bytes: int = _DEFAULT_AGENT_PROCESS_OUTPUT_LIMIT_BYTES,
         monotonic_clock: Callable[[], float] = time.monotonic,
+        production_run_id: str | None = None,
     ) -> None:
         if not agent_image or not evaluator_image:
             raise ValueError("Docker image names must not be empty")
@@ -498,6 +532,8 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             or agent_process_output_limit_bytes <= 0
         ):
             raise ValueError("agent_process_output_limit_bytes must be a positive int")
+        if production_run_id is not None:
+            validate_stable_identifier("production_run_id", production_run_id)
         self._agent_image = agent_image
         self._evaluator_image = evaluator_image
         self._evaluator = evaluator
@@ -505,6 +541,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         self._run_agent_process = agent_process_runner
         self._agent_process_output_limit_bytes = agent_process_output_limit_bytes
         self._monotonic_clock = monotonic_clock
+        self._production_run_id = production_run_id
 
     def open_coding_task_environment(
         self, request: OpenCodingTaskEnvironmentRequest
@@ -546,12 +583,30 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 candidate_source=candidate_source,
                 visible_guard_root=visible_guard_root,
                 memory_mount_bindings=memory_mount_bindings,
+                hook_handler_bindings=request.authoritative_hook_handlers,
             )
         except OSError as error:
             raise CodingTaskEnvironmentOpenError(
                 "bind source identity validation failed",
                 resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
             ) from error
+        return self._create_coding_task_environment(
+            request=request,
+            candidate_source=candidate_source,
+            visible_guard_root=visible_guard_root,
+            memory_mount_bindings=memory_mount_bindings,
+            bind_source_seals=bind_source_seals,
+        )
+
+    def _create_coding_task_environment(
+        self,
+        *,
+        request: OpenCodingTaskEnvironmentRequest,
+        candidate_source: Path,
+        visible_guard_root: Path | None,
+        memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...],
+        bind_source_seals: tuple[_DockerBindSourceSeal, ...],
+    ) -> CodingTaskEnvironment:
         return _DockerCodingTaskEnvironment(
             candidate_source=candidate_source,
             visible_guard_root=visible_guard_root,
@@ -565,6 +620,10 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             task_position=request.task_position,
             policy_resolution_id=request.policy_resolution_id,
             policies=request.policies,
+            coding_task_id=request.coding_task_id,
+            production_run_id=self._production_run_id,
+            authoritative_tool_mediator_enabled=bool(request.authoritative_tool_descriptors),
+            authoritative_hook_handlers=request.authoritative_hook_handlers,
         )
 
     @staticmethod
@@ -1421,6 +1480,20 @@ class _DockerProcessTransport(AgentProcessTransport):
                     )
                 self._condition.wait(remaining)
 
+    @property
+    def streams_drained(self) -> bool:
+        """Observe completed process streams without sealing the transcript segment."""
+
+        with self._condition:
+            if self._active_request_count:
+                return False
+            return all(
+                entry.output_evidence is not None
+                and entry.output_evidence.lifecycle_proven
+                and entry.output_evidence.streams_drained
+                for entry in self._process_transcript
+            )
+
     def seal_segments(self) -> None:
         with self._condition:
             if self._grant_state is not AttemptGrantState.REVOKING:
@@ -1443,6 +1516,13 @@ class _DockerProcessTransport(AgentProcessTransport):
                 for evidence in output_evidence
             )
             self._segments_sealed = True
+
+    @property
+    def sealed_streams_drained(self) -> bool:
+        with self._condition:
+            if not self._segments_sealed:
+                raise DockerExecutionError("stream evidence is unavailable before segment seal")
+            return self._sealed_streams_drained
 
     def mark_revoked(self) -> None:
         with self._condition:
@@ -1508,6 +1588,14 @@ class _DockerAgentPhaseLease(_DockerProcessTransport, AgentPhaseLease):
         if self._evidence is None:
             raise DockerExecutionError("Agent phase evidence is unavailable before lease seal")
         return self._evidence
+
+    @property
+    def agent_deadline_monotonic(self) -> float:
+        return self._agent_started_monotonic + self._agent_timeout_seconds
+
+    def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
+        with _block_deadline_signal():
+            return super().execute_agent_process(request)
 
     def seal_evidence(
         self,
@@ -1622,7 +1710,8 @@ class _AgentPhaseCloseController:
         self._watchdog = threading.Timer(remaining, self._expire)
         self._watchdog.daemon = True
         try:
-            self._watchdog.start()
+            with _block_deadline_signal():
+                self._watchdog.start()
         except RuntimeError as error:
             self._watchdog = None
             raise DockerExecutionError("Agent deadline watchdog failed to start") from error
@@ -1668,12 +1757,18 @@ class _AgentPhaseCloseController:
                     if isinstance(close_error, ExecutionEnvironmentError)
                     else ()
                 )
+                partial_record = (
+                    close_error.agent_phase_close_partial_record
+                    if isinstance(close_error, ExecutionEnvironmentError)
+                    else None
+                )
                 raise DockerExecutionError(
                     str(control_plane_error),
                     evidence_integrity=(
                         control_plane_error.evidence_integrity and evidence_integrity
                     ),
                     lifecycle_evidence=lifecycle_evidence,
+                    agent_phase_close_partial_record=partial_record,
                 ) from close_error
             raise self._close_error
         if control_plane_error is not None:
@@ -1803,6 +1898,10 @@ while True:
         task_position: int,
         policy_resolution_id: str,
         policies: ResolvedPolicies,
+        coding_task_id: str | None,
+        production_run_id: str | None,
+        authoritative_tool_mediator_enabled: bool,
+        authoritative_hook_handlers: tuple[HarnessHookHandlerBinding, ...],
     ) -> None:
         self._candidate_source = candidate_source
         self._visible_guard_root = visible_guard_root
@@ -1816,14 +1915,40 @@ while True:
         self._task_position = task_position
         self._policy_resolution_id = policy_resolution_id
         self._policies = policies
+        self._coding_task_id = coding_task_id
+        self._production_run_id = production_run_id
+        self._authoritative_tool_mediator_enabled = authoritative_tool_mediator_enabled
+        self._authoritative_hook_handlers = authoritative_hook_handlers
+        self._authoritative_hook_dispatch_enabled = bool(authoritative_hook_handlers)
         self._state = _LeaseState.QUIESCENT
         self._environment_close_timeout = float(
             policies.phase_deadline_policy.environment_close_timeout_seconds
         )
         self._unresolved_container_names: set[str] = set()
+        self._unresolved_volume_names: set[str] = set()
         self._destruction_proven = False
         self._environment_close_result: EnvironmentCloseResult | None = None
         self._memory_mount_bindings_detached = False
+        self._tool_mediator_container_id = ""
+        self._runtime_socket_volume_name = ""
+        self._tool_mediator_container_paused = False
+        self._hook_dispatch_container_id = ""
+        self._hook_dispatch_container_paused = False
+        self._agent_container_id = ""
+        if self._authoritative_tool_mediator_enabled:
+            if self._production_run_id is None:
+                raise CodingTaskEnvironmentOpenError(
+                    "authoritative tools require the production Docker topology",
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                )
+            self._open_authoritative_tool_mediator()
+        if self._authoritative_hook_dispatch_enabled:
+            if self._production_run_id is None or self._coding_task_id is None:
+                raise CodingTaskEnvironmentOpenError(
+                    "authoritative hooks require the production Docker topology",
+                    resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                )
+            self._open_authoritative_hook_dispatch()
         self._agent_container_id = self._create_container(
             candidate_read_only=False,
             initial_environment=True,
@@ -1848,23 +1973,38 @@ while True:
         resolved_close_timeout = request.phase_deadline_policy.agent_phase_close_timeout_seconds
         resolved_agent_timeout = request.attempt_policy.agent_phase_timeout_seconds
         close_timeout = float(resolved_close_timeout)
-        agent_timeout = float(resolved_agent_timeout)
-        agent_started = self._monotonic_clock()
-        agent_deadline = agent_started + agent_timeout
-        transport = _DockerAgentPhaseLease(
-            attempt_id=request.attempt_id,
-            container_id=self._agent_container_id,
-            timeout_seconds=resolved_agent_timeout,
-            close_timeout_seconds=resolved_close_timeout,
-            command_runner=self._run_command,
-            agent_process_runner=self._run_agent_process,
-            agent_process_output_limit_bytes=self._agent_process_output_limit_bytes,
-            agent_started_monotonic=agent_started,
-            monotonic_clock=self._monotonic_clock,
+        transport, agent_started, agent_deadline = self._open_agent_phase_transport(
+            request=request,
+            resolved_agent_timeout=resolved_agent_timeout,
+            resolved_close_timeout=resolved_close_timeout,
         )
         self._state = _LeaseState.ACTIVE
         if self._agent_container_paused:
             try:
+                if self._tool_mediator_container_paused:
+                    mediator_resumed = self._run_command(
+                        (
+                            "docker",
+                            "unpause",
+                            self._tool_mediator_container_id,
+                        ),
+                        self._remaining_agent_seconds(agent_deadline),
+                    )
+                    if mediator_resumed.returncode != 0:
+                        raise DockerExecutionError("failed to resume authoritative tool mediator")
+                    self._tool_mediator_container_paused = False
+                if self._hook_dispatch_container_paused:
+                    hook_dispatch_resumed = self._run_command(
+                        (
+                            "docker",
+                            "unpause",
+                            self._hook_dispatch_container_id,
+                        ),
+                        self._remaining_agent_seconds(agent_deadline),
+                    )
+                    if hook_dispatch_resumed.returncode != 0:
+                        raise DockerExecutionError("failed to resume authoritative hook dispatch")
+                    self._hook_dispatch_container_paused = False
                 resumed = self._run_command(
                     ("docker", "unpause", self._agent_container_id),
                     self._remaining_agent_seconds(agent_deadline),
@@ -1879,6 +2019,13 @@ while True:
                 close_result = self._force_close_after_barrier_failure()
                 raise DockerExecutionError(
                     "CodingTask container resume timed out",
+                    evidence_integrity=close_result.close_evidence.evidence_integrity,
+                    lifecycle_evidence=(close_result.phase_evidence,),
+                ) from error
+            except DockerExecutionError as error:
+                close_result = self._force_close_after_barrier_failure()
+                raise DockerExecutionError(
+                    str(error),
                     evidence_integrity=close_result.close_evidence.evidence_integrity,
                     lifecycle_evidence=(close_result.phase_evidence,),
                 ) from error
@@ -1905,12 +2052,14 @@ while True:
             finally:
                 if self._state is _LeaseState.REVOKED:
                     self._state = _LeaseState.QUIESCENT
+
         if controller.deadline_expired:
             try:
                 controller.finish(None)
             finally:
                 if self._state is _LeaseState.REVOKED:
                     self._state = _LeaseState.QUIESCENT
+
         body_error: BaseException | None = None
         try:
             with _interrupt_at_agent_deadline(
@@ -1929,6 +2078,31 @@ while True:
                 if self._state is _LeaseState.REVOKED:
                     self._state = _LeaseState.QUIESCENT
 
+    def _open_agent_phase_transport(
+        self,
+        *,
+        request: OpenAgentPhaseRequest,
+        resolved_agent_timeout: int,
+        resolved_close_timeout: int,
+    ) -> tuple[_DockerAgentPhaseLease, float, float]:
+        agent_started = self._monotonic_clock()
+        agent_deadline = agent_started + float(resolved_agent_timeout)
+        return (
+            _DockerAgentPhaseLease(
+                attempt_id=request.attempt_id,
+                container_id=self._agent_container_id,
+                timeout_seconds=resolved_agent_timeout,
+                close_timeout_seconds=resolved_close_timeout,
+                command_runner=self._run_command,
+                agent_process_runner=self._run_agent_process,
+                agent_process_output_limit_bytes=self._agent_process_output_limit_bytes,
+                agent_started_monotonic=agent_started,
+                monotonic_clock=self._monotonic_clock,
+            ),
+            agent_started,
+            agent_deadline,
+        )
+
     def _close_agent_phase(
         self,
         transport: _DockerAgentPhaseLease,
@@ -1937,7 +2111,11 @@ while True:
         agent_ended_monotonic: float,
         close_timeout_seconds: float,
     ) -> None:
-        close_started = max(self._monotonic_clock(), agent_ended_monotonic)
+        close_started = (
+            transport.agent_deadline_monotonic
+            if exit_reason is AgentPhaseExitReason.DEADLINE
+            else agent_ended_monotonic
+        )
         close_deadline = close_started + close_timeout_seconds
         try:
             transport.begin_revoking()
@@ -1945,6 +2123,8 @@ while True:
             self._stop_agent_processes(close_deadline)
             transport.wait_until_drained(close_deadline)
             self._stop_agent_processes(close_deadline)
+            self._quiesce_authoritative_tool_mediator(close_deadline)
+            self._quiesce_authoritative_hook_dispatch(close_deadline)
             paused = self._run_command(
                 ("docker", "pause", self._agent_container_id),
                 self._remaining_close_seconds(close_deadline),
@@ -1995,6 +2175,58 @@ while True:
             self._force_close_after_barrier_failure()
             raise
 
+    def _quiesce_authoritative_tool_mediator(self, close_deadline: float) -> None:
+        if not self._authoritative_tool_mediator_enabled:
+            return
+        stopped = self._run_command(
+            (
+                "docker",
+                "exec",
+                "--user",
+                "0:0",
+                self._tool_mediator_container_id,
+                "python",
+                "-c",
+                self._STOP_AGENT_PROCESSES_SCRIPT,
+            ),
+            self._remaining_close_seconds(close_deadline),
+        )
+        if stopped.returncode != 0:
+            raise DockerExecutionError("failed to stop authoritative tool mediator processes")
+        paused = self._run_command(
+            ("docker", "pause", self._tool_mediator_container_id),
+            self._remaining_close_seconds(close_deadline),
+        )
+        if paused.returncode != 0:
+            raise DockerExecutionError("failed to pause authoritative tool mediator")
+        self._tool_mediator_container_paused = True
+
+    def _quiesce_authoritative_hook_dispatch(self, close_deadline: float) -> None:
+        if not self._authoritative_hook_dispatch_enabled:
+            return
+        stopped = self._run_command(
+            (
+                "docker",
+                "exec",
+                "--user",
+                "0:0",
+                self._hook_dispatch_container_id,
+                "python",
+                "-c",
+                self._STOP_AGENT_PROCESSES_SCRIPT,
+            ),
+            self._remaining_close_seconds(close_deadline),
+        )
+        if stopped.returncode != 0:
+            raise DockerExecutionError("failed to stop authoritative hook dispatch processes")
+        paused = self._run_command(
+            ("docker", "pause", self._hook_dispatch_container_id),
+            self._remaining_close_seconds(close_deadline),
+        )
+        if paused.returncode != 0:
+            raise DockerExecutionError("failed to pause authoritative hook dispatch")
+        self._hook_dispatch_container_paused = True
+
     def _stop_agent_processes(self, close_deadline: float) -> None:
         stopped = self._run_command(
             (
@@ -2035,6 +2267,8 @@ while True:
         )
         finalization_deadline = tracker.deadline_monotonic
         try:
+            self._enter_finalization_isolation(finalization_deadline)
+            self._resume_authoritative_sidecars_for_finalization(finalization_deadline)
             container_id = self._create_container(
                 candidate_read_only=True,
                 phase_deadline_monotonic=finalization_deadline,
@@ -2182,6 +2416,9 @@ while True:
         if body_error is not None:
             raise body_error.with_traceback(body_error.__traceback__)
 
+    def _enter_finalization_isolation(self, finalization_deadline: float) -> None:
+        del finalization_deadline
+
     def _quiesce_finalization_transport(
         self,
         transport: _DockerFinalizationPhaseLease,
@@ -2207,12 +2444,52 @@ while True:
             )
             raise DockerExecutionError(message)
         transport.wait_until_drained(close_deadline_monotonic)
+        self._quiesce_authoritative_tool_mediator(close_deadline_monotonic)
+        self._quiesce_authoritative_hook_dispatch(close_deadline_monotonic)
         transport.seal_segments()
         transport.mark_revoked()
         self._state = _LeaseState.REVOKED
         if not mechanism_timed_out and self._monotonic_clock() > phase_deadline_monotonic:
             raise DockerExecutionError("finalization close exceeded deadline")
         self._state = _LeaseState.QUIESCENT
+
+    def _resume_authoritative_sidecars_for_finalization(
+        self,
+        finalization_deadline: float,
+    ) -> None:
+        for enabled, paused, container_id, label in (
+            (
+                self._authoritative_tool_mediator_enabled,
+                self._tool_mediator_container_paused,
+                self._tool_mediator_container_id,
+                "tool mediator",
+            ),
+            (
+                self._authoritative_hook_dispatch_enabled,
+                self._hook_dispatch_container_paused,
+                self._hook_dispatch_container_id,
+                "hook dispatch",
+            ),
+        ):
+            if not enabled or not paused:
+                continue
+            remaining = finalization_deadline - self._monotonic_clock()
+            if remaining <= 0:
+                raise _FinalizationPhaseDeadlineExceeded(
+                    "finalization deadline expired while resuming sidecars"
+                )
+            resumed = self._run_command(
+                ("docker", "unpause", container_id),
+                remaining,
+            )
+            if resumed.returncode != 0:
+                raise DockerExecutionError(
+                    f"failed to resume authoritative {label} for finalization"
+                )
+            if label == "tool mediator":
+                self._tool_mediator_container_paused = False
+            else:
+                self._hook_dispatch_container_paused = False
 
     def close(self) -> EnvironmentCloseResult:
         if self._environment_close_result is not None:
@@ -2240,14 +2517,374 @@ while True:
             raise DockerExecutionError(
                 "memory mount bindings can only detach from a quiescent environment"
             )
-        if not self._remove_container(
-            self._agent_container_id,
-            close_deadline_monotonic=deadline_monotonic,
-        ):
-            self._unresolved_container_names.add(self._agent_container_id)
-            raise DockerExecutionError("failed to detach memory mount bindings")
-        self._unresolved_container_names.discard(self._agent_container_id)
+        mount_owners = tuple(
+            container_id
+            for container_id in (
+                self._agent_container_id,
+                self._tool_mediator_container_id,
+                self._hook_dispatch_container_id,
+            )
+            if container_id
+        )
+        for container_id in mount_owners:
+            if not self._remove_container(
+                container_id,
+                close_deadline_monotonic=deadline_monotonic,
+            ):
+                self._unresolved_container_names.add(container_id)
+                raise DockerExecutionError("failed to detach memory mount bindings")
+            self._unresolved_container_names.discard(container_id)
         self._memory_mount_bindings_detached = True
+
+    def _open_authoritative_tool_mediator(self) -> None:
+        mediator_name = f"agent-memory-lab-tool-mediator-{uuid.uuid4().hex}"
+        self._tool_mediator_container_id = mediator_name
+        try:
+            socket_volume = self._ensure_runtime_socket_volume()
+            self._verify_bind_source_seals()
+            memory_mount_arguments = tuple(
+                argument
+                for binding in self._memory_mount_bindings
+                for mount in self._render_memory_mounts(binding)
+                for argument in ("--mount", mount)
+            )
+            created = self._run_command(
+                (
+                    "docker",
+                    "create",
+                    "--name",
+                    mediator_name,
+                    "--label",
+                    "agent-memory-lab.managed=true",
+                    "--label",
+                    f"agent-memory-lab.production-run={self._production_run_id}",
+                    "--label",
+                    "agent-memory-lab.resource-role=tool-mediator",
+                    "--pull=never",
+                    "--network",
+                    "none",
+                    "--read-only",
+                    "--user",
+                    "0:0",
+                    "--cap-drop",
+                    "ALL",
+                    "--cap-add",
+                    "SETGID",
+                    "--cap-add",
+                    "SETUID",
+                    "--security-opt",
+                    "no-new-privileges",
+                    "--pids-limit",
+                    "128",
+                    "--memory",
+                    "256m",
+                    "--cpus",
+                    "1",
+                    "--tmpfs",
+                    "/tmp:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=1777,size=16m",
+                    "--tmpfs",
+                    "/home/agent:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=0700,size=16m",
+                    "--mount",
+                    (
+                        f"type=volume,source={socket_volume},"
+                        f"destination={PRODUCTION_AI_WIKI_MEDIATOR_SOCKET_ROOT}"
+                    ),
+                    "--mount",
+                    f"type=bind,src={self._candidate_source},dst=/workspace",
+                    *memory_mount_arguments,
+                    "--workdir",
+                    "/workspace",
+                    "--env",
+                    "HOME=/home/agent",
+                    "--env",
+                    "PYTHONDONTWRITEBYTECODE=1",
+                    "--log-driver",
+                    "none",
+                    self._image,
+                    "python",
+                    str(PRODUCTION_AI_WIKI_MEDIATOR_SERVER_PATH),
+                ),
+                self._environment_close_timeout,
+            )
+            if created.returncode != 0 or not created.stdout.strip():
+                raise DockerExecutionError("failed to create authoritative tool mediator")
+            self._verify_bind_source_seals()
+            started = self._run_command(
+                ("docker", "start", mediator_name),
+                self._environment_close_timeout,
+            )
+            if started.returncode != 0:
+                raise DockerExecutionError("failed to start authoritative tool mediator")
+            self._wait_for_authoritative_tool_socket()
+            self._verify_bind_source_seals()
+        except BaseException as error:
+            result = self._destroy_environment()
+            disposition = (
+                EnvironmentResourceDisposition.DESTROYED
+                if result.close_evidence.evidence_integrity
+                else EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+            )
+            raise CodingTaskEnvironmentOpenError(
+                (
+                    "failed to open authoritative tool mediator"
+                    if result.close_evidence.evidence_integrity
+                    else "failed to prove authoritative tool mediator cleanup"
+                ),
+                resource_disposition=disposition,
+                close_result=result,
+            ) from error
+
+    def _ensure_runtime_socket_volume(self) -> str:
+        if self._runtime_socket_volume_name:
+            return self._runtime_socket_volume_name
+        socket_volume = f"agent-memory-lab-runtime-sockets-{uuid.uuid4().hex}"
+        self._runtime_socket_volume_name = socket_volume
+        created_volume = self._run_command(
+            (
+                "docker",
+                "volume",
+                "create",
+                "--label",
+                f"agent-memory-lab.production-run={self._production_run_id}",
+                "--label",
+                "agent-memory-lab.resource-role=runtime-sockets",
+                socket_volume,
+            ),
+            self._environment_close_timeout,
+        )
+        if created_volume.returncode != 0 or created_volume.stdout.strip() != socket_volume:
+            raise DockerExecutionError("failed to create authoritative runtime sockets")
+        return socket_volume
+
+    def _wait_for_authoritative_tool_socket(self) -> None:
+        deadline = self._monotonic_clock() + self._environment_close_timeout
+        probe = (
+            "from pathlib import Path;"
+            "raise SystemExit(not Path('/run/agent-memory-lab/aiwiki-toolkit.sock').is_socket())"
+        )
+        while True:
+            remaining = deadline - self._monotonic_clock()
+            if remaining <= 0:
+                raise DockerExecutionError("authoritative tool socket did not become ready")
+            observed = self._run_command(
+                (
+                    "docker",
+                    "exec",
+                    "--user",
+                    "0:0",
+                    self._tool_mediator_container_id,
+                    "python",
+                    "-c",
+                    probe,
+                ),
+                remaining,
+            )
+            if observed.returncode == 0:
+                return
+            time.sleep(min(0.05, remaining))
+
+    def _open_authoritative_hook_dispatch(self) -> None:
+        sidecar_name = f"agent-memory-lab-hook-dispatch-{uuid.uuid4().hex}"
+        self._hook_dispatch_container_id = sidecar_name
+        manifest = self._hook_dispatch_manifest()
+        encoded_manifest = base64.b64encode(
+            json.dumps(
+                manifest,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).decode("ascii")
+        handler_mount_arguments = tuple(
+            argument
+            for index, binding in enumerate(self._authoritative_hook_handlers)
+            for argument in (
+                "--mount",
+                (
+                    f"type=bind,src={binding.host_source},"
+                    f"dst=/opt/agent-memory-lab/hook-input/{index},readonly"
+                ),
+            )
+        )
+        readonly_memory_mount_arguments = tuple(
+            argument
+            for binding in self._memory_mount_bindings
+            for argument in (
+                "--mount",
+                self._render_readonly_memory_mount(binding),
+            )
+        )
+        try:
+            socket_volume = self._ensure_runtime_socket_volume()
+            self._verify_bind_source_seals()
+            created = self._run_command(
+                (
+                    "docker",
+                    "create",
+                    "--name",
+                    sidecar_name,
+                    "--label",
+                    "agent-memory-lab.managed=true",
+                    "--label",
+                    f"agent-memory-lab.production-run={self._production_run_id}",
+                    "--label",
+                    "agent-memory-lab.resource-role=hook-dispatch",
+                    "--pull=never",
+                    "--network",
+                    "none",
+                    "--read-only",
+                    "--user",
+                    "0:0",
+                    "--group-add",
+                    "10001",
+                    "--cap-drop",
+                    "ALL",
+                    "--security-opt",
+                    "no-new-privileges",
+                    "--pids-limit",
+                    "128",
+                    "--memory",
+                    "256m",
+                    "--cpus",
+                    "1",
+                    "--tmpfs",
+                    (
+                        f"{PRODUCTION_HOOK_DISPATCH_PRIVATE_ROOT}:"
+                        "rw,exec,nosuid,nodev,mode=0700,size=8m"
+                    ),
+                    "--mount",
+                    (
+                        f"type=volume,source={socket_volume},"
+                        f"destination={PRODUCTION_AI_WIKI_MEDIATOR_SOCKET_ROOT}"
+                    ),
+                    "--mount",
+                    f"type=bind,src={self._candidate_source},dst=/workspace,readonly",
+                    *readonly_memory_mount_arguments,
+                    *handler_mount_arguments,
+                    "--workdir",
+                    "/workspace",
+                    "--env",
+                    f"AGENT_MEMORY_LAB_HOOK_MANIFEST_B64={encoded_manifest}",
+                    "--env",
+                    "PYTHONDONTWRITEBYTECODE=1",
+                    "--log-driver",
+                    "none",
+                    self._image,
+                    "python",
+                    str(PRODUCTION_HOOK_DISPATCH_SERVER_PATH),
+                ),
+                self._environment_close_timeout,
+            )
+            if created.returncode != 0 or not created.stdout.strip():
+                raise DockerExecutionError("failed to create authoritative hook dispatch")
+            self._verify_bind_source_seals()
+            started = self._run_command(
+                ("docker", "start", sidecar_name),
+                self._environment_close_timeout,
+            )
+            if started.returncode != 0:
+                raise DockerExecutionError("failed to start authoritative hook dispatch")
+            self._wait_for_authoritative_hook_socket()
+            self._verify_bind_source_seals()
+        except BaseException as error:
+            result = self._destroy_environment()
+            disposition = (
+                EnvironmentResourceDisposition.DESTROYED
+                if result.close_evidence.evidence_integrity
+                else EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+            )
+            raise CodingTaskEnvironmentOpenError(
+                (
+                    "failed to open authoritative hook dispatch"
+                    if result.close_evidence.evidence_integrity
+                    else "failed to prove authoritative hook dispatch cleanup"
+                ),
+                resource_disposition=disposition,
+                close_result=result,
+            ) from error
+
+    def _hook_dispatch_manifest(self) -> dict[str, object]:
+        if self._coding_task_id is None:
+            raise DockerExecutionError("hook dispatch coding task identity is unavailable")
+        handlers: list[dict[str, object]] = []
+        for index, binding in enumerate(self._authoritative_hook_handlers):
+            hook = binding.descriptor.resolved_hook
+            policy = hook.dispatch_policy
+            cadence = policy.cadence_effect_evidence
+            handlers.append(
+                {
+                    "allowed_exit_codes": ([0, 2] if hook.native_event == "Stop" else [0]),
+                    "contribution_id": binding.descriptor.contribution_id,
+                    "dispatch_policy": {
+                        "cadence_effect_evidence": (
+                            None
+                            if cadence is None
+                            else {
+                                "content_sha256": cadence.content_sha256,
+                                "evidence_id": cadence.evidence_id,
+                                "native_hook_contract_version": (
+                                    cadence.native_hook_contract_version
+                                ),
+                                "provider_id": cadence.provider_id,
+                            }
+                        ),
+                        "deduplication_policy": policy.deduplication_policy.value,
+                        "effect_policy": policy.effect_policy.value,
+                        "identity_source": policy.identity_source.value,
+                        "native_hook_contract_version": (policy.native_hook_contract_version),
+                        "provider_exactly_once_claimed": (policy.provider_exactly_once_claimed),
+                        "provider_id": policy.provider_id,
+                    },
+                    "effect_policy": policy.effect_policy.value,
+                    "handler_content_sha256": hook.handler_content_sha256,
+                    "hook_id": hook.hook_id,
+                    "input_limit_bytes": PRODUCTION_HOOK_INPUT_LIMIT_BYTES,
+                    "native_event": hook.native_event,
+                    "output_limit_bytes": PRODUCTION_HOOK_OUTPUT_LIMIT_BYTES,
+                    "private_handler_path": (
+                        f"{PRODUCTION_HOOK_DISPATCH_PRIVATE_ROOT}/handlers/{index}"
+                    ),
+                    "provider_id": binding.descriptor.provider_id,
+                    "source_path": f"/opt/agent-memory-lab/hook-input/{index}",
+                    "termination_timeout_seconds": (PRODUCTION_HOOK_TERMINATION_TIMEOUT_SECONDS),
+                    "timeout_seconds": hook.timeout_seconds,
+                }
+            )
+        return {
+            "coding_task_id": self._coding_task_id,
+            "handlers": handlers,
+            "schema_version": 1,
+        }
+
+    def _wait_for_authoritative_hook_socket(self) -> None:
+        deadline = self._monotonic_clock() + self._environment_close_timeout
+        probe = (
+            "from pathlib import Path;"
+            f"raise SystemExit(not Path({str(PRODUCTION_HOOK_DISPATCH_SOCKET_PATH)!r})"
+            ".is_socket())"
+        )
+        while True:
+            remaining = deadline - self._monotonic_clock()
+            if remaining <= 0:
+                raise DockerExecutionError(
+                    "authoritative hook dispatch socket did not become ready"
+                )
+            observed = self._run_command(
+                (
+                    "docker",
+                    "exec",
+                    "--user",
+                    "0:0",
+                    self._hook_dispatch_container_id,
+                    "python",
+                    "-c",
+                    probe,
+                ),
+                remaining,
+            )
+            if observed.returncode == 0:
+                return
+            time.sleep(min(0.05, remaining))
 
     def _create_container(
         self,
@@ -2275,6 +2912,56 @@ while True:
             for mount in self._render_memory_mounts(binding)
             for argument in ("--mount", mount)
         )
+        production_label_arguments = (
+            (
+                "--label",
+                f"agent-memory-lab.production-run={self._production_run_id}",
+                "--label",
+                "agent-memory-lab.resource-role=agent",
+            )
+            if self._production_run_id is not None
+            else ()
+        )
+        production_identity_arguments = (
+            ("--user", PRODUCTION_AGENT_UID_GID) if self._production_run_id is not None else ()
+        )
+        production_runtime_socket_arguments = (
+            (
+                "--mount",
+                (
+                    f"type=volume,source={self._runtime_socket_volume_name},"
+                    f"destination={PRODUCTION_AI_WIKI_MEDIATOR_SOCKET_ROOT},readonly"
+                ),
+            )
+            if (
+                self._authoritative_tool_mediator_enabled
+                or self._authoritative_hook_dispatch_enabled
+            )
+            else ()
+        )
+        production_raw_tool_mask = (
+            (
+                "--mount",
+                (
+                    f"type=tmpfs,destination={PRODUCTION_AI_WIKI_RAW_TOOL_ROOT},"
+                    "tmpfs-mode=0700,tmpfs-size=64k"
+                ),
+            )
+            if self._production_run_id is not None
+            else ()
+        )
+        network_arguments = self._container_network_arguments(
+            candidate_read_only=candidate_read_only,
+            initial_environment=initial_environment,
+        )
+        extra_arguments = self._container_extra_arguments(
+            candidate_read_only=candidate_read_only,
+            initial_environment=initial_environment,
+        )
+        environment_arguments = self._container_environment_arguments(
+            candidate_read_only=candidate_read_only,
+            initial_environment=initial_environment,
+        )
         command = (
             "docker",
             "create",
@@ -2284,12 +2971,14 @@ while True:
             "agent-memory-lab.managed=true",
             "--label",
             f"agent-memory-lab.container-name={container_name}",
+            *production_label_arguments,
             "--pull=never",
-            "--network",
-            "none",
+            *network_arguments,
             "--read-only",
+            *production_identity_arguments,
             "--cap-drop",
             "ALL",
+            *extra_arguments,
             "--security-opt",
             "no-new-privileges",
             "--pids-limit",
@@ -2300,6 +2989,8 @@ while True:
             "/tmp:rw,noexec,nosuid,nodev,size=64m",
             "--tmpfs",
             "/home/agent:rw,nosuid,nodev,size=64m",
+            *production_runtime_socket_arguments,
+            *production_raw_tool_mask,
             "--mount",
             mount,
             *memory_mount_arguments,
@@ -2317,6 +3008,7 @@ while True:
             "HOME=/home/agent",
             "--env",
             "PYTHONDONTWRITEBYTECODE=1",
+            *environment_arguments,
             self._image,
             "python",
             "-c",
@@ -2442,6 +3134,33 @@ while True:
             )
         return container_id
 
+    def _container_network_arguments(
+        self,
+        *,
+        candidate_read_only: bool,
+        initial_environment: bool,
+    ) -> tuple[str, ...]:
+        del candidate_read_only, initial_environment
+        return ("--network", "none")
+
+    def _container_extra_arguments(
+        self,
+        *,
+        candidate_read_only: bool,
+        initial_environment: bool,
+    ) -> tuple[str, ...]:
+        del candidate_read_only, initial_environment
+        return ()
+
+    def _container_environment_arguments(
+        self,
+        *,
+        candidate_read_only: bool,
+        initial_environment: bool,
+    ) -> tuple[str, ...]:
+        del candidate_read_only, initial_environment
+        return ()
+
     def _verify_bind_source_seals(self) -> None:
         for source_seal in self._bind_source_seals:
             source_seal.verify()
@@ -2469,6 +3188,16 @@ while True:
         )
         return (mount, *writable_mounts)
 
+    @staticmethod
+    def _render_readonly_memory_mount(binding: HarnessMemoryMountBinding) -> str:
+        namespace_root = (
+            PurePosixPath("/workspace")
+            if binding.mount_target is MemoryMountTarget.WORKSPACE
+            else PurePosixPath("/home/agent")
+        )
+        destination = namespace_root / binding.relative_target
+        return f"type=bind,src={binding.host_source},dst={destination},readonly"
+
     def _require_failed_create_cleanup(
         self,
         container_name: str,
@@ -2493,12 +3222,48 @@ while True:
         else:
             self._unresolved_container_names.discard(container_name)
         if tracker is not None:
-            if removed:
+            unresolved_removed = self._remove_unresolved_containers(close_deadline)
+            mediator_removed = (
+                True
+                if not self._tool_mediator_container_id
+                else self._remove_container(
+                    self._tool_mediator_container_id,
+                    close_deadline_monotonic=close_deadline,
+                )
+            )
+            hook_dispatch_removed = (
+                True
+                if not self._hook_dispatch_container_id
+                else self._remove_container(
+                    self._hook_dispatch_container_id,
+                    close_deadline_monotonic=close_deadline,
+                )
+            )
+            unresolved_volumes_removed = self._remove_unresolved_volumes(close_deadline)
+            socket_volume_removed = (
+                True
+                if not self._runtime_socket_volume_name
+                else self._remove_volume(
+                    self._runtime_socket_volume_name,
+                    close_deadline_monotonic=close_deadline,
+                )
+            )
+            additional_resources_removed = self._destroy_additional_resources(close_deadline)
+            all_removed = (
+                removed
+                and unresolved_removed
+                and mediator_removed
+                and hook_dispatch_removed
+                and unresolved_volumes_removed
+                and socket_volume_removed
+                and additional_resources_removed
+            )
+            if all_removed:
                 phase_evidence = tracker.seal_completed_or_deadline(IncidentActor.INFRASTRUCTURE)
             else:
                 phase_evidence = tracker.seal_failure(IncidentActor.INFRASTRUCTURE)
             self._destruction_proven = (
-                removed
+                all_removed
                 and phase_evidence.termination_reason is LifecycleTerminationReason.COMPLETED
             )
             close_evidence = EnvironmentCloseEvidence(
@@ -2587,6 +3352,43 @@ while True:
             all_removed = all_removed and removed
         return all_removed
 
+    def _remove_volume(
+        self,
+        volume_name: str,
+        *,
+        close_deadline_monotonic: float,
+    ) -> bool:
+        remaining = close_deadline_monotonic - self._monotonic_clock()
+        if remaining <= 0:
+            return False
+        try:
+            self._run_command(
+                ("docker", "volume", "rm", "--force", volume_name),
+                remaining,
+            )
+            remaining = close_deadline_monotonic - self._monotonic_clock()
+            if remaining <= 0:
+                return False
+            inspected = self._run_command(
+                ("docker", "volume", "inspect", volume_name),
+                remaining,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return inspected.returncode != 0 and "no such volume" in inspected.stderr.lower()
+
+    def _remove_unresolved_volumes(self, close_deadline: float) -> bool:
+        all_removed = True
+        for volume_name in tuple(self._unresolved_volume_names):
+            removed = self._remove_volume(
+                volume_name,
+                close_deadline_monotonic=close_deadline,
+            )
+            if removed:
+                self._unresolved_volume_names.discard(volume_name)
+            all_removed = all_removed and removed
+        return all_removed
+
     def _force_close_after_barrier_failure(
         self,
         *,
@@ -2614,10 +3416,57 @@ while True:
             else self._remove_container(extra_container_id, close_deadline_monotonic=close_deadline)
         )
         unresolved_removed = self._remove_unresolved_containers(close_deadline)
-        agent_removed = self._remove_container(
-            self._agent_container_id, close_deadline_monotonic=close_deadline
+        agent_removed = (
+            True
+            if not self._agent_container_id
+            else self._remove_container(
+                self._agent_container_id,
+                close_deadline_monotonic=close_deadline,
+            )
         )
-        self._destruction_proven = extra_removed and unresolved_removed and agent_removed
+        credential_source_finalized = (
+            self._finalize_credential_source_after_agent_container_removal(
+                agent_container_removed=agent_removed,
+                close_deadline=close_deadline,
+            )
+        )
+        mediator_removed = (
+            True
+            if not self._tool_mediator_container_id
+            else self._remove_container(
+                self._tool_mediator_container_id,
+                close_deadline_monotonic=close_deadline,
+            )
+        )
+        hook_dispatch_removed = (
+            True
+            if not self._hook_dispatch_container_id
+            else self._remove_container(
+                self._hook_dispatch_container_id,
+                close_deadline_monotonic=close_deadline,
+            )
+        )
+        unresolved_volumes_removed = self._remove_unresolved_volumes(close_deadline)
+        socket_volume_removed = (
+            True
+            if not self._runtime_socket_volume_name
+            else self._remove_volume(
+                self._runtime_socket_volume_name,
+                close_deadline_monotonic=close_deadline,
+            )
+        )
+        additional_resources_removed = self._destroy_additional_resources(close_deadline)
+        self._destruction_proven = (
+            extra_removed
+            and unresolved_removed
+            and agent_removed
+            and credential_source_finalized
+            and mediator_removed
+            and hook_dispatch_removed
+            and unresolved_volumes_removed
+            and socket_volume_removed
+            and additional_resources_removed
+        )
         if self._destruction_proven:
             phase_evidence = tracker.seal_completed_or_deadline(IncidentActor.INFRASTRUCTURE)
         else:
@@ -2642,6 +3491,19 @@ while True:
         self._environment_close_result = result
         self._state = _LeaseState.CLOSED
         return result
+
+    def _finalize_credential_source_after_agent_container_removal(
+        self,
+        *,
+        agent_container_removed: bool,
+        close_deadline: float,
+    ) -> bool:
+        del agent_container_removed, close_deadline
+        return True
+
+    def _destroy_additional_resources(self, close_deadline: float) -> bool:
+        del close_deadline
+        return True
 
     def _new_environment_close_tracker(self) -> LifecycleDeadlineTracker:
         phase_instance_id = (

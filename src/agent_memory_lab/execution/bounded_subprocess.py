@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import selectors
 import signal
 import subprocess
+import tempfile
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 
 from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
 from agent_memory_lab.models.execution import (
@@ -105,28 +108,95 @@ def run_bounded_subprocess(
     arguments: tuple[str, ...],
     *,
     timeout_seconds: float,
+    absolute_deadline_monotonic: float | None = None,
     termination_timeout_seconds: float,
     output_limit_bytes: int,
+    input_bytes: bytes | None = None,
+    input_limit_bytes: int = 64 * 1024,
+    environment: dict[str, str] | None = None,
+    working_directory: Path | None = None,
 ) -> BoundedSubprocessResult:
     """Run a process while retaining at most one aggregate stdout/stderr quota."""
 
     if not arguments or any(not argument for argument in arguments):
         raise ValueError("arguments must contain non-empty strings")
-    if timeout_seconds <= 0:
-        raise ValueError("timeout_seconds must be positive")
-    if termination_timeout_seconds <= 0:
-        raise ValueError("termination_timeout_seconds must be positive")
+    for name, value in (
+        ("timeout_seconds", timeout_seconds),
+        ("termination_timeout_seconds", termination_timeout_seconds),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(f"{name} must be positive and finite")
+    if absolute_deadline_monotonic is not None and (
+        isinstance(absolute_deadline_monotonic, bool)
+        or not isinstance(absolute_deadline_monotonic, (int, float))
+        or not math.isfinite(absolute_deadline_monotonic)
+    ):
+        raise ValueError("absolute_deadline_monotonic must be finite or None")
     if type(output_limit_bytes) is not int or output_limit_bytes <= 0:
         raise ValueError("output_limit_bytes must be a positive int")
-
-    process = subprocess.Popen(
-        arguments,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=False,
-        start_new_session=True,
+    if type(input_limit_bytes) is not int or input_limit_bytes <= 0:
+        raise ValueError("input_limit_bytes must be a positive int")
+    if input_bytes is not None and type(input_bytes) is not bytes:
+        raise ValueError("input_bytes must be immutable bytes or None")
+    if input_bytes is not None and len(input_bytes) > input_limit_bytes:
+        raise ValueError("input_bytes exceeds its bounded input quota")
+    if environment is not None and (
+        type(environment) is not dict
+        or any(
+            type(name) is not str
+            or not name
+            or "=" in name
+            or "\x00" in name
+            or type(value) is not str
+            or "\x00" in value
+            for name, value in environment.items()
+        )
+    ):
+        raise ValueError("environment must be a strict string mapping or None")
+    if working_directory is not None and (
+        not isinstance(working_directory, Path) or not working_directory.is_absolute()
+    ):
+        raise ValueError("working_directory must be an absolute Path or None")
+    started_monotonic = time.monotonic()
+    relative_deadline_monotonic = started_monotonic + timeout_seconds
+    deadline_monotonic = (
+        relative_deadline_monotonic
+        if absolute_deadline_monotonic is None
+        else min(
+            relative_deadline_monotonic,
+            float(absolute_deadline_monotonic),
+        )
     )
+    lifecycle_deadline_monotonic = deadline_monotonic + termination_timeout_seconds
+    if deadline_monotonic <= started_monotonic:
+        raise subprocess.TimeoutExpired(arguments, timeout_seconds)
+
+    input_stream = None
+    if input_bytes is not None:
+        # The anonymous file must outlive Popen and is closed in the process cleanup finally.
+        input_stream = tempfile.TemporaryFile(mode="w+b")  # noqa: SIM115
+        input_stream.write(input_bytes)
+        input_stream.seek(0)
+    try:
+        process = subprocess.Popen(
+            arguments,
+            stdin=input_stream if input_stream is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False,
+            start_new_session=True,
+            env=environment,
+            cwd=working_directory,
+        )
+    except BaseException:
+        if input_stream is not None:
+            input_stream.close()
+        raise
     assert process.stdout is not None
     assert process.stderr is not None
     stdout_capture = _StreamCapture.empty()
@@ -135,7 +205,6 @@ def run_bounded_subprocess(
         process.stdout.fileno(): stdout_capture,
         process.stderr.fileno(): stderr_capture,
     }
-    deadline_monotonic = time.monotonic() + timeout_seconds
     output_limit_exceeded = False
     timed_out = False
     process_reaped = False
@@ -192,10 +261,21 @@ def run_bounded_subprocess(
             streams_drained = not selector.get_map()
             process_group_quiescent = _process_group_is_quiescent(process.pid)
             termination_requested = not process_group_quiescent
+        if (
+            not termination_requested
+            and process_reaped
+            and streams_drained
+            and process_group_quiescent
+            and deadline_monotonic - time.monotonic() <= 0
+        ):
+            timed_out = True
         if termination_requested:
             _kill_process_group(process)
             termination_sent = True
-            termination_deadline_monotonic = time.monotonic() + termination_timeout_seconds
+            termination_deadline_monotonic = min(
+                time.monotonic() + termination_timeout_seconds,
+                lifecycle_deadline_monotonic,
+            )
             (
                 streams_drained,
                 process_reaped,
@@ -252,7 +332,10 @@ def run_bounded_subprocess(
         if not termination_sent:
             _kill_process_group(process)
             termination_sent = True
-            termination_deadline_monotonic = time.monotonic() + termination_timeout_seconds
+            termination_deadline_monotonic = min(
+                time.monotonic() + termination_timeout_seconds,
+                lifecycle_deadline_monotonic,
+            )
         assert termination_deadline_monotonic is not None
         (
             streams_drained,
@@ -297,7 +380,10 @@ def run_bounded_subprocess(
             if not termination_sent:
                 _kill_process_group(process)
                 termination_sent = True
-                termination_deadline_monotonic = time.monotonic() + termination_timeout_seconds
+                termination_deadline_monotonic = min(
+                    time.monotonic() + termination_timeout_seconds,
+                    lifecycle_deadline_monotonic,
+                )
             assert termination_deadline_monotonic is not None
             with suppress(BaseException):
                 streams_drained = _drain_registered_streams(
@@ -321,6 +407,8 @@ def run_bounded_subprocess(
         selector.close()
         process.stdout.close()
         process.stderr.close()
+        if input_stream is not None:
+            input_stream.close()
 
 
 def _read_stream_descriptor(

@@ -76,7 +76,7 @@ def experiment_manifest() -> ExperimentManifest:
     attempt = AttemptPolicy()
     phase = PhaseDeadlinePolicy(120, 600, 300, 1600, 100, 120, 120, 60)
     return ExperimentManifest(
-        schema_version=1,
+        schema_version=3,
         plan=plan,
         resolved_policies=ResolvedPolicies(
             attempt_policy=attempt,

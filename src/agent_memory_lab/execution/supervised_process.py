@@ -530,7 +530,10 @@ def _wait_for_process_group_quiescence(
         except ProcessLookupError:
             return True
         except OSError:
-            return False
+            # Darwin can transiently report EPERM when a group exists but only
+            # contains zombies.  The signal probe is inconclusive; the exact
+            # group-state observer below remains authoritative.
+            pass
         remaining = deadline_monotonic - time.monotonic()
         if remaining <= 0:
             return False
@@ -553,7 +556,13 @@ def _process_group_has_runnable_members(
 ) -> bool | None:
     try:
         completed = subprocess.run(
-            ("ps", "-axo", "pgid=,stat="),
+            (
+                "/bin/ps",
+                "-o",
+                "pgid=,stat=",
+                "-g",
+                str(process_group_id),
+            ),
             check=False,
             capture_output=True,
             text=True,
@@ -566,16 +575,18 @@ def _process_group_has_runnable_members(
         return None
     if completed.returncode != 0:
         return None
+    observed_states: list[str] = []
     for line in completed.stdout.splitlines():
         columns = line.split(None, 1)
         if len(columns) != 2:
-            continue
+            return None
         try:
             observed_group = int(columns[0])
         except ValueError:
-            continue
+            return None
         if observed_group != process_group_id:
-            continue
-        if not columns[1].startswith("Z"):
-            return True
-    return False
+            return None
+        observed_states.append(columns[1])
+    if not observed_states:
+        return None
+    return any(not state.startswith("Z") for state in observed_states)

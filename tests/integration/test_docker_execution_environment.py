@@ -120,15 +120,15 @@ def coding_task_request(
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
 ) -> OpenCodingTaskEnvironmentRequest:
     return OpenCodingTaskEnvironmentRequest(
-        candidate,
-        1,
-        "policy-1",
-        resolved_policies(
+        candidate_source=candidate,
+        task_position=1,
+        policy_resolution_id="policy-1",
+        policies=resolved_policies(
             attempt_policy=attempt_policy,
             phase_deadline_policy=phase_deadline_policy,
         ),
-        visible_guard_root,
-        memory_mount_bindings,
+        visible_guard_root=visible_guard_root,
+        memory_mount_bindings=memory_mount_bindings,
     )
 
 
@@ -238,6 +238,94 @@ def test_candidate_timeout_is_typed_and_hidden_partition_still_runs(tmp_path: Pa
     hidden = descriptor(
         scenario,
         guard_id="fast-hidden",
+        visibility=GuardVisibility.HIDDEN,
+        source="def test_guard():\n    assert True\n",
+    )
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    )
+
+    result = evaluate(
+        environment, candidate, scenario, (visible, hidden), deadlines(invocation=1, phase=4)
+    )
+
+    assert [observation.outcome for observation in result.snapshot.observations] == [
+        ObservationOutcome.TIMEOUT,
+        ObservationOutcome.PASS,
+    ]
+    assert result.snapshot.observations[0].attribution is EvaluationAttribution.CANDIDATE
+    assert result.evaluator_containers_removed is True
+
+
+def test_candidate_collection_timeout_is_typed_and_hidden_partition_still_runs(
+    tmp_path: Path,
+) -> None:
+    scenario = tmp_path / "scenario"
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    (candidate / "slow_product.py").write_text(
+        "import time\n\ndef block_collection():\n    time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    visible = descriptor(
+        scenario,
+        guard_id="slow-collection-visible",
+        visibility=GuardVisibility.VISIBLE,
+        source=(
+            "import slow_product\n\n"
+            "def pytest_generate_tests(metafunc):\n"
+            "    slow_product.block_collection()\n\n"
+            "def test_guard():\n"
+            "    assert True\n"
+        ),
+    )
+    hidden = descriptor(
+        scenario,
+        guard_id="fast-hidden-after-collection-timeout",
+        visibility=GuardVisibility.HIDDEN,
+        source="def test_guard():\n    assert True\n",
+    )
+    environment = DockerExecutionEnvironment(
+        agent_image=PYTEST_IMAGE,
+        evaluator_image=PYTEST_IMAGE,
+        evaluator=PytestEvaluator(),
+    )
+
+    result = evaluate(
+        environment, candidate, scenario, (visible, hidden), deadlines(invocation=1, phase=4)
+    )
+
+    assert [observation.outcome for observation in result.snapshot.observations] == [
+        ObservationOutcome.TIMEOUT,
+        ObservationOutcome.PASS,
+    ]
+    assert result.snapshot.observations[0].attribution is EvaluationAttribution.CANDIDATE
+    assert result.evaluator_containers_removed is True
+
+
+def test_candidate_test_invocation_timeout_is_typed_and_hidden_partition_still_runs(
+    tmp_path: Path,
+) -> None:
+    scenario = tmp_path / "scenario"
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    (candidate / "slow_product.py").write_text(
+        "import time\n\ndef block_test_invocation():\n    time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    visible = descriptor(
+        scenario,
+        guard_id="slow-test-invocation-visible",
+        visibility=GuardVisibility.VISIBLE,
+        source=(
+            "import slow_product\n\ndef test_guard():\n    slow_product.block_test_invocation()\n"
+        ),
+    )
+    hidden = descriptor(
+        scenario,
+        guard_id="fast-hidden-after-test-invocation-timeout",
         visibility=GuardVisibility.HIDDEN,
         source="def test_guard():\n    assert True\n",
     )

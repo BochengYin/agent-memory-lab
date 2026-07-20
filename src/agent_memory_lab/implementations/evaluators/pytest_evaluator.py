@@ -1,5 +1,6 @@
 """Pytest command construction and result normalization."""
 
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from agent_memory_lab.interfaces.evaluator import Evaluator
@@ -7,6 +8,7 @@ from agent_memory_lab.models.benchmark import AuthoritativeGuardDescriptor
 from agent_memory_lab.models.evaluation import TestOutcome
 
 
+@dataclass(frozen=True)
 class PytestEvaluator(Evaluator):
     def build_process_arguments(self, guard: AuthoritativeGuardDescriptor) -> tuple[str, ...]:
         selector_parts = guard.selector.split("::", maxsplit=1)

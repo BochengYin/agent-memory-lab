@@ -1,0 +1,105 @@
+"""Immutable inputs and paths for the production Agent image."""
+
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+AI_WIKI_COMMIT = "b6607b01140b095481a0aeaf733ae8553fea94e9"
+AI_WIKI_VERSION = "0.1.40"
+AI_WIKI_ARCHIVE_PREFIX = "ai-wiki-toolkit-b6607b0/"
+AI_WIKI_ARCHIVE_SHA256 = "727a8a7930b6d00b8c1a5c8a678eb5e2a00af2b93e8f3317735fefd3fd93aebd"
+AI_WIKI_ARTIFACT_SHA256 = "7478ed7e49a5699e49488c395c638938a3a52a2014e086f693060e2c41627b47"
+
+PROVIDER_BASE_IMAGE = (
+    "agent-memory-lab-provider-cli-feasibility@"
+    "sha256:adf29c30330b63f339bef1fa034e94b3fc27cd5b370c13108e796ba85dca2edc"
+)
+PROVIDER_BASE_CONTENT_ID = "sha256:adf29c30330b63f339bef1fa034e94b3fc27cd5b370c13108e796ba85dca2edc"
+PROVIDER_BASE_LOCAL_TAG = "agent-memory-lab-provider-cli-feasibility:claude-2.1.185-codex-0.144.1"
+PROVIDER_BASE_ROOTFS_DIFF_IDS = (
+    "sha256:9e84b632d8db8e0ba167a35224ad6b8968e8ee3957d81f46d6f923e5a041c34e",
+    "sha256:6977e52e4025baf6d502a69084c25f530655d1ec69ffd48d3687f6628f8ee33f",
+    "sha256:bc2feda06a5518823c950af26ac8ba39b8613eefc99886aa01692db2f7f4578f",
+    "sha256:4b7d0ecd2ba14f334c3848d62cf0dbcb7975059f86271fa09a269d0e52508fa0",
+    "sha256:a8a56703330954a95512c11d95ba14ffc9e6ad6750b9856e26af3aad14a278d4",
+    "sha256:7e32fbf92b73946440fc385ebf98ed8c52e7c592cfbe729a9a4eb3c17a4b6add",
+    "sha256:ee99ed705b942976bc7d45c8e1531e4bedfca7ac7b2e98db8d2d9ddba9bec8df",
+    "sha256:7e9a8c4531519ce9c1f370bcb9d16f91517158f605268b8a258641c97d093326",
+    "sha256:799840c4b85bdb6cdc6935927c1e8ed146e88f8025b4fc881cd598e91a735e59",
+    "sha256:a93a517a45e16b51b6e0cb7f3ac3109168df0f503d266b9af9389619489054a0",
+)
+PARENT_RUNTIME_ROOTFS_DIFF_IDS = (
+    *PROVIDER_BASE_ROOTFS_DIFF_IDS,
+    "sha256:83c667f2e625c74c60b11bac2231e8671aa69f285aebe31ec5f5197ed855abae",
+    "sha256:d424e1da6d6e5b865b926c95dd065564b1aef2909b779f5c58903d27657371f5",
+    "sha256:7cdc58a811f0113815df4c3e3f798f8d8acadc0e62feae824b9572ddb595bb63",
+    "sha256:2b5934012dcbf9dc2852fe43de6da4100fbdfee4c1015a2030d0199394df57c1",
+    "sha256:1835a331cfa0b00f46d403b8234441d5da9bef659d43df326a20d3d032267714",
+    "sha256:94b8f1dee133ed2a8ff0d4a5f4cdc0c620b97fc269abec5106971cb5b56c6799",
+    "sha256:9d3ca440863d7e7710ab9bfbb91c6a8206b01a42c743e1be9711b5ba2eafafcd",
+    "sha256:f4a18cbf7498f0868964366b294defee862ce02d9a21e2f98d2dc32141670603",
+    "sha256:ea95d208eb4eb98ffa20e7e369d90744bae9eccf7d9ca94fc2f0bfb7b6d2fd14",
+    "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+    "sha256:60c5a7bc1570748a79db871afa1d06c22c9ec7654def40ebb038bfe1abf7dfc3",
+    "sha256:f6d68e64302b2c504f44c1b311b337a6af9fe87fa75e3f029ecef59185542a88",
+    "sha256:7a017773fbfb1b28d65e22b492ddee49c6d4659bb58adcb9838e06358758274e",
+)
+PARENT_RUNTIME_PARENT_IMAGE_CONTENT_ID = (
+    "sha256:5bd4388e26bf2f11f4c3815ea52ca22c97010de04a7f49998a3fb683637a8e65"
+)
+PARENT_RUNTIME_IMAGE_CONTENT_ID = (
+    "sha256:962fd586896fcc75292619fa8df07e1bca3c25944547a3722103e99f5e23f9dd"
+)
+CURRENT_RUNTIME_IMAGE_CONTENT_ID = (
+    "sha256:a05d78d918297768482e968ab7cb8d729c28f14d69fe2d141a9f3d56c87c15f9"
+)
+DERIVATIVE_ROOTFS_DIFF_ID = (
+    "sha256:9df1383413eff4eeaaf6757e999d65881817c5d6802c22678c12c4d63ae53cb9"
+)
+PARENT_HARNESS_SOURCE_SHA256 = "f6e198e794e11a630105c27664932bb710561ac1af384e48ae302e04e5c4231c"
+CURRENT_HARNESS_SOURCE_SHA256 = "ab3a09821b8357977a6595c6b9e8d6fe60d842cb85a1e4095beacbadfcb12b8e"
+HARNESS_SOURCE_PATH_SET_SHA256 = "7e41b612d5f1eed8a619f9fb453460f802ba2fa850c272094caaa0639ebf9ce4"
+HARNESS_SOURCE_FILE_COUNT = 24
+DERIVATIVE_OVERLAY_PATH = "agent_memory_lab/execution/host_deadline.py"
+DERIVATIVE_OVERLAY_PARENT_CONTENT_SHA256 = (
+    "e240fe9ce627b8e5ee3aca779c310a384fb237a3d9597d7ba6435d97607dda1c"
+)
+DERIVATIVE_OVERLAY_CONTENT_SHA256 = (
+    "5421a47564c3646e3cc63a15ab558e01ebb478ff32daf57fa8c7222a72c01587"
+)
+PRODUCTION_IMAGE_LOCK_SCHEMA_VERSION = "agent-memory-lab.production-image-lock/v2"
+HARNESS_SOURCE_OVERLAY_SCHEMA_VERSION = "agent-memory-lab.harness-source-overlay/v1"
+PYTHON_BUILDER_IMAGE = (
+    "python@sha256:20ec607c68642c64c73269ce245aa0f060913f4129d15d9687850aa158e6269c"
+)
+PYTHON_BUILDER_CONTENT_ID = (
+    "sha256:20ec607c68642c64c73269ce245aa0f060913f4129d15d9687850aa158e6269c"
+)
+TARGET_PLATFORM = "linux/arm64"
+SOURCE_DATE_EPOCH = "0"
+DEFAULT_IMAGE_TAG = "agent-memory-lab-runtime:ai-wiki-b6607b0"
+EVALUATOR_BASE_IMAGE = (
+    "swe-chain@sha256:b5bf087e258648eb81438dab7a8b8a841309202899e65ff6f4f3143ebde72d0f"
+)
+EVALUATOR_BASE_CONTENT_ID = (
+    "sha256:b5bf087e258648eb81438dab7a8b8a841309202899e65ff6f4f3143ebde72d0f"
+)
+EVALUATOR_BASE_LOCAL_TAG = "swe-chain:flask-2.3.3"
+EVALUATOR_RUNTIME_IMAGE_CONTENT_ID = (
+    "sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10"
+)
+DEFAULT_EVALUATOR_IMAGE_TAG = "agent-memory-lab-evaluator:swe-chain-b5bf087e"
+
+RAW_TOOL_ROOT = PurePosixPath("/opt/agent-memory-lab/raw-tools")
+RAW_TOOL_PATH = RAW_TOOL_ROOT / "aiwiki-toolkit.pyz"
+TOOL_CONTRACT_PATH = PurePosixPath("/opt/agent-memory-lab/tool-contract.json")
+MEDIATOR_SOCKET_PATH = PurePosixPath("/run/agent-memory-lab/aiwiki-toolkit.sock")
+PUBLIC_TOOL_PATH = PurePosixPath("/usr/local/bin/aiwiki-toolkit")
+MEDIATOR_SERVER_PATH = PurePosixPath(
+    "/opt/agent-memory-lab/runtime/aiwiki_toolkit_mediator_server.py"
+)
+
+ALLOWED_ARGV_PREFIXES = (
+    ("aiwiki-toolkit", "record-reuse"),
+    ("aiwiki-toolkit", "record-reuse-check"),
+)

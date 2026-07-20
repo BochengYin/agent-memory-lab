@@ -45,6 +45,7 @@ from agent_memory_lab.interfaces.memory_mechanism import MemoryMechanism
 from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
 from agent_memory_lab.memory.agent_setup_contributions import (
     require_exact_tool_bundle_artifacts,
+    resolve_authoritative_tool_descriptor,
 )
 from agent_memory_lab.memory.audit import MemoryAudit
 from agent_memory_lab.memory.filesystem_contributions import (
@@ -105,7 +106,10 @@ from agent_memory_lab.models.evaluation import (
 )
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
+    AuthoritativeHookDescriptor,
+    CodingTaskHookAuthorization,
     FinalizationEvidence,
+    HarnessHookHandlerBinding,
     HarnessMemoryMountBinding,
     HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
@@ -162,12 +166,14 @@ from agent_memory_lab.models.outcomes import (
 from agent_memory_lab.models.policies import ResolvedPolicies
 from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
+    AgentPhaseClosePartialRecord,
     AttemptRecord,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
     PartialAttemptRecord,
     PolicyResolutionRecord,
 )
+from agent_memory_lab.models.tool_mediator import CodingTaskToolAuthorization
 from agent_memory_lab.run_records.recorder import (
     CodingTaskPositionJournal,
     PositionJournalStateError,
@@ -185,7 +191,7 @@ class DiagnosticRunError(RuntimeError):
     pass
 
 
-class _MemoryMechanismIdentityMismatch(RuntimeError):
+class _MemoryMechanismContractMismatch(RuntimeError):
     pass
 
 
@@ -213,6 +219,8 @@ class DiagnosticRunRequest:
     recorder: RunRecorder
     monotonic_clock: Callable[[], float] = time.monotonic
     verified_tool_artifacts: tuple[ResolvedToolArtifact, ...] = ()
+    formal_tool_authorizations: tuple[CodingTaskToolAuthorization, ...] | None = None
+    formal_hook_authorizations: tuple[CodingTaskHookAuthorization, ...] | None = None
     _memory_setup_runtime: _TaskMemorySetupRuntime | None = field(
         default=None,
         repr=False,
@@ -220,13 +228,157 @@ class DiagnosticRunRequest:
     )
 
 
+def _require_formal_tool_authorization_coverage(request: DiagnosticRunRequest) -> None:
+    authorizations = request.formal_tool_authorizations
+    if authorizations is None:
+        return
+    if type(authorizations) is not tuple or any(
+        type(authorization) is not CodingTaskToolAuthorization for authorization in authorizations
+    ):
+        raise DiagnosticRunError(
+            "formal_tool_authorizations must contain typed task authorizations"
+        )
+    authorized_task_ids = tuple(authorization.coding_task_id for authorization in authorizations)
+    scenario_task_ids = tuple(task.coding_task_id for task in request.scenario.coding_tasks)
+    if len(authorized_task_ids) != len(set(authorized_task_ids)) or set(authorized_task_ids) != set(
+        scenario_task_ids
+    ):
+        raise DiagnosticRunError(
+            "formal tool authorizations must exactly cover the scenario CodingTasks"
+        )
+
+
+def _require_formal_hook_authorization_coverage(request: DiagnosticRunRequest) -> None:
+    authorizations = request.formal_hook_authorizations
+    if authorizations is None:
+        return
+    if type(authorizations) is not tuple or any(
+        type(authorization) is not CodingTaskHookAuthorization for authorization in authorizations
+    ):
+        raise DiagnosticRunError(
+            "formal_hook_authorizations must contain typed task authorizations"
+        )
+    authorized_task_ids = tuple(authorization.coding_task_id for authorization in authorizations)
+    scenario_task_ids = tuple(task.coding_task_id for task in request.scenario.coding_tasks)
+    if len(authorized_task_ids) != len(set(authorized_task_ids)) or set(authorized_task_ids) != set(
+        scenario_task_ids
+    ):
+        raise DiagnosticRunError(
+            "formal hook authorizations must exactly cover the scenario CodingTasks"
+        )
+
+
+def _require_formal_tool_authorization(
+    request: DiagnosticRunRequest,
+    plan: MemorySetupPlan,
+) -> None:
+    authorizations = request.formal_tool_authorizations
+    if authorizations is None:
+        return
+    expected = tuple(
+        authorization
+        for authorization in authorizations
+        if authorization.coding_task_id == plan.coding_task_id
+    )
+    if len(expected) != 1:
+        raise _MemoryMechanismContractMismatch(
+            "formal tool authorization is missing for the CodingTask"
+        )
+    actual_descriptors = []
+    for contribution in plan.contributions:
+        if not isinstance(contribution, ToolBundle):
+            continue
+        matching_artifacts = tuple(
+            artifact
+            for artifact in request.verified_tool_artifacts
+            if artifact.executable == contribution.executable
+            and artifact.version == contribution.version
+            and artifact.source_revision == contribution.source_revision
+        )
+        if len(matching_artifacts) != 1:
+            raise _MemoryMechanismContractMismatch(
+                "formal ToolBundle no longer resolves to one admitted artifact"
+            )
+        actual_descriptors.append(
+            resolve_authoritative_tool_descriptor(
+                contribution,
+                matching_artifacts[0],
+            )
+        )
+    observed = tuple(sorted(actual_descriptors, key=lambda descriptor: descriptor.contribution_id))
+    if observed != expected[0].descriptors:
+        raise _MemoryMechanismContractMismatch(
+            "memory setup authoritative tool descriptors differ from formal admission"
+        )
+
+
+def _require_formal_hook_authorization(
+    request: DiagnosticRunRequest,
+    plan: MemorySetupPlan,
+) -> None:
+    authorization = _task_hook_authorization(request, plan.coding_task_id)
+    if authorization is None:
+        return
+    hook_contributions = tuple(
+        contribution
+        for contribution in plan.contributions
+        if isinstance(contribution, AgentHookBundle)
+    )
+    actual_descriptors: list[AuthoritativeHookDescriptor] = []
+    if hook_contributions:
+        renderer = request.agent.setup_renderer
+        if renderer is None:
+            raise _MemoryMechanismContractMismatch(
+                "formal AgentHookBundle no longer has a setup renderer"
+            )
+    for contribution in hook_contributions:
+        try:
+            rendered = renderer.render_hook_bundle(contribution)
+        except ValueError as error:
+            raise _MemoryMechanismContractMismatch(
+                "formal AgentHookBundle no longer renders exactly"
+            ) from error
+        actual_descriptors.extend(
+            AuthoritativeHookDescriptor(
+                contribution_id=contribution.contribution_id,
+                provider_id=rendered.provider_id,
+                resolved_hook=hook,
+            )
+            for hook in rendered.resolved_hooks
+        )
+    observed = tuple(sorted(actual_descriptors, key=lambda descriptor: descriptor.identity))
+    if observed != authorization.descriptors:
+        raise _MemoryMechanismContractMismatch(
+            "memory setup authoritative hook descriptors differ from formal admission"
+        )
+
+
+def _task_hook_authorization(
+    request: DiagnosticRunRequest,
+    coding_task_id: str,
+) -> CodingTaskHookAuthorization | None:
+    authorizations = request.formal_hook_authorizations
+    if authorizations is None:
+        return None
+    matches = tuple(
+        authorization
+        for authorization in authorizations
+        if authorization.coding_task_id == coding_task_id
+    )
+    if len(matches) != 1:
+        raise _MemoryMechanismContractMismatch(
+            "formal hook authorization is missing for the CodingTask"
+        )
+    return matches[0]
+
+
 @dataclass(frozen=True)
-class DiagnosticRunResult:
+class RawDiagnosticRunResult:
+    """A run whose position journals and raw BenchmarkRun outcome are sealed."""
+
     materialized_tasks: tuple[MaterializedCodingTask, ...]
     raw_coding_task_results: tuple[CodingTaskResult, ...]
     raw_benchmark_run_outcome: BenchmarkRunOutcome
-    disposition: BenchmarkRunDisposition
-    memory_audit: MemoryAuditResult
     scenario_regression_ledger: ScenarioRegressionLedger
 
     @property
@@ -242,6 +394,12 @@ class DiagnosticRunResult:
                 "raw_coding_task_result is only available for a one-task slice"
             )
         return self.raw_coding_task_results[0]
+
+
+@dataclass(frozen=True)
+class DiagnosticRunResult(RawDiagnosticRunResult):
+    disposition: BenchmarkRunDisposition
+    memory_audit: MemoryAuditResult
 
 
 @dataclass(frozen=True)
@@ -281,6 +439,40 @@ class _TaskMemorySetupRuntime:
 
 
 def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult:
+    """Execute and immediately reduce one diagnostic run.
+
+    Formal experiment orchestration uses :func:`execute_raw_diagnostic_run` so every
+    scheduled run reaches its raw seal before any post-batch audit or disposition.
+    """
+
+    raw = execute_raw_diagnostic_run(request)
+    selected_mechanism_id = getattr(request.memory_mechanism, "mechanism_id", None)
+    audit = MemoryAudit().audit(
+        benchmark_run_id=request.benchmark_run_id,
+        raw_results=raw.raw_coding_task_results,
+        raw_run_outcome=raw.raw_benchmark_run_outcome,
+        boundary_evidence=(),
+        run_records=request.recorder.envelopes,
+        expected_mechanism_id=selected_mechanism_id,
+    )
+    final_disposition = audit.verdict.disposition
+    request.recorder.record_disposition(final_disposition)
+    request.recorder.record_memory_audit(audit.verdict)
+    return DiagnosticRunResult(
+        materialized_tasks=raw.materialized_tasks,
+        raw_coding_task_results=raw.raw_coding_task_results,
+        raw_benchmark_run_outcome=raw.raw_benchmark_run_outcome,
+        scenario_regression_ledger=raw.scenario_regression_ledger,
+        disposition=final_disposition,
+        memory_audit=audit,
+    )
+
+
+def execute_raw_diagnostic_run(request: DiagnosticRunRequest) -> RawDiagnosticRunResult:
+    """Execute through the append-only raw run seal without post-batch reduction."""
+
+    _require_formal_tool_authorization_coverage(request)
+    _require_formal_hook_authorization_coverage(request)
     if getattr(request.feedback_projector, "policy", None) is not request.policies.feedback_policy:
         raise DiagnosticRunError("feedback projector does not match suite-owned canonical policy")
     if request.task_position is None:
@@ -454,23 +646,10 @@ def execute_diagnostic_run(request: DiagnosticRunRequest) -> DiagnosticRunResult
         else:
             raw_run_outcome = FailedAt(first_failure.task_position, first_failure.outcome)
         request.recorder.record_benchmark_run_outcome(raw_run_outcome)
-    audit = MemoryAudit().audit(
-        benchmark_run_id=request.benchmark_run_id,
-        raw_results=tuple(raw_results),
-        raw_run_outcome=raw_run_outcome,
-        boundary_evidence=(),
-        run_records=request.recorder.envelopes,
-        expected_mechanism_id=selected_mechanism_id,
-    )
-    final_disposition = audit.verdict.disposition
-    request.recorder.record_disposition(final_disposition)
-    request.recorder.record_memory_audit(audit.verdict)
-    return DiagnosticRunResult(
+    return RawDiagnosticRunResult(
         materialized_tasks=tuple(execution.materialized_task for execution in task_executions),
         raw_coding_task_results=tuple(raw_results),
         raw_benchmark_run_outcome=raw_run_outcome,
-        disposition=final_disposition,
-        memory_audit=audit,
         scenario_regression_ledger=regression_ledger,
     )
 
@@ -619,7 +798,7 @@ def _execute_coding_task(
             if plan.coding_task_id != materialized.coding_task.coding_task_id:
                 raise ValueError("memory setup plan coding_task_id does not match the request")
             if plan.mechanism_id != selected_mechanism_id:
-                raise _MemoryMechanismIdentityMismatch(
+                raise _MemoryMechanismContractMismatch(
                     "memory setup plan mechanism_id differs from the selected mechanism"
                 )
             missing_capabilities = plan.required_agent_capabilities - request.agent.capabilities
@@ -632,6 +811,8 @@ def _execute_coding_task(
                 plan.contributions,
                 request.verified_tool_artifacts,
             )
+            _require_formal_tool_authorization(request, plan)
+            _require_formal_hook_authorization(request, plan)
             contribution_context = FilesystemContributionContext(
                 benchmark_run_id=request.benchmark_run_id,
                 coding_task_id=materialized.coding_task.coding_task_id,
@@ -686,7 +867,7 @@ def _execute_coding_task(
                 pending_setup_failure = error
         if pending_setup_failure is not None:
             raise pending_setup_failure
-    except _MemoryMechanismIdentityMismatch as error:
+    except _MemoryMechanismContractMismatch as error:
         setup = _record_unmaterialized_setup_failure(
             request,
             materialized,
@@ -697,7 +878,7 @@ def _execute_coding_task(
             BenchmarkRunIncident(
                 incident_id=(
                     f"{request.benchmark_run_id}:task-"
-                    f"{materialized.coding_task.position}:mechanism-identity"
+                    f"{materialized.coding_task.position}:mechanism-contract"
                 ),
                 kind=IncidentKind.PROTOCOL,
                 reason=str(error),
@@ -712,7 +893,7 @@ def _execute_coding_task(
             position,
             failure_event_id=(
                 f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
-                "mechanism-identity-protocol-failed"
+                "mechanism-contract-protocol-failed"
             ),
             failure=ProtocolFailed(IncidentActor.MECHANISM, str(error)),
             setup=setup,
@@ -880,6 +1061,18 @@ def _execute_coding_task(
     )
 
     try:
+        hook_handler_bindings = _resolve_authoritative_hook_handler_bindings(
+            request,
+            setup_runtime,
+            coding_task_id=materialized.coding_task.coding_task_id,
+        )
+        private_hook_targets = {
+            (
+                binding.descriptor.contribution_id,
+                binding.descriptor.resolved_hook.handler_path,
+            )
+            for binding in hook_handler_bindings
+        }
         memory_mount_bindings = tuple(
             HarnessMemoryMountBinding(
                 host_source=binding.source_path,
@@ -892,6 +1085,11 @@ def _execute_coding_task(
                 ),
             )
             for binding in setup_runtime.context.resolved_workspace_bindings
+            if (
+                binding.contribution_id,
+                binding.workspace_relative_target,
+            )
+            not in private_hook_targets
         ) + tuple(
             HarnessMemoryMountBinding(
                 host_source=binding.source_root,
@@ -909,8 +1107,20 @@ def _execute_coding_task(
                 task_position=materialized.coding_task.position,
                 policy_resolution_id=policy_resolution_id,
                 policies=request.policies,
+                coding_task_id=materialized.coding_task.coding_task_id,
                 visible_guard_root=materialized.visible_guard_root,
                 memory_mount_bindings=memory_mount_bindings,
+                authoritative_hook_handlers=hook_handler_bindings,
+                authoritative_tool_descriptors=tuple(
+                    sorted(
+                        (
+                            entry.authoritative_tool_descriptor
+                            for entry in setup.entries
+                            if entry.authoritative_tool_descriptor is not None
+                        ),
+                        key=lambda descriptor: descriptor.contribution_id,
+                    )
+                ),
             )
         )
     except (ExecutionEnvironmentError, OSError) as error:
@@ -1083,6 +1293,21 @@ def _execute_coding_task(
                 termination_reason=AgentPhaseTerminationReason.TIMEOUT,
             )
         except ExecutionEnvironmentError as error:
+            try:
+                _record_agent_phase_close_partial_record(position, error)
+            except (PositionJournalStateError, TypeError, ValueError) as record_error:
+                _record_execution_error_lifecycle_evidence(request, position, error)
+                _abort_infrastructure(
+                    request,
+                    materialized,
+                    position,
+                    phase=RunPhase.AGENT,
+                    partial_state=RunPartialState.AGENT_PARTIAL,
+                    reason=f"invalid partial Agent close evidence: {record_error}",
+                    setup=setup,
+                    task_environment=task_environment,
+                    evidence_integrity=False,
+                )
             _record_execution_error_lifecycle_evidence(request, position, error)
             _abort_infrastructure(
                 request,
@@ -1542,6 +1767,7 @@ def _execute_coding_task(
             setup=setup,
             task_environment=task_environment,
             cleanup_already_recorded=True,
+            environment_close_already_recorded=True,
             sealed_scored_failure=terminal_failure,
             first_green_attempt=first_green_attempt,
             evidence_integrity=True,
@@ -1557,6 +1783,7 @@ def _execute_coding_task(
             setup=setup,
             task_environment=task_environment,
             cleanup_already_recorded=True,
+            environment_close_already_recorded=True,
             sealed_scored_failure=terminal_failure,
             first_green_attempt=first_green_attempt,
             evidence_integrity=close_error.evidence_integrity,
@@ -1721,6 +1948,42 @@ def _seal_workspace_binding_source(
         mode=mode,
         content_sha256=content_sha256,
     )
+
+
+def _resolve_authoritative_hook_handler_bindings(
+    request: DiagnosticRunRequest,
+    setup_runtime: _TaskMemorySetupRuntime,
+    *,
+    coding_task_id: str,
+) -> tuple[HarnessHookHandlerBinding, ...]:
+    authorization = _task_hook_authorization(request, coding_task_id)
+    if authorization is None:
+        return ()
+    bindings: list[HarnessHookHandlerBinding] = []
+    for descriptor in authorization.descriptors:
+        matching = tuple(
+            binding
+            for binding in setup_runtime.context.resolved_workspace_bindings
+            if binding.contribution_id == descriptor.contribution_id
+            and binding.workspace_relative_target == descriptor.resolved_hook.handler_path
+        )
+        if len(matching) != 1:
+            raise _MemoryMechanismContractMismatch(
+                "formal hook handler does not resolve to one staged private source"
+            )
+        staged = matching[0]
+        bindings.append(
+            HarnessHookHandlerBinding(
+                descriptor=descriptor,
+                host_source=staged.source_path,
+                source_file_seal=_seal_workspace_binding_source(
+                    staged.source_path,
+                    expected_content_sha256=(descriptor.resolved_hook.handler_content_sha256),
+                    expected_mode=0o555,
+                ),
+            )
+        )
+    return tuple(bindings)
 
 
 def _append_memory_observation(
@@ -2416,6 +2679,18 @@ def _record_execution_error_lifecycle_evidence(
         _record_lifecycle_evidence_once(request, position, evidence)
 
 
+def _record_agent_phase_close_partial_record(
+    position: CodingTaskPositionJournal,
+    error: BaseException,
+) -> None:
+    record = getattr(error, "agent_phase_close_partial_record", None)
+    if record is None:
+        return
+    if type(record) is not AgentPhaseClosePartialRecord:
+        raise TypeError("agent_phase_close_partial_record must be AgentPhaseClosePartialRecord")
+    position.record_agent_phase_close_partial(record)
+
+
 def _abort_infrastructure(
     request: DiagnosticRunRequest,
     materialized: MaterializedCodingTask,
@@ -2427,12 +2702,13 @@ def _abort_infrastructure(
     setup: AppliedMemorySetupRecord | None = None,
     task_environment: CodingTaskEnvironment | None = None,
     cleanup_already_recorded: bool = False,
+    environment_close_already_recorded: bool = False,
     sealed_scored_failure: TerminalCodingTaskFailureEvent | None = None,
     first_green_attempt: int | None = None,
     evidence_integrity: bool = False,
     environment_open_error: BaseException | None = None,
 ) -> NoReturn:
-    if sealed_scored_failure is not None and evidence_integrity:
+    if sealed_scored_failure is not None:
         _abort_after_secondary_infrastructure_incident(
             request,
             materialized,
@@ -2442,8 +2718,10 @@ def _abort_infrastructure(
             setup=setup,
             task_environment=task_environment,
             cleanup_already_recorded=cleanup_already_recorded,
+            environment_close_already_recorded=environment_close_already_recorded,
             sealed_scored_failure=sealed_scored_failure,
             first_green_attempt=first_green_attempt,
+            incident_evidence_integrity=evidence_integrity,
         )
     _abort_excluded_run(
         request,
@@ -2458,6 +2736,7 @@ def _abort_infrastructure(
         setup=setup,
         task_environment=task_environment,
         cleanup_already_recorded=cleanup_already_recorded,
+        environment_close_already_recorded=environment_close_already_recorded,
         environment_open_error=environment_open_error,
     )
 
@@ -2472,8 +2751,10 @@ def _abort_after_secondary_infrastructure_incident(
     setup: AppliedMemorySetupRecord | None,
     task_environment: CodingTaskEnvironment | None,
     cleanup_already_recorded: bool,
+    environment_close_already_recorded: bool,
     sealed_scored_failure: TerminalCodingTaskFailureEvent,
     first_green_attempt: int | None,
+    incident_evidence_integrity: bool,
 ) -> NoReturn:
     position.record_incident(
         BenchmarkRunIncident(
@@ -2482,7 +2763,7 @@ def _abort_after_secondary_infrastructure_incident(
             reason=reason,
             actor=IncidentActor.INFRASTRUCTURE,
             earliest_affected_task_position=materialized.coding_task.position,
-            evidence_integrity=True,
+            evidence_integrity=incident_evidence_integrity,
         )
     )
     if not cleanup_already_recorded:
@@ -2515,36 +2796,24 @@ def _abort_after_secondary_infrastructure_incident(
         if cleanup_observation is not None and setup_runtime is not None:
             _append_memory_observation(setup_runtime, position, cleanup_observation)
 
-    close_evidence, close_error = _record_environment_close(
-        request,
-        materialized,
-        position,
-        task_environment,
-    )
-    if close_error is not None:
-        position.record_incident(
-            BenchmarkRunIncident(
-                incident_id=f"{request.benchmark_run_id}:environment_close:secondary-close",
-                kind=IncidentKind.INFRASTRUCTURE,
-                reason=str(close_error),
-                actor=IncidentActor.INFRASTRUCTURE,
-                earliest_affected_task_position=materialized.coding_task.position,
-                evidence_integrity=close_error.evidence_integrity,
-            )
+    if not environment_close_already_recorded:
+        _, close_error = _record_environment_close(
+            request,
+            materialized,
+            position,
+            task_environment,
         )
-    if not close_evidence.evidence_integrity:
-        position.record_run_abort(
-            RunAbort(
-                phase=RunPhase.ENVIRONMENT_CLOSE,
-                target_task_position=materialized.coding_task.position,
-                reached_task_position=materialized.coding_task.position,
-                partial_state=RunPartialState.FINALIZATION_PARTIAL,
-                evidence_integrity=False,
+        if close_error is not None:
+            position.record_incident(
+                BenchmarkRunIncident(
+                    incident_id=f"{request.benchmark_run_id}:environment_close:secondary-close",
+                    kind=IncidentKind.INFRASTRUCTURE,
+                    reason=str(close_error),
+                    actor=IncidentActor.INFRASTRUCTURE,
+                    earliest_affected_task_position=materialized.coding_task.position,
+                    evidence_integrity=close_error.evidence_integrity,
+                )
             )
-        )
-        position.seal()
-        request.recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
-        raise DiagnosticRunError(reason)
 
     reduction = reduce_terminal_coding_task_outcome(
         position.terminal_failure_events,
@@ -2620,6 +2889,7 @@ def _abort_excluded_run(
     setup: AppliedMemorySetupRecord | None,
     task_environment: CodingTaskEnvironment | None,
     cleanup_already_recorded: bool = False,
+    environment_close_already_recorded: bool = False,
     environment_open_error: BaseException | None = None,
 ) -> NoReturn:
     position.record_incident(
@@ -2640,24 +2910,25 @@ def _abort_excluded_run(
             setup,
             task_environment=task_environment,
         )
-    _, close_error = _record_environment_close(
-        request,
-        materialized,
-        position,
-        task_environment,
-        environment_open_error,
-    )
-    if close_error is not None:
-        position.record_incident(
-            BenchmarkRunIncident(
-                incident_id=f"{request.benchmark_run_id}:environment_close:secondary-close",
-                kind=IncidentKind.INFRASTRUCTURE,
-                reason=str(close_error),
-                actor=IncidentActor.INFRASTRUCTURE,
-                earliest_affected_task_position=materialized.coding_task.position,
-                evidence_integrity=close_error.evidence_integrity,
-            )
+    if not environment_close_already_recorded:
+        _, close_error = _record_environment_close(
+            request,
+            materialized,
+            position,
+            task_environment,
+            environment_open_error,
         )
+        if close_error is not None:
+            position.record_incident(
+                BenchmarkRunIncident(
+                    incident_id=f"{request.benchmark_run_id}:environment_close:secondary-close",
+                    kind=IncidentKind.INFRASTRUCTURE,
+                    reason=str(close_error),
+                    actor=IncidentActor.INFRASTRUCTURE,
+                    earliest_affected_task_position=materialized.coding_task.position,
+                    evidence_integrity=close_error.evidence_integrity,
+                )
+            )
     position.record_run_abort(
         RunAbort(
             phase=phase,

@@ -9,6 +9,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from agent_memory_lab.execution.tool_mediator import (
+    authoritative_tool_descriptor_json,
+    decode_authoritative_tool_descriptor,
+)
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     ContributionCleanupDescriptor,
@@ -165,19 +169,21 @@ class AppliedMemorySetupJournal:
             raise MemorySetupJournalError(
                 "the previous contribution must be applied before preparing the next"
             )
-        sequence_number = self._append(
-            "ContributionPrepared",
-            {
-                "contribution_id": prepared.contribution_id,
-                "integration_point": prepared.integration_point.value,
-                "owner": prepared.owner,
-                "cleanup_descriptor": {
-                    "resource_kind": prepared.cleanup_descriptor.resource_kind.value,
-                    "resource_id": prepared.cleanup_descriptor.resource_id,
-                    "prior_content_sha256": prepared.cleanup_descriptor.prior_content_sha256,
-                },
+        payload: dict[str, object] = {
+            "contribution_id": prepared.contribution_id,
+            "integration_point": prepared.integration_point.value,
+            "owner": prepared.owner,
+            "cleanup_descriptor": {
+                "resource_kind": prepared.cleanup_descriptor.resource_kind.value,
+                "resource_id": prepared.cleanup_descriptor.resource_id,
+                "prior_content_sha256": prepared.cleanup_descriptor.prior_content_sha256,
             },
-        )
+        }
+        if prepared.authoritative_tool_descriptor is not None:
+            payload["authoritative_tool_descriptor"] = authoritative_tool_descriptor_json(
+                prepared.authoritative_tool_descriptor
+            )
+        sequence_number = self._append("ContributionPrepared", payload)
         self._entry_indexes[prepared.contribution_id] = len(self._entries)
         self._entries.append(
             ContributionSetupRecordEntry(
@@ -188,6 +194,7 @@ class AppliedMemorySetupJournal:
                 prepared_sequence_number=sequence_number,
                 applied_sequence_number=None,
                 applied_content_sha256=None,
+                authoritative_tool_descriptor=prepared.authoritative_tool_descriptor,
             )
         )
 
@@ -424,11 +431,11 @@ def _replay_prepared(
     payload: dict[str, Any],
     sequence_number: int,
 ) -> None:
-    _require_exact_object(
-        payload,
-        frozenset({"contribution_id", "integration_point", "owner", "cleanup_descriptor"}),
-        "ContributionPrepared payload",
-    )
+    base_keys = frozenset({"contribution_id", "integration_point", "owner", "cleanup_descriptor"})
+    if set(payload) not in (base_keys, base_keys | {"authoritative_tool_descriptor"}):
+        raise MemorySetupJournalError(
+            "ContributionPrepared payload must contain exactly the required fields"
+        )
     if replayed.entries and replayed.entries[-1].applied_sequence_number is None:
         raise MemorySetupJournalError(
             "the previous contribution must be applied before preparing the next"
@@ -461,6 +468,14 @@ def _replay_prepared(
     if prior_content_sha256 is not None and not isinstance(prior_content_sha256, str):
         raise MemorySetupJournalError("prior_content_sha256 must be a string or null")
     try:
+        raw_authoritative_descriptor = payload.get("authoritative_tool_descriptor")
+        if "authoritative_tool_descriptor" in payload and raw_authoritative_descriptor is None:
+            raise ValueError("authoritative_tool_descriptor must not be null")
+        authoritative_tool_descriptor = (
+            decode_authoritative_tool_descriptor(raw_authoritative_descriptor)
+            if raw_authoritative_descriptor is not None
+            else None
+        )
         validate_optional_sha256("prior_content_sha256", prior_content_sha256)
         cleanup = ContributionCleanupDescriptor(
             contribution_id=contribution_id,
@@ -481,6 +496,7 @@ def _replay_prepared(
             prepared_sequence_number=sequence_number,
             applied_sequence_number=None,
             applied_content_sha256=None,
+            authoritative_tool_descriptor=authoritative_tool_descriptor,
         )
     )
 

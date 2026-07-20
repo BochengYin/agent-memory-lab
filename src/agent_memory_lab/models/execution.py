@@ -1,18 +1,29 @@
 """High-level execution-environment requests and lifecycle evidence."""
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import Enum
 from math import isclose, isfinite
 from pathlib import Path, PurePosixPath
 
+from agent_memory_lab.authentication.models import AgentProvider
+from agent_memory_lab.authentication.official_oauth import (
+    CredentialRotationRegistrationRecord,
+)
 from agent_memory_lab.models.agent import CodingTaskSessionSummary
+from agent_memory_lab.models.agent_setup import ResolvedAgentHook
 from agent_memory_lab.models.memory import (
     MemoryMountTarget,
     MemoryStatePackageSeal,
     MemoryStatePathPolicy,
     validate_memory_mount_target_path,
+    validate_stable_identifier,
 )
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy, ResolvedPolicies
+from agent_memory_lab.models.tool_mediator import AuthoritativeToolDescriptor
+
+_GATEWAY_CANONICAL_JSON_MAX_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -104,19 +115,93 @@ class HarnessMemoryMountBinding:
 
 
 @dataclass(frozen=True)
+class AuthoritativeHookDescriptor:
+    """One exact provider-native hook resolution covered by formal admission."""
+
+    contribution_id: str
+    provider_id: str
+    resolved_hook: ResolvedAgentHook
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("contribution_id", self.contribution_id)
+        validate_stable_identifier("provider_id", self.provider_id)
+        if type(self.resolved_hook) is not ResolvedAgentHook:
+            raise ValueError("resolved_hook must be a ResolvedAgentHook")
+        if self.resolved_hook.dispatch_policy.provider_id != self.provider_id:
+            raise ValueError("resolved hook provider must match provider_id")
+
+    @property
+    def identity(self) -> tuple[str, str, str]:
+        return (
+            self.provider_id,
+            self.contribution_id,
+            self.resolved_hook.hook_id,
+        )
+
+
+@dataclass(frozen=True)
+class CodingTaskHookAuthorization:
+    """The complete canonical hook authorization for one CodingTask."""
+
+    coding_task_id: str
+    descriptors: tuple[AuthoritativeHookDescriptor, ...]
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("coding_task_id", self.coding_task_id)
+        if type(self.descriptors) is not tuple or any(
+            type(descriptor) is not AuthoritativeHookDescriptor for descriptor in self.descriptors
+        ):
+            raise ValueError("descriptors must be a tuple of AuthoritativeHookDescriptor values")
+        identities = tuple(descriptor.identity for descriptor in self.descriptors)
+        if identities != tuple(sorted(identities)) or len(identities) != len(set(identities)):
+            raise ValueError("hook descriptors must have unique canonical identities")
+
+
+@dataclass(frozen=True)
+class HarnessHookHandlerBinding:
+    """A sealed private handler source supplied only to the hook sidecar."""
+
+    descriptor: AuthoritativeHookDescriptor
+    host_source: Path
+    source_file_seal: HarnessSourceFileSeal
+
+    def __post_init__(self) -> None:
+        if type(self.descriptor) is not AuthoritativeHookDescriptor:
+            raise ValueError("descriptor must be an AuthoritativeHookDescriptor")
+        if (
+            not isinstance(self.host_source, Path)
+            or not self.host_source.is_absolute()
+            or "," in str(self.host_source)
+        ):
+            raise ValueError("host_source must be a strict absolute Path")
+        if type(self.source_file_seal) is not HarnessSourceFileSeal:
+            raise ValueError("source_file_seal must be a HarnessSourceFileSeal")
+        if (
+            self.source_file_seal.content_sha256
+            != self.descriptor.resolved_hook.handler_content_sha256
+        ):
+            raise ValueError("handler source seal must match the admitted hook hash")
+
+
+@dataclass(frozen=True)
 class OpenCodingTaskEnvironmentRequest:
     candidate_source: Path
     task_position: int
     policy_resolution_id: str
     policies: ResolvedPolicies
+    coding_task_id: str | None = None
     visible_guard_root: Path | None = None
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = ()
+    authoritative_tool_descriptors: tuple[AuthoritativeToolDescriptor, ...] = ()
+    authoritative_hook_handlers: tuple[HarnessHookHandlerBinding, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.candidate_source, Path):
             raise ValueError("candidate_source must be a Path")
         if self.visible_guard_root is not None and not isinstance(self.visible_guard_root, Path):
             raise ValueError("visible_guard_root must be a Path or None")
+        if self.coding_task_id is not None:
+            validate_stable_identifier("coding_task_id", self.coding_task_id)
         _validate_policy_linked_task_request(
             self.task_position,
             self.policy_resolution_id,
@@ -127,6 +212,36 @@ class OpenCodingTaskEnvironmentRequest:
         ):
             raise ValueError(
                 "memory_mount_bindings must be a tuple of HarnessMemoryMountBinding values"
+            )
+        if type(self.authoritative_tool_descriptors) is not tuple or any(
+            type(descriptor) is not AuthoritativeToolDescriptor
+            for descriptor in self.authoritative_tool_descriptors
+        ):
+            raise ValueError(
+                "authoritative_tool_descriptors must contain only authoritative descriptors"
+            )
+        descriptor_ids = tuple(
+            descriptor.contribution_id for descriptor in self.authoritative_tool_descriptors
+        )
+        if descriptor_ids != tuple(sorted(descriptor_ids)) or len(descriptor_ids) != len(
+            set(descriptor_ids)
+        ):
+            raise ValueError(
+                "authoritative_tool_descriptors must use unique canonical contribution ids"
+            )
+        if type(self.authoritative_hook_handlers) is not tuple or any(
+            type(binding) is not HarnessHookHandlerBinding
+            for binding in self.authoritative_hook_handlers
+        ):
+            raise ValueError("authoritative_hook_handlers must contain only sealed hook bindings")
+        hook_identities = tuple(
+            binding.descriptor.identity for binding in self.authoritative_hook_handlers
+        )
+        if hook_identities != tuple(sorted(hook_identities)) or len(hook_identities) != len(
+            set(hook_identities)
+        ):
+            raise ValueError(
+                "authoritative_hook_handlers must use unique canonical hook identities"
             )
         targets = tuple(
             (binding.mount_target, binding.relative_target)
@@ -339,6 +454,256 @@ class AgentPhaseUsageEvidence:
             raise ValueError("unobserved Agent usage cannot contain numeric claims")
 
 
+def _validated_gateway_canonical_bytes(
+    *,
+    field_name: str,
+    value: str,
+    content_sha256: str,
+) -> bytes:
+    if type(value) is not str or not value:
+        raise ValueError(f"{field_name} must be non-empty canonical JSON text")
+    encoded = value.encode("utf-8")
+    if len(encoded) > _GATEWAY_CANONICAL_JSON_MAX_BYTES:
+        raise ValueError(f"{field_name} exceeds the canonical JSON size limit")
+    if (
+        type(content_sha256) is not str
+        or len(content_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in content_sha256)
+        or hashlib.sha256(encoded).hexdigest() != content_sha256
+    ):
+        raise ValueError(f"{field_name} content SHA-256 is invalid")
+    return encoded
+
+
+@dataclass(frozen=True)
+class AuthoritativeGatewayCloseEvidence:
+    """Secret-free terminal gateway facts retained with a formal Agent phase.
+
+    This projection deliberately contains the facts needed to audit attribution and
+    the REVOKING barrier.  Only the production execution adapter constructs it from
+    the gateway's terminal ``AttemptGrantEvidence``; the credential-free adapter
+    never receives an injection point for it.
+    """
+
+    coding_task_id: str
+    gateway_identity_id: str
+    attempt_id: str
+    grant_id: str
+    provider: AgentProvider
+    model_runtime_content_sha256: str
+    model_runtime_observation_content_sha256: str
+    model_runtime_observation_canonical_json: str
+    attempt_gateway_policy_content_sha256: str
+    attempt_gateway_policy_canonical_json: str
+    gateway_policy_evidence_content_sha256: str
+    gateway_policy_evidence_canonical_json: str
+    gateway_policy_compliant: bool
+    model_request_count: int
+    oauth_request_count: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_input_tokens: int
+    cache_creation_input_tokens: int
+    model_cancelled_inflight_request_count: int
+    oauth_cancelled_inflight_request_count: int
+    late_model_usage_event_count: int
+    model_usage_event_count: int
+    unknown_late_usage_event_count: int
+    model_active_request_count_at_seal: int
+    oauth_active_request_count_at_seal: int
+    process_active_count_at_seal: int
+    agent_process_streams_drained: bool
+    model_gateway_streams_drained: bool
+    oauth_gateway_streams_drained: bool
+    model_usage_segment_sealed: bool
+    oauth_usage_segment_sealed: bool
+    model_grant_state_transitions: tuple[AttemptGrantState, ...]
+    oauth_grant_state_transitions: tuple[AttemptGrantState, ...]
+    raw_provider_output_persisted: bool = False
+
+    def __post_init__(self) -> None:
+        for name in (
+            "coding_task_id",
+            "gateway_identity_id",
+            "attempt_id",
+            "grant_id",
+        ):
+            validate_stable_identifier(name, getattr(self, name))
+        if type(self.provider) is not AgentProvider:
+            raise ValueError("provider must be an AgentProvider")
+        if (
+            type(self.model_runtime_content_sha256) is not str
+            or len(self.model_runtime_content_sha256) != 64
+            or any(
+                character not in "0123456789abcdef"
+                for character in self.model_runtime_content_sha256
+            )
+        ):
+            raise ValueError("model_runtime_content_sha256 must be a lowercase SHA-256")
+        model_runtime_observation_bytes = _validated_gateway_canonical_bytes(
+            field_name="model_runtime_observation_canonical_json",
+            value=self.model_runtime_observation_canonical_json,
+            content_sha256=(
+                self.model_runtime_observation_content_sha256
+            ),
+        )
+        attempt_gateway_policy_bytes = _validated_gateway_canonical_bytes(
+            field_name="attempt_gateway_policy_canonical_json",
+            value=self.attempt_gateway_policy_canonical_json,
+            content_sha256=self.attempt_gateway_policy_content_sha256,
+        )
+        gateway_policy_evidence_bytes = _validated_gateway_canonical_bytes(
+            field_name="gateway_policy_evidence_canonical_json",
+            value=self.gateway_policy_evidence_canonical_json,
+            content_sha256=self.gateway_policy_evidence_content_sha256,
+        )
+        from agent_memory_lab.model_gateway.attempt_grant import (
+            GatewayModelRuntimeObservationEvidence,
+            gateway_model_runtime_observation_payload,
+        )
+        from agent_memory_lab.model_gateway.policy import (
+            AttemptGatewayPolicy,
+            AttemptGatewayPolicyEvidence,
+            GatewayDenialCategory,
+        )
+
+        model_runtime_observation = (
+            GatewayModelRuntimeObservationEvidence.from_canonical_bytes(
+                model_runtime_observation_bytes
+            )
+        )
+        attempt_gateway_policy = AttemptGatewayPolicy.from_canonical_bytes(
+            attempt_gateway_policy_bytes
+        )
+        gateway_policy_evidence = AttemptGatewayPolicyEvidence.from_canonical_bytes(
+            gateway_policy_evidence_bytes,
+            policy=attempt_gateway_policy,
+        )
+        model_runtime_payload = gateway_model_runtime_observation_payload(
+            model_runtime_observation
+        )["model_runtime"]
+        model_runtime_sha256 = hashlib.sha256(
+            json.dumps(
+                model_runtime_payload,
+                allow_nan=False,
+                ensure_ascii=True,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        if model_runtime_observation.provider is not self.provider:
+            raise ValueError(
+                "model runtime observation must match the formal provider"
+            )
+        if model_runtime_sha256 != self.model_runtime_content_sha256:
+            raise ValueError(
+                "model runtime observation must match model_runtime_content_sha256"
+            )
+        if self.gateway_policy_compliant is not True:
+            raise ValueError("gateway_policy_compliant must be true for terminal evidence")
+        for name in (
+            "model_request_count",
+            "oauth_request_count",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "model_cancelled_inflight_request_count",
+            "oauth_cancelled_inflight_request_count",
+            "late_model_usage_event_count",
+            "model_usage_event_count",
+            "unknown_late_usage_event_count",
+            "model_active_request_count_at_seal",
+            "oauth_active_request_count_at_seal",
+            "process_active_count_at_seal",
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if (
+            model_runtime_observation.inference_request_count
+            != self.model_request_count
+        ):
+            raise ValueError(
+                "model runtime observation must match formal request counts"
+            )
+        local_catalog_fallback_denial_count = sum(
+            denial.count
+            for denial in gateway_policy_evidence.model.denials
+            if denial.category
+            is GatewayDenialCategory.LOCAL_CATALOG_FALLBACK
+        )
+        if (
+            model_runtime_observation.local_catalog_fallback_request_count
+            != local_catalog_fallback_denial_count
+        ):
+            raise ValueError(
+                "model runtime catalog fallback observation must match "
+                "gateway policy denials"
+            )
+        if (
+            gateway_policy_evidence.model.provider_request_count
+            != self.model_request_count
+            or gateway_policy_evidence.oauth.provider_request_count
+            != self.oauth_request_count
+        ):
+            raise ValueError(
+                "gateway policy evidence provider request counts must match "
+                "the authoritative gateway totals"
+            )
+        if (
+            gateway_policy_evidence.model.active_request_count_at_seal
+            != self.model_active_request_count_at_seal
+            or gateway_policy_evidence.oauth.active_request_count_at_seal
+            != self.oauth_active_request_count_at_seal
+        ):
+            raise ValueError(
+                "gateway policy evidence active request counts must match "
+                "the authoritative gateway seal"
+            )
+        if (
+            gateway_policy_evidence.policy_compliant
+            is not self.gateway_policy_compliant
+        ):
+            raise ValueError(
+                "gateway policy evidence policy compliance must match "
+                "the authoritative gateway verdict"
+            )
+        if self.unknown_late_usage_event_count != 0:
+            raise ValueError("unknown late usage cannot enter formal evidence")
+        if self.late_model_usage_event_count > self.model_usage_event_count:
+            raise ValueError("late model usage cannot exceed all model usage events")
+        if any(
+            (
+                self.model_active_request_count_at_seal,
+                self.oauth_active_request_count_at_seal,
+                self.process_active_count_at_seal,
+            )
+        ):
+            raise ValueError("authoritative gateway evidence cannot seal active work")
+        for name in (
+            "agent_process_streams_drained",
+            "model_gateway_streams_drained",
+            "oauth_gateway_streams_drained",
+            "model_usage_segment_sealed",
+            "oauth_usage_segment_sealed",
+        ):
+            if getattr(self, name) is not True:
+                raise ValueError(f"{name} must be proven")
+        expected = (
+            AttemptGrantState.ACTIVE,
+            AttemptGrantState.REVOKING,
+            AttemptGrantState.REVOKED,
+        )
+        if (
+            self.model_grant_state_transitions != expected
+            or self.oauth_grant_state_transitions != expected
+        ):
+            raise ValueError("gateway surfaces must retain exact terminal transitions")
+        if self.raw_provider_output_persisted is not False:
+            raise ValueError("raw provider output cannot enter formal evidence")
+
+
 @dataclass(frozen=True)
 class AgentPhaseEvidence:
     attempt_id: str
@@ -368,6 +733,8 @@ class AgentPhaseEvidence:
     usage_segment_sealed: bool = True
     streams_drained: bool = True
     gateway_active_request_count_at_seal: int = 0
+    authoritative_gateway_close: AuthoritativeGatewayCloseEvidence | None = None
+    credential_rotation_registration: CredentialRotationRegistrationRecord | None = None
 
     def __post_init__(self) -> None:
         for name in ("attempt_id", "grant_id", "evidence_segment_id"):
@@ -424,6 +791,69 @@ class AgentPhaseEvidence:
             )
         if type(self.model_usage) is not AgentPhaseUsageEvidence:
             raise ValueError("model_usage must be AgentPhaseUsageEvidence")
+        if (
+            self.authoritative_gateway_close is not None
+            and type(self.authoritative_gateway_close) is not AuthoritativeGatewayCloseEvidence
+        ):
+            raise ValueError(
+                "authoritative_gateway_close must be AuthoritativeGatewayCloseEvidence or None"
+            )
+        if (
+            self.credential_rotation_registration is not None
+            and type(self.credential_rotation_registration)
+            is not CredentialRotationRegistrationRecord
+        ):
+            raise ValueError(
+                "credential_rotation_registration must be a "
+                "CredentialRotationRegistrationRecord or None"
+            )
+        if (
+            self.credential_rotation_registration is not None
+            and self.authoritative_gateway_close is None
+        ):
+            raise ValueError(
+                "credential rotation registration requires authoritative gateway close evidence"
+            )
+        if self.model_usage.usage_observed and self.authoritative_gateway_close is None:
+            raise ValueError("observed model usage requires authoritative gateway close evidence")
+        if self.authoritative_gateway_close is not None:
+            gateway = self.authoritative_gateway_close
+            rotation = self.credential_rotation_registration
+            if rotation is not None and (
+                rotation.coding_task_id != gateway.coding_task_id
+                or rotation.gateway_identity_id != gateway.gateway_identity_id
+            ):
+                raise ValueError(
+                    "credential rotation registration must match the "
+                    "authoritative gateway close identity"
+                )
+            if (
+                rotation is not None
+                and rotation.secret_registration.generation_id
+                != f"{self.attempt_id}:oauth-rotation"
+            ):
+                raise ValueError(
+                    "credential rotation generation must match the Agent phase attempt"
+                )
+            if (
+                gateway.attempt_id != self.attempt_id
+                or gateway.grant_id != self.grant_id
+                or gateway.model_request_count != self.model_usage.model_request_count
+                or gateway.input_tokens != self.model_usage.input_tokens
+                or gateway.output_tokens != self.model_usage.output_tokens
+                or gateway.input_tokens + gateway.output_tokens != self.model_usage.total_tokens
+                or not self.model_usage.usage_observed
+                or gateway.model_active_request_count_at_seal
+                + gateway.oauth_active_request_count_at_seal
+                != self.gateway_active_request_count_at_seal
+                or not (
+                    gateway.agent_process_streams_drained
+                    and gateway.model_gateway_streams_drained
+                    and gateway.oauth_gateway_streams_drained
+                    and self.streams_drained
+                )
+            ):
+                raise ValueError("Agent usage and terminal gateway evidence must match exactly")
         if self.grant_state is not AttemptGrantState.REVOKED:
             raise ValueError("sealed Agent phase evidence requires a revoked grant")
         if self.grant_state_transitions != (
@@ -442,11 +872,16 @@ class AgentPhaseEvidence:
             raise ValueError("sealed Agent phase evidence requires a sealed quiescent segment")
         if self.active_request_count_at_seal != 0 or self.gateway_active_request_count_at_seal != 0:
             raise ValueError("Agent phase evidence cannot seal with active requests")
+        expected_close_start = (
+            self.agent_deadline_monotonic
+            if self.exit_reason is AgentPhaseExitReason.DEADLINE
+            else self.agent_ended_monotonic
+        )
         if not (
-            self.agent_started_monotonic
-            <= self.agent_ended_monotonic
-            <= self.close_started_monotonic
-            <= self.close_ended_monotonic
+            self.agent_started_monotonic <= self.agent_ended_monotonic
+            and isclose(self.close_started_monotonic, expected_close_start)
+            and self.close_started_monotonic <= self.close_ended_monotonic
+            and self.agent_ended_monotonic <= self.close_ended_monotonic
         ):
             raise ValueError("Agent phase and close timestamps are out of order")
         if self.agent_deadline_monotonic <= self.agent_started_monotonic:
@@ -463,7 +898,7 @@ class AgentPhaseEvidence:
             self.resolved_agent_phase_close_timeout_seconds,
         ):
             raise ValueError("close deadline must match resolved timeout")
-        if self.close_ended_monotonic > self.close_deadline_monotonic:
+        if self.close_ended_monotonic >= self.close_deadline_monotonic:
             raise ValueError("close barrier evidence cannot exceed its deadline")
         if (
             self.exit_reason is AgentPhaseExitReason.DEADLINE

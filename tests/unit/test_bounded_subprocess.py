@@ -46,6 +46,50 @@ def test_completed_process_records_exact_stream_evidence() -> None:
     assert result.output_evidence.process_group_quiescent
 
 
+def test_completed_process_receives_only_bounded_immutable_stdin() -> None:
+    result = run_bounded_subprocess(
+        (
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())",
+        ),
+        timeout_seconds=2.0,
+        termination_timeout_seconds=1.0,
+        input_bytes=b'{"hook_event_name":"SessionStart"}\n',
+        input_limit_bytes=64,
+        output_limit_bytes=64,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == '{"hook_event_name":"SessionStart"}\n'
+    assert result.stderr == ""
+
+
+def test_oversize_stdin_is_rejected_before_a_process_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = False
+
+    def unexpected_popen(*args: object, **kwargs: object) -> object:
+        nonlocal started
+        started = True
+        raise AssertionError("process must not start")
+
+    monkeypatch.setattr(bounded_subprocess.subprocess, "Popen", unexpected_popen)
+
+    with pytest.raises(ValueError, match="input_bytes exceeds"):
+        run_bounded_subprocess(
+            (sys.executable, "-c", "pass"),
+            timeout_seconds=2.0,
+            termination_timeout_seconds=1.0,
+            input_bytes=b"too large",
+            input_limit_bytes=4,
+            output_limit_bytes=64,
+        )
+
+    assert started is False
+
+
 def test_output_limit_terminates_and_reaps_process_with_bounded_capture() -> None:
     output_limit_bytes = 4_096
     started = time.monotonic()
@@ -102,6 +146,88 @@ def test_closed_streams_do_not_bypass_the_process_deadline() -> None:
     assert raised.value.output_evidence.process_reaped
     assert raised.value.output_evidence.streams_drained
     assert raised.value.output_evidence.process_group_quiescent
+
+
+def test_absolute_deadline_is_not_restarted_after_popen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [100.0]
+    real_popen = bounded_subprocess.subprocess.Popen
+
+    def advance_clock_after_start(*arguments: object, **options: object):
+        process = real_popen(*arguments, **options)
+        clock[0] = 200.5
+        return process
+
+    monkeypatch.setattr(bounded_subprocess.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bounded_subprocess.subprocess, "Popen", advance_clock_after_start)
+
+    with pytest.raises(BoundedSubprocessTimeoutExpired) as raised:
+        run_bounded_subprocess(
+            (sys.executable, "-c", "print('fixed-but-too-late')"),
+            timeout_seconds=500.0,
+            absolute_deadline_monotonic=200.0,
+            termination_timeout_seconds=1.0,
+            output_limit_bytes=4_096,
+        )
+
+    assert raised.value.output_evidence.lifecycle_proven
+
+
+def test_relative_timeout_remains_a_ceiling_when_absolute_deadline_is_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [100.0]
+    real_popen = bounded_subprocess.subprocess.Popen
+
+    def advance_clock_after_start(*arguments: object, **options: object):
+        process = real_popen(*arguments, **options)
+        clock[0] = 110.5
+        return process
+
+    monkeypatch.setattr(bounded_subprocess.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bounded_subprocess.subprocess, "Popen", advance_clock_after_start)
+
+    with pytest.raises(BoundedSubprocessTimeoutExpired) as raised:
+        run_bounded_subprocess(
+            (sys.executable, "-c", "print('child-ceiling-expired')"),
+            timeout_seconds=10.0,
+            absolute_deadline_monotonic=200.0,
+            termination_timeout_seconds=1.0,
+            output_limit_bytes=4_096,
+        )
+
+    assert raised.value.output_evidence.lifecycle_proven
+
+
+def test_success_validation_cannot_cross_the_fixed_process_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [100.0]
+    real_group_check = bounded_subprocess._process_group_is_quiescent
+
+    def expire_after_group_check(process_group_id: int) -> bool:
+        result = real_group_check(process_group_id)
+        clock[0] = 111.0
+        return result
+
+    monkeypatch.setattr(bounded_subprocess.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        bounded_subprocess,
+        "_process_group_is_quiescent",
+        expire_after_group_check,
+    )
+
+    with pytest.raises(BoundedSubprocessTimeoutExpired) as raised:
+        run_bounded_subprocess(
+            (sys.executable, "-c", "pass"),
+            timeout_seconds=10.0,
+            absolute_deadline_monotonic=200.0,
+            termination_timeout_seconds=1.0,
+            output_limit_bytes=4_096,
+        )
+
+    assert raised.value.output_evidence.lifecycle_proven
 
 
 def test_timeout_kills_and_proves_quiescence_for_the_whole_process_group() -> None:

@@ -1,0 +1,32 @@
+{
+  "ai_wiki_archive_sha256": "727a8a7930b6d00b8c1a5c8a678eb5e2a00af2b93e8f3317735fefd3fd93aebd",
+  "ai_wiki_artifact_sha256": "7478ed7e49a5699e49488c395c638938a3a52a2014e086f693060e2c41627b47",
+  "ai_wiki_commit": "b6607b01140b095481a0aeaf733ae8553fea94e9",
+  "ai_wiki_version": "0.1.40",
+  "derivative_rootfs_diff_id": "sha256:9df1383413eff4eeaaf6757e999d65881817c5d6802c22678c12c4d63ae53cb9",
+  "evaluator_base_image": "swe-chain@sha256:b5bf087e258648eb81438dab7a8b8a841309202899e65ff6f4f3143ebde72d0f",
+  "evaluator_image_content_id": "sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10",
+  "harness_source_file_count": 24,
+  "harness_source_overlay": {
+    "changed_files": [
+      {
+        "content_sha256": "5421a47564c3646e3cc63a15ab558e01ebb478ff32daf57fa8c7222a72c01587",
+        "parent_content_sha256": "e240fe9ce627b8e5ee3aca779c310a384fb237a3d9597d7ba6435d97607dda1c",
+        "path": "agent_memory_lab/execution/host_deadline.py"
+      }
+    ],
+    "schema_version": "agent-memory-lab.harness-source-overlay/v1"
+  },
+  "harness_source_path_set_sha256": "7e41b612d5f1eed8a619f9fb453460f802ba2fa850c272094caaa0639ebf9ce4",
+  "harness_source_sha256": "ab3a09821b8357977a6595c6b9e8d6fe60d842cb85a1e4095beacbadfcb12b8e",
+  "image_content_id": "sha256:a05d78d918297768482e968ab7cb8d729c28f14d69fe2d141a9f3d56c87c15f9",
+  "parent_harness_source_file_count": 24,
+  "parent_harness_source_path_set_sha256": "7e41b612d5f1eed8a619f9fb453460f802ba2fa850c272094caaa0639ebf9ce4",
+  "parent_harness_source_sha256": "f6e198e794e11a630105c27664932bb710561ac1af384e48ae302e04e5c4231c",
+  "parent_runtime_image_content_id": "sha256:962fd586896fcc75292619fa8df07e1bca3c25944547a3722103e99f5e23f9dd",
+  "provider_base_image": "agent-memory-lab-provider-cli-feasibility@sha256:adf29c30330b63f339bef1fa034e94b3fc27cd5b370c13108e796ba85dca2edc",
+  "python_builder_image": "python@sha256:20ec607c68642c64c73269ce245aa0f060913f4129d15d9687850aa158e6269c",
+  "schema_version": "agent-memory-lab.production-image-lock/v2",
+  "source_date_epoch": "0",
+  "target_platform": "linux/arm64"
+}

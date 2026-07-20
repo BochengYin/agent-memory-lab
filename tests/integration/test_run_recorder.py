@@ -4,11 +4,17 @@ import json
 import os
 import stat
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
 import agent_memory_lab.run_records.recorder as recorder_module
+from agent_memory_lab.model_gateway import (
+    AgentPhaseClockEvidence,
+    AgentPhaseClosePartialEvidence,
+    GatewayAttemptBinding,
+    GatewayRevocationStartedEvidence,
+)
 from agent_memory_lab.models.agent import (
     AgentPhaseResult,
     AgentPhaseTerminationReason,
@@ -26,6 +32,7 @@ from agent_memory_lab.models.evaluation import (
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
+    AgentProcessTranscriptEntry,
     AttemptGrantState,
     FinalizationEvidence,
 )
@@ -81,6 +88,8 @@ from agent_memory_lab.models.regressions import (
     ScenarioRegressionLedger,
 )
 from agent_memory_lab.models.run_records import (
+    AgentPhaseCloseFailureKind,
+    AgentPhaseClosePartialRecord,
     AttemptRecord,
     EnvironmentCloseEvidence,
     PartialAttemptRecord,
@@ -92,6 +101,12 @@ from agent_memory_lab.run_records.recorder import (
     PositionJournalStateError,
     RunRecorder,
     RunRecorderError,
+    RunRecordSecretFilteringError,
+)
+from agent_memory_lab.run_records.secret_filtering import (
+    RUN_RECORD_SECRET_REDACTION_MARKER,
+    ExactValueRunRecordSecretFilter,
+    RejectingExactValueRunRecordSecretFilter,
 )
 
 POLICY_RESOLUTION_ID = "test-run:policy-resolution"
@@ -498,6 +513,7 @@ def attempt_record(
     input_feedback_source_attempt_id: str | None = None,
     publish_feedback: bool = False,
     policy_resolution_id: str = POLICY_RESOLUTION_ID,
+    process_transcript: tuple[AgentProcessTranscriptEntry, ...] = (),
 ) -> AttemptRecord:
     attempt_id = f"task-{task_position}:attempt-{attempt_number}"
     start = float(attempt_number * 10)
@@ -524,6 +540,7 @@ def attempt_record(
             close_started_monotonic=start + 1,
             close_deadline_monotonic=start + 3,
             close_ended_monotonic=start + 2,
+            process_transcript=process_transcript,
         ),
         agent_result=AgentPhaseResult(
             agent_session_id=agent_session_id,
@@ -873,6 +890,341 @@ def prepared_position(
     record_memory_setup(position, empty_setup())
     record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
     return position
+
+
+def agent_phase_close_partial_record(
+    *,
+    attempt_id: str = "attempt-partial-close",
+    grant_id: str = "grant-partial-close",
+) -> AgentPhaseClosePartialRecord:
+    binding = GatewayAttemptBinding(
+        coding_task_id="task-1",
+        gateway_identity_id="gateway-1",
+        attempt_id=attempt_id,
+        grant_id=grant_id,
+    )
+    return AgentPhaseClosePartialRecord(
+        task_position=1,
+        policy_resolution_id=POLICY_RESOLUTION_ID,
+        failure_kind=AgentPhaseCloseFailureKind.OPERATION_FAILED,
+        partial_evidence=AgentPhaseClosePartialEvidence(
+            agent_phase=AgentPhaseClockEvidence(
+                binding=binding,
+                resolved_timeout_seconds=5,
+                started_monotonic=0.0,
+                deadline_monotonic=5.0,
+                ended_monotonic=1.0,
+                deadline_reached=False,
+            ),
+            resolved_close_timeout_seconds=2,
+            close_started_monotonic=1.0,
+            close_deadline_monotonic=3.0,
+            close_ended_monotonic=2.0,
+            grant_state=AttemptGrantState.REVOKING,
+            operations=("grant_revoke_started",),
+            failed_operation="agent_processes_stopped",
+            gateway_revocation_started=GatewayRevocationStartedEvidence(
+                binding=binding,
+                model_grant_state=AttemptGrantState.REVOKING,
+                oauth_grant_state=AttemptGrantState.REVOKING,
+                model_new_requests_rejected=True,
+                oauth_new_requests_rejected=True,
+                surfaces_transitioned_atomically=True,
+                model_active_request_count_at_revoke=1,
+                oauth_active_request_count_at_revoke=0,
+                model_cancellation_initiated_request_count=1,
+                oauth_cancellation_initiated_request_count=0,
+            ),
+        ),
+    )
+
+
+def test_partial_agent_close_is_appended_before_incident_and_blocks_scored_attempt(
+    tmp_path: Path,
+) -> None:
+    position = prepared_position(tmp_path)
+    record = agent_phase_close_partial_record()
+
+    position.record_agent_phase_close_partial(record)
+    position.record_incident(
+        BenchmarkRunIncident(
+            incident_id="partial-close-infrastructure",
+            kind=IncidentKind.INFRASTRUCTURE,
+            reason="Agent phase close barrier failed",
+            actor=ProtocolActor.INFRASTRUCTURE,
+            earliest_affected_task_position=1,
+            evidence_integrity=False,
+        )
+    )
+
+    payloads = tuple(envelope.payload for envelope in position._recorder.envelopes)
+    partial_index = payloads.index(record)
+    incident_index = next(
+        index for index, payload in enumerate(payloads) if isinstance(payload, BenchmarkRunIncident)
+    )
+    assert partial_index < incident_index
+    assert not any(isinstance(payload, AttemptRecord) for payload in payloads)
+    assert record.grant_state is AttemptGrantState.REVOKING
+    assert record.evidence_segment_sealed is False
+    assert record.grant_revoked is False
+
+    with pytest.raises(PositionJournalStateError, match="partial Agent close"):
+        record_attempt(position, attempt_record())
+
+    persisted = (position._recorder.root / "records.jsonl").read_text(encoding="utf-8")
+    assert '"raw_provider_data_persisted":false' in persisted
+    assert '"evidence_segment_sealed":false' in persisted
+    assert '"grant_revoked":false' in persisted
+    assert '"stdout"' not in persisted
+    assert '"stderr"' not in persisted
+
+
+def test_partial_agent_close_accepts_a_later_attempt_with_fresh_identities(
+    tmp_path: Path,
+) -> None:
+    position = prepared_position(tmp_path)
+    first = attempt_record(passed=False, publish_feedback=True)
+    record_attempt(position, first)
+    partial = agent_phase_close_partial_record(
+        attempt_id="task-1:attempt-2",
+        grant_id="grant-2",
+    )
+
+    position.record_agent_phase_close_partial(partial)
+
+    payloads = tuple(envelope.payload for envelope in position._recorder.envelopes)
+    assert payloads.index(first) < payloads.index(partial)
+
+
+def test_partial_agent_close_cannot_be_backfilled_after_an_incident(tmp_path: Path) -> None:
+    position = prepared_position(tmp_path)
+    position.record_incident(
+        BenchmarkRunIncident(
+            incident_id="already-recorded-infrastructure",
+            kind=IncidentKind.INFRASTRUCTURE,
+            reason="Agent phase close barrier failed",
+            actor=ProtocolActor.INFRASTRUCTURE,
+            earliest_affected_task_position=1,
+            evidence_integrity=False,
+        )
+    )
+
+    with pytest.raises(PositionJournalStateError, match="before its incident"):
+        position.record_agent_phase_close_partial(agent_phase_close_partial_record())
+
+    assert not any(
+        isinstance(envelope.payload, AgentPhaseClosePartialRecord)
+        for envelope in position._recorder.envelopes
+    )
+
+
+@pytest.mark.parametrize(
+    ("attempt_id", "grant_id"),
+    (
+        ("task-1:attempt-1", "fresh-grant"),
+        ("fresh-attempt", "grant-1"),
+    ),
+)
+def test_partial_agent_close_rejects_reused_attempt_or_grant_identity(
+    tmp_path: Path,
+    attempt_id: str,
+    grant_id: str,
+) -> None:
+    position = prepared_position(tmp_path)
+    record_attempt(position, attempt_record(passed=False, publish_feedback=True))
+
+    with pytest.raises(
+        PositionJournalStateError,
+        match="new Attempt and AttemptGrant",
+    ):
+        position.record_agent_phase_close_partial(
+            agent_phase_close_partial_record(
+                attempt_id=attempt_id,
+                grant_id=grant_id,
+            )
+        )
+
+
+def secret_bearing_transcript(secret: str) -> AgentProcessTranscriptEntry:
+    return AgentProcessTranscriptEntry(
+        sequence_number=1,
+        arguments=("provider-cli", f"--oauth-token={secret}", secret),
+        working_directory=PurePosixPath("."),
+        started_monotonic=10.0,
+        ended_monotonic=11.0,
+        exit_code=0,
+        stdout=f"provider stdout contained {secret}",
+        stderr=f"provider stderr contained {secret}",
+    )
+
+
+def test_recorder_redacts_nested_transport_before_fsync_and_in_memory_retention(
+    tmp_path: Path,
+) -> None:
+    secret = "synthetic-oauth-secret-value"
+    root = tmp_path / "redacted-run-records"
+    recorder = RunRecorder(
+        root,
+        secret_filter=ExactValueRunRecordSecretFilter((secret,)),
+        record_id_factory=lambda: f"record-{secret}",
+    )
+    recorder.record_policy_resolution(policy_resolution_record())
+    position = recorder.open_position(1)
+    record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+    record_memory_setup(position, empty_setup())
+    record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
+
+    record_attempt(
+        position,
+        attempt_record(process_transcript=(secret_bearing_transcript(secret),)),
+    )
+
+    persisted = (root / "records.jsonl").read_text(encoding="utf-8")
+    assert secret not in persisted
+    assert RUN_RECORD_SECRET_REDACTION_MARKER in persisted
+    assert secret not in repr(recorder.envelopes)
+    assert recorder.envelopes[0].record_id == f"record-{RUN_RECORD_SECRET_REDACTION_MARKER}"
+    attempt = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, AttemptRecord)
+    )
+    transcript = attempt.phase_evidence.process_transcript[0]
+    assert transcript.arguments == (
+        "provider-cli",
+        f"--oauth-token={RUN_RECORD_SECRET_REDACTION_MARKER}",
+        RUN_RECORD_SECRET_REDACTION_MARKER,
+    )
+    assert transcript.stdout == f"provider stdout contained {RUN_RECORD_SECRET_REDACTION_MARKER}"
+    assert transcript.stderr == f"provider stderr contained {RUN_RECORD_SECRET_REDACTION_MARKER}"
+
+
+class FailingRunRecordSecretFilter:
+    def __init__(self, rejected_text: str) -> None:
+        self._rejected_text = rejected_text
+
+    def filter_text(self, text: str) -> str:
+        if self._rejected_text in text:
+            raise RuntimeError(f"inspection exposed {self._rejected_text}")
+        return text
+
+
+def test_nested_secret_inspection_failure_preserves_exact_jsonl_prefix(
+    tmp_path: Path,
+) -> None:
+    secret = "synthetic-secret-that-breaks-inspection"
+    root = tmp_path / "failed-secret-inspection"
+    recorder = RunRecorder(root, secret_filter=FailingRunRecordSecretFilter(secret))
+    recorder.record_policy_resolution(policy_resolution_record())
+    position = recorder.open_position(1)
+    record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+    record_memory_setup(position, empty_setup())
+    record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
+    attempt = attempt_record(process_transcript=(secret_bearing_transcript(secret),))
+    record_lifecycle_if_needed(
+        position,
+        lifecycle_evidence(
+            position,
+            attempt.evaluation.phase_evidence_id,
+            DeadlinePolicyField.EVALUATION_PHASE,
+        ),
+    )
+    prefix = (root / "records.jsonl").read_bytes()
+    envelope_count = len(recorder.envelopes)
+
+    with pytest.raises(RunRecordSecretFilteringError) as error:
+        CodingTaskPositionJournal.record_attempt(position, attempt)
+
+    assert secret not in str(error.value)
+    assert error.value.__cause__ is None
+    assert error.value.__context__ is None
+    assert (root / "records.jsonl").read_bytes() == prefix
+    assert len(recorder.envelopes) == envelope_count
+    assert secret not in repr(recorder.envelopes)
+    with pytest.raises(RunRecorderError, match="persistence failed"):
+        position.record_incident(
+            BenchmarkRunIncident(
+                "post-filter-failure",
+                IncidentKind.PROTOCOL,
+                "recorder must stay closed",
+                ProtocolActor.UNKNOWN,
+                1,
+                True,
+            )
+        )
+
+
+def test_first_record_registered_secret_rejection_happens_before_any_fsync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = POLICY_RESOLUTION_ID
+    fsync_calls: list[int] = []
+    monkeypatch.setattr(recorder_module.os, "fsync", fsync_calls.append)
+    root = tmp_path / "first-record-filter-failure"
+    recorder = RunRecorder(
+        root,
+        secret_filter=RejectingExactValueRunRecordSecretFilter((secret,)),
+    )
+
+    with pytest.raises(RunRecordSecretFilteringError):
+        recorder.record_policy_resolution(policy_resolution_record())
+
+    assert fsync_calls == []
+    assert recorder.envelopes == ()
+    assert (root / "records.jsonl").read_bytes() == b""
+
+
+def test_registered_exact_secret_rejects_nested_envelope_and_poison_recorder(
+    tmp_path: Path,
+) -> None:
+    credential = "synthetic-runtime-provider-credential"
+    gateway_identity = "synthetic-runtime-gateway-identity"
+    root = tmp_path / "registered-secret-rejection"
+    secret_filter = RejectingExactValueRunRecordSecretFilter((credential,))
+    recorder = RunRecorder(root, secret_filter=secret_filter)
+    recorder.record_policy_resolution(policy_resolution_record())
+    position = recorder.open_position(1)
+    record_evaluation(position, evaluation(EvaluationPhase.PRE_SETUP))
+    record_memory_setup(position, empty_setup())
+    record_evaluation(position, evaluation(EvaluationPhase.TASK_ENTRY))
+    attempt = attempt_record(process_transcript=(secret_bearing_transcript(gateway_identity),))
+    record_lifecycle_if_needed(
+        position,
+        lifecycle_evidence(
+            position,
+            attempt.evaluation.phase_evidence_id,
+            DeadlinePolicyField.EVALUATION_PHASE,
+        ),
+    )
+    prefix = (root / "records.jsonl").read_bytes()
+    envelope_count = len(recorder.envelopes)
+    secret_filter.register_secret_values((gateway_identity,))
+
+    with pytest.raises(RunRecordSecretFilteringError) as error:
+        position.record_attempt(attempt)
+
+    assert credential not in repr(secret_filter)
+    assert gateway_identity not in repr(secret_filter)
+    assert credential not in repr(vars(secret_filter))
+    assert gateway_identity not in repr(vars(secret_filter))
+    assert credential not in str(error.value)
+    assert gateway_identity not in str(error.value)
+    assert error.value.__cause__ is None
+    assert error.value.__context__ is None
+    assert (root / "records.jsonl").read_bytes() == prefix
+    assert len(recorder.envelopes) == envelope_count
+    with pytest.raises(RunRecorderError, match="persistence failed"):
+        position.record_incident(
+            BenchmarkRunIncident(
+                "registered-secret-poisoned",
+                IncidentKind.PROTOCOL,
+                "recorder must stay closed",
+                ProtocolActor.UNKNOWN,
+                1,
+                True,
+            )
+        )
 
 
 def test_attempt_must_reference_the_run_policy_resolution(tmp_path: Path) -> None:

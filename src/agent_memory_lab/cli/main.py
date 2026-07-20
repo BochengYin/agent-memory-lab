@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import sys
 from collections.abc import Callable, Sequence
@@ -11,8 +12,16 @@ from typing import TextIO
 
 from agent_memory_lab.benchmark_suite.expansion import expand_benchmark_suite
 from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
+from agent_memory_lab.cli.build_application import (
+    FormalRuntimeBindings,
+    admit_and_build_application,
+    build_formal_runtime_declaration,
+    load_formal_runtime_bindings,
+)
+from agent_memory_lab.experiment_orchestrator.execute_run import FormalRunExecutionError
 from agent_memory_lab.experiment_orchestrator.manifest import (
     build_experiment_manifest,
+    decode_experiment_manifest,
     load_experiment_manifest,
     write_experiment_manifest,
 )
@@ -21,6 +30,7 @@ from agent_memory_lab.experiment_orchestrator.plan_experiment import (
     plan_experiment,
 )
 from agent_memory_lab.metrics.scoring import score_experiment
+from agent_memory_lab.models.experiment import ExperimentManifest
 from agent_memory_lab.models.metrics import ExperimentScore
 from agent_memory_lab.reports.json_report import render_json_report
 from agent_memory_lab.reports.markdown import render_markdown_report
@@ -43,6 +53,7 @@ def main(
     scenario_execution_validator: Callable[..., None] = (
         validate_repository_scenario_with_local_docker
     ),
+    formal_runtime_loader: Callable[[PlannedExperiment], FormalRuntimeBindings] | None = None,
 ) -> int:
     parser = _build_parser()
     arguments = parser.parse_args(argv)
@@ -52,7 +63,7 @@ def main(
         if arguments.command == "validate-scenario":
             return _validate_scenario(arguments, stdout, scenario_execution_validator)
         if arguments.command == "plan":
-            return _plan(arguments, stdout)
+            return _plan(arguments, stdout, formal_runtime_loader)
         if arguments.command == "score":
             score = _load_score(arguments)
             stdout.write(render_json_report(score))
@@ -63,14 +74,8 @@ def main(
             stdout.write(renderer(score))
             return 0
         if arguments.command == "run":
-            load_experiment_manifest(arguments.experiment_manifest)
-            stderr.write(
-                "Formal execution is not composed in this scaffold; this command did not "
-                "start any BenchmarkRun. Starting formal execution later requires fresh "
-                "explicit formal-execution authorization.\n"
-            )
-            return 2
-    except (OSError, ValueError) as error:
+            return _run(arguments, stdout, formal_runtime_loader)
+    except (OSError, ValueError, FormalRunExecutionError) as error:
         stderr.write(f"error: {error}\n")
         return 2
     raise AssertionError(f"unsupported command: {arguments.command}")
@@ -83,7 +88,7 @@ def entrypoint() -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="memorylab",
-        description="Plan, validate, score, and report Agent Memory Lab experiments.",
+        description="Plan, validate, execute, score, and report Agent Memory Lab experiments.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -125,6 +130,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="exclusively create the resolved ExperimentManifest JSON",
     )
+    plan.add_argument(
+        "--bind-production-runtime",
+        action="store_true",
+        help="bind the repo-owned exact production runtime lock into the manifest",
+    )
 
     score = commands.add_parser(
         "score",
@@ -141,9 +151,20 @@ def _build_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser(
         "run",
-        help="formal execution action (fails closed until execution is composed)",
+        help="execute one exactly authorized and fully composed formal experiment",
     )
     run.add_argument("--experiment-manifest", type=Path, required=True)
+    run.add_argument("--plan", type=Path)
+    run.add_argument("--suite", type=Path)
+    run.add_argument("--scenario-store", type=Path)
+    run.add_argument("--artifact-root", type=Path)
+    run.add_argument(
+        "--authorize-exact-manifest-sha256",
+        help=(
+            "fresh current-invocation authorization bound to the exact bytes of "
+            "--experiment-manifest"
+        ),
+    )
     return parser
 
 
@@ -252,20 +273,153 @@ def _require_validation_mode(
         raise ValueError("--suite is required for executable scenario validation")
 
 
-def _plan(arguments: argparse.Namespace, stdout: TextIO) -> int:
+def _plan(
+    arguments: argparse.Namespace,
+    stdout: TextIO,
+    formal_runtime_loader: Callable[[PlannedExperiment], FormalRuntimeBindings] | None,
+) -> int:
     planned = plan_experiment(
         plan_manifest_path=arguments.plan,
         suite_manifest_path=arguments.suite,
         scenario_store=arguments.scenario_store,
     )
-    manifest = build_experiment_manifest(planned)
+    if arguments.bind_production_runtime and arguments.output_manifest is None:
+        raise ValueError("--bind-production-runtime requires --output-manifest")
+    runtime_declaration = None
+    should_load_runtime = formal_runtime_loader is not None
+    if arguments.bind_production_runtime:
+        if formal_runtime_loader is not None:
+            raise ValueError(
+                "--bind-production-runtime cannot be combined with an injected runtime loader"
+            )
+        should_load_runtime = True
+    if arguments.output_manifest is not None and should_load_runtime:
+        runtime_bindings = load_formal_runtime_bindings(
+            planned,
+            runtime_loader=formal_runtime_loader,
+        )
+        if type(runtime_bindings) is not FormalRuntimeBindings:
+            raise ValueError("formal runtime loader did not provide complete FormalRuntimeBindings")
+        runtime_declaration = build_formal_runtime_declaration(
+            planned,
+            runtime_bindings,
+        )
+    manifest = build_experiment_manifest(
+        planned,
+        runtime_declaration=runtime_declaration,
+    )
     if arguments.output_manifest is not None:
         write_experiment_manifest(manifest, arguments.output_manifest)
-    stdout.write(_render_plan(planned))
+    stdout.write(
+        _render_plan(
+            planned,
+            runtime_bound=manifest.runtime_declaration is not None,
+        )
+    )
     return 0
 
 
-def _render_plan(planned: PlannedExperiment) -> str:
+def _run(
+    arguments: argparse.Namespace,
+    stdout: TextIO,
+    formal_runtime_loader: Callable[[PlannedExperiment], FormalRuntimeBindings] | None,
+) -> int:
+    manifest, manifest_sha256 = _load_stable_experiment_manifest(arguments.experiment_manifest)
+    authorization = arguments.authorize_exact_manifest_sha256
+    if authorization is None:
+        raise ValueError(
+            "Formal execution did not start any BenchmarkRun: a fresh explicit "
+            "formal-execution authorization is required via "
+            "--authorize-exact-manifest-sha256"
+        )
+
+    if not _is_sha256(authorization) or not hmac.compare_digest(
+        authorization,
+        manifest_sha256,
+    ):
+        raise ValueError(
+            "formal-execution authorization does not match the exact experiment manifest; "
+            "did not start any BenchmarkRun"
+        )
+
+    plan_path = _required_run_path(arguments.plan, "--plan")
+    suite_path = _required_run_path(arguments.suite, "--suite")
+    scenario_store = _required_run_path(arguments.scenario_store, "--scenario-store")
+    artifact_root = _required_run_path(arguments.artifact_root, "--artifact-root")
+    if artifact_root.exists():
+        raise ValueError("--artifact-root must not already exist")
+
+    planned = plan_experiment(
+        plan_manifest_path=plan_path,
+        suite_manifest_path=suite_path,
+        scenario_store=scenario_store,
+    )
+    if (
+        build_experiment_manifest(
+            planned,
+            runtime_declaration=manifest.runtime_declaration,
+        )
+        != manifest
+    ):
+        raise ValueError(
+            "experiment manifest does not exactly match the frozen plan, suite, scenarios, "
+            "policies, and schedule; did not start any BenchmarkRun"
+        )
+    if manifest.runtime_declaration is None:
+        raise ValueError(
+            "authorized experiment manifest does not bind a formal runtime; "
+            "did not start any BenchmarkRun"
+        )
+    runtime_bindings = load_formal_runtime_bindings(
+        planned,
+        runtime_loader=formal_runtime_loader,
+    )
+    if type(runtime_bindings) is not FormalRuntimeBindings:
+        raise ValueError(
+            "formal runtime loader did not provide complete FormalRuntimeBindings; "
+            "did not start any BenchmarkRun"
+        )
+
+    result = admit_and_build_application(
+        planned_experiment=planned,
+        authorized_runtime_declaration=manifest.runtime_declaration,
+        artifact_root=artifact_root,
+        runtime_bindings=runtime_bindings,
+    ).execute()
+    stdout.write(
+        f"Formal experiment completed: {len(result.runs)} BenchmarkRuns\n"
+        f"Artifacts: {artifact_root}\n"
+    )
+    return 0
+
+
+def _load_stable_experiment_manifest(path: Path) -> tuple[ExperimentManifest, str]:
+    encoded = path.read_bytes()
+    manifest = decode_experiment_manifest(encoded)
+    return manifest, hashlib.sha256(encoded).hexdigest()
+
+
+def _required_run_path(value: Path | None, option: str) -> Path:
+    if value is None:
+        raise ValueError(f"{option} is required for formal execution")
+    return value
+
+
+def _is_sha256(value: object) -> bool:
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    try:
+        bytes.fromhex(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _render_plan(
+    planned: PlannedExperiment,
+    *,
+    runtime_bound: bool = False,
+) -> str:
     attempt = planned.resolved_policies.attempt_policy
     phase = planned.resolved_policies.phase_deadline_policy
     lines = [
@@ -275,6 +429,7 @@ def _render_plan(planned: PlannedExperiment) -> str:
         f"Canonical: {_yes_no(planned.resolved_policies.canonical)}",
         f"Comparative: {_yes_no(planned.schedule.comparative)}",
         ("Suite coverage: " f"{'subset' if planned.expanded_suite.is_subset else 'full'}"),
+        ("Formal runtime binding: " + ("bound" if runtime_bound else "unbound (not executable)")),
         f"Resolved BenchmarkRuns: {planned.resolved_run_count}",
         f"Maximum Attempts per CodingTask: {attempt.max_attempts_per_coding_task}",
         f"Agent phase deadline: {attempt.agent_phase_timeout_seconds} seconds",

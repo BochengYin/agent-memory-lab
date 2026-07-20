@@ -13,10 +13,11 @@ and must return only fixed-schema sanitized evidence.
 | `container_execution_agent_phase_lease` | Can every exit path use one close barrier, with a close clock independent from the Agent clock? |
 | `container_execution_attempt_grant_stream` | Can REVOKING reject new requests, drain/cancel in-flight streams, and retain late usage on the old Attempt? |
 | `container_execution_gateway_only_topology` | Can real internal networks enforce separately declared fake auth/model gateway routes while independent Attempt grants revoke and drain real streams? |
-| `container_execution_hook_init_only` | Can pinned provider CLIs activate immutable local hook configuration without credentials or model turns, including timeout and failure dispatch? |
+| `container_execution_hook_init_only` | Can the pinned Claude CLI activate immutable local hook assets without a turn, and do the production SelfImprovementLoop handlers/renderers match their exact offline contract? |
 | `container_execution_readonly_finalization` | Can finalization keep candidate code read-only, memory state writable, networking denied, and model usage at zero? |
 | `container_execution_provider_cli_preflight` | Does the pinned Linux image expose the expected Claude/Codex versions, Codex stable hooks, and Claude's credential-free init-only SessionStart seam? |
 | `host_process_hard_deadline` | Can a separate OS-process supervisor kill and reap host adapter code that catches `BaseException` forever? |
+| `oauth_container_capability_proof` | Do the exact five root-only credential-store capabilities leave Agent/provider uid 10001 with empty permitted/effective sets in the current production image? |
 
 Run all currently authorized checks from the repository root:
 
@@ -26,9 +27,11 @@ python3 tools/feasibility_checks/container_execution_agent_phase_lease/check.py
 python3 tools/feasibility_checks/container_execution_attempt_grant_stream/check.py
 python3 tools/feasibility_checks/container_execution_gateway_only_topology/check.py
 python3 tools/feasibility_checks/container_execution_hook_init_only/check.py
+uv run python tools/feasibility_checks/container_execution_hook_init_only/offline_contract.py
 python3 tools/feasibility_checks/container_execution_readonly_finalization/check.py
 python3 tools/feasibility_checks/container_execution_provider_cli_preflight/check.py
 python3 tools/feasibility_checks/host_process_hard_deadline/check.py
+uv run python -m tools.feasibility_checks.oauth_container_capability_proof.check
 ```
 
 Docker-backed checks require a running daemon and never pull an image. The
@@ -40,28 +43,72 @@ separately built provider image documented in
 and report the resolved Linux architecture and local content ID in their fixed
 schemas. The safety skeleton and read-only finalization checks likewise resolve
 their cached tag once, execute by immutable local content ID with `--pull never`,
-and report that ID and platform. A local tag remains a feasibility input, not
-the formal per-platform production image digest.
+and report that ID and platform. The capability proof resolves the current
+production tag, requires its immutable content ID to equal the production
+evidence pin, runs with `--network none`, and emits only fixed-schema
+capability/topology facts; it does not execute a provider binary or inspect
+credentials. A local tag remains a feasibility input, not the formal
+per-platform production image digest.
 
-## Explicitly authorized credential-bearing check
+## Explicitly acknowledged live checks
 
 | Check | Question answered |
 | --- | --- |
-| `container_execution_codex_oauth_headless` | Can one fresh, isolated Codex managed access token complete two tool-free turns while resuming one provider thread without staging the real refresh token? |
+| `container_execution_claude_declared_gateways_refresh/ready_reuse_live_check.py` | Can current Claude v5 reuse a pre-enrolled project OAuth source, materialize only inside the disposable Linux credential store, refresh through the declared OAuth gateway, and continue two tool-free turns without login or UI? |
+| `container_execution_codex_declared_gateways_refresh/ready_reuse.py` | Can current Codex v3 reuse a pre-enrolled project OAuth source, materialize only inside the disposable Linux credential store, refresh through the declared OAuth gateway, and continue two tool-free turns without device authorization or UI? |
+| `project_oauth_enrollment/live_enroll.py` | Can one explicit official login create or repair the project-owned reusable Keychain source, while READY is reused without UI? |
+| `container_execution_hook_init_only/live_runner.py` | Can both pinned providers reuse READY and produce the exact H2 v12 native-hook cadence/effect, project-source lifecycle, and strict gateway model-runtime evidence under both execution strategies? |
 
-Run only after explicit credential and model-call authorization:
+The enrollment command is the only project-source path allowed to display
+official subscription OAuth UI. H2 accepts only pre-existing READY project
+items plus explicit non-secret helper path/hash/lock-root pins; it never
+performs implicit enrollment or reads an ambient provider credential path.
+Codex enrollment confines provider RPC plus raw stdout/stderr to the disposable
+Agent container and relays only one fixed prompt envelope and terminal verdict.
+Its canonical `loginId` and `userCode` are both registered before user-code
+presentation. Enrollment cleanup gives container removal and bootstrap close
+one parent absolute deadline and never retries a partial close.
+Run model-bearing checks only with explicit live authorization:
 
 ```bash
-uv run python -m tools.feasibility_checks.container_execution_codex_oauth_headless.check \
-  --credential-source ~/.codex/auth.json
+uv run python -m \
+  tools.feasibility_checks.container_execution_claude_declared_gateways_refresh.ready_reuse_live_check \
+  --acknowledge-real-claude-two-tool-free-model-turns-with-project-oauth-reuse \
+  --project-oauth-helper-executable /absolute/path/to/agent-memory-lab-oauth-keychain \
+  --project-oauth-helper-content-sha256 <lowercase-sha256> \
+  --project-oauth-lock-root /absolute/path/to/project-oauth-locks
+
+uv run python -m \
+  tools.feasibility_checks.container_execution_codex_declared_gateways_refresh.ready_reuse \
+  --acknowledge-real-codex-two-tool-free-model-turns-with-project-oauth-reuse \
+  --project-oauth-helper-executable /absolute/path/to/agent-memory-lab-oauth-keychain \
+  --project-oauth-helper-content-sha256 <lowercase-sha256> \
+  --project-oauth-lock-root /absolute/path/to/project-oauth-locks
+
+PYTHONDONTWRITEBYTECODE=1 UV_CACHE_DIR=/tmp/uv-cache uv run python \
+  tools/feasibility_checks/container_execution_hook_init_only/live_runner.py \
+  --acknowledge-real-claude-and-codex-native-hooks-and-up-to-sixteen-model-turns \
+  --project-oauth-helper-executable /absolute/path/to/agent-memory-lab-oauth-keychain \
+  --project-oauth-helper-content-sha256 <lowercase-sha256> \
+  --project-oauth-lock-root /absolute/path/to/project-oauth-locks
 ```
 
-The check pins the local Docker client and provider image content, streams
-selected values into a tmpfs HOME, substitutes an unusable refresh placeholder,
-never emits raw provider output, proves both isolated and host sources stayed
-unchanged, and force-removes the finite-lifetime container by immutable ID. Its
-direct provider egress is not evidence for refresh or the required declared-gateways
-topology.
+The implementation and free topology contracts are complete, but no successful
+current H2 v12 sanitized live result has been sealed. One-time enrollment and
+no-UI reuse are documented in `project_oauth_enrollment/README.md`. Current
+retained OAuth evidence is Claude v5 and Codex v3. Claude v4 and Codex v2 are
+historical-only formats rejected by the current runtime lock; the pre-D51
+live-login entrypoints are retired and cannot satisfy a current gate. OAuth
+refresh and H2 live evidence therefore remain `OPEN`.
+
+Claude v5 failure output keeps four fixed outer materialization phases. Only an
+`initial_generation` failure followed by a proven bootstrap abort can include the
+failure-only `claude-ready-reuse-materialization-diagnostic-v1` payload, pinned at
+`754dac296a5501d5b8e8e193b5d325f6bedcb2768b7b98ecb1c2abd72cecf5a9`.
+The nested payload is limited to one closed internal phase, three request counts,
+and seven booleans. It contains no credential values, scope names, provider
+stdout/stderr, or raw exception text, and it does not authorize another network
+route.
 
 ## Host-side deadline gate
 
@@ -72,36 +119,67 @@ boundary: deadline expiry kills the fresh process group, reaps the direct
 worker, proves no group member remains executable, and fails closed with typed
 evidence in less than the bounded override. Worker result IPC is size-bounded
 and remains under the same absolute deadline.
+On Darwin, a signal-zero process-group probe can transiently return `EPERM`
+while a killed group contains only zombies or is disappearing. That result is
+inconclusive, not success: the supervisor continues the exact-group `ps` state
+probe under the unchanged 0.2-second probe and 1-second cleanup limits. Group
+absence or all-zombie exact records prove quiescence; persistent
+unobservability still fails closed.
 Production OAuth adapters must execute their host-side control loop through this
 boundary; the tracer alone does not claim that an adapter has been integrated.
 
 ## Remaining feasibility gates
 
-- Claude host OAuth/headless smoke passes through the official CLI. Isolated Linux
-  credential materialization and forced refresh through declared gateways remain open.
-- Codex access-token continuation passes, but forced refresh is deliberately not
-  exercised. The real host refresh token is never staged.
-- Real provider OAuth refresh remains unimplemented for both providers. The
-  credential-free fake-upstream topology now proves the separately declared network and grant
-  lifecycle substrate, but cannot establish either provider CLI's OAuth route
-  compatibility.
-- Real hook cadence remains unresolved for both the long-lived-process and
-  per-Attempt CLI-resume implementations. This includes Claude
-  `SessionStart`/`SessionEnd`, per-turn `UserPromptSubmit`/`Stop`, and Codex's
-  supported native events.
-- Duplicate-event handler idempotency, real `Stop` exit-2 blocking, Claude
-  `PostToolUse` payload/context injection, and the three pinned
-  SelfImprovementLoop matcher/payload/context mappings remain unproven.
-- Codex project trust and exact hook-hash trust remain separate gates. The
-  credential-free init-only check proves Claude `SessionStart` dispatch,
-  immutable config/handler, all three init-only exit statuses, and
-  timeout/failure mechanics, but cannot substitute for authorized provider
-  turns.
-- `ToolBundle` currently records an `expected_surface_only` declaration and
-  fails closed unless the composition root supplies exact image-provided
-  executable/version/revision/hash evidence. Frozen v8.1 has no whole-shell
-  command-policy seam, so exact subcommand enforcement and proof that an Agent
-  cannot bypass the declared executable remain a formal-run feasibility gate.
+- Claude and Codex READY-source materialization, forced refresh, second-turn
+  continuation, and terminal secret scanning must complete successfully through
+  the combined declared model/OAuth gateways. No host credential source is an
+  allowed substitute.
+- Claude v5 retains the corrected confinement model introduced by historical
+  v4 and separates it into three independently checked facts: exact
+  noncredential-root equality only around the same-action,
+  quiescent force-expiry mutation after Attempt 1 is `REVOKED` and before
+  Attempt 2 is `ACTIVE`; Docker inspection of a read-only rootfs, exact declared
+  writable tmpfs topology, and no host mounts; and a bounded scan of
+  noncredential writable roots for then-known access/refresh secret
+  encodings. Normal session/cache/workspace writes across whole Attempts are
+  expected and are not credential escape. The scan does not claim coverage of
+  transient, deleted, or derived encodings.
+- H2 v12 pins one executable for four context-effect events and a fifth,
+  cadence-only Claude `SessionEnd` registration. Codex 0.144.1's missing native
+  `SessionEnd` remains an explicit hash-bound capability finding; observed Codex
+  process/session close is lifecycle evidence, not native hook cadence. The
+  current contract SHA-256 is
+  `b38815da80a10f903dcd47ab781d9c4aaf85113c8dfb2c3a746d63ec67575435`;
+  sanitized capture/live result/provider evidence/project OAuth lifecycle/model
+  observation schemas are v8/v9/v8/v1/v2.
+- Each retained project OAuth lifecycle binds the exact source-runtime profile,
+  H2 CodingTask, and two strategy Attempt ids; it proves READY preflight,
+  immediate initial writeback, per-Attempt writeback after process stop and
+  before seal, and destruction-proven READY release. Its canonical commitment
+  enters the provider cadence/effect digest and is cross-checked against the
+  runtime-lock project source.
+- Provider cadence/repeated-delivery effect, real `Stop` blocking, and
+  provider-delivered payload/context visibility still require the acknowledged
+  live H2 result. The v12 request-bound parser verifies four marker digests
+  against its current private nonce; the installed parser verifies strict
+  schema/pins/canonical integrity without pretending it can re-derive markers
+  after nonce destruction. The v2 offline hook contract proves only the harness
+  fallback and deliberately makes no provider-level exactly-once claim.
+- Codex project trust and exact hook-hash trust remain part of that live gate.
+  The credential-free init-only check proves Claude `SessionStart` dispatch,
+  immutable assets, timeout/failure mechanics, and the local execution substrate,
+  but cannot substitute for authorized provider turns.
 
-Neither the synthetic preflight nor either host/direct-egress continuation result
-is evidence that the combined provider OAuth declared-gateways topology works.
+The deterministic production images and local runtime substrate are no longer
+open gates: the Agent image is
+`sha256:a05d78d918297768482e968ab7cb8d729c28f14d69fe2d141a9f3d56c87c15f9`,
+with exact derivative parent
+`sha256:962fd586896fcc75292619fa8df07e1bca3c25944547a3722103e99f5e23f9dd`
+and that parent's exact provenance
+`sha256:5bd4388e26bf2f11f4c3815ea52ca22c97010de04a7f49998a3fb683637a8e65`,
+and the evaluator image is
+`sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
+Image admission plus topology inspection prove the exact relay/tool surfaces
+and provider-aware Codex workspace-write seccomp boundary locally. None of that
+is evidence that the combined provider OAuth declared-gateways topology or H2
+live contract has completed.

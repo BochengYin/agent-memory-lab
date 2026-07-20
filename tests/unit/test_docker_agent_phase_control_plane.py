@@ -101,12 +101,12 @@ def coding_task_request(
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
 ) -> OpenCodingTaskEnvironmentRequest:
     return OpenCodingTaskEnvironmentRequest(
-        candidate,
-        1,
-        "policy-1",
-        resolved_policies(phase_deadline_policy, attempt_policy),
-        visible_guard_root,
-        memory_mount_bindings,
+        candidate_source=candidate,
+        task_position=1,
+        policy_resolution_id="policy-1",
+        policies=resolved_policies(phase_deadline_policy, attempt_policy),
+        visible_guard_root=visible_guard_root,
+        memory_mount_bindings=memory_mount_bindings,
     )
 
 
@@ -905,6 +905,35 @@ def test_watchdog_closes_phase_when_body_never_uses_transport(tmp_path: Path) ->
         environment.close()
 
 
+def test_deadline_overrun_consumes_close_budget_from_the_agent_deadline(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    environment = open_environment(
+        tmp_path,
+        runner,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease,
+        ):
+            clock[0] = 1.25
+
+        evidence = lease.evidence
+        assert evidence.agent_deadline_monotonic == 1.0
+        assert evidence.agent_ended_monotonic == 1.25
+        assert evidence.close_started_monotonic == evidence.agent_deadline_monotonic
+        assert evidence.close_deadline_monotonic == 3.0
+    finally:
+        environment.close()
+
+
 def test_deadline_detected_before_yield_restores_quiescent_state(tmp_path: Path) -> None:
     clock_values = iter((0.0, 1.0))
 
@@ -1076,6 +1105,56 @@ def test_deadline_during_active_transport_still_decrements_before_seal(
 
         assert lease.evidence.active_request_count_at_seal == 0
         assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+    finally:
+        environment.close()
+
+
+def test_outer_deadline_waits_for_bounded_runner_evidence_before_phase_boundary(
+    tmp_path: Path,
+) -> None:
+    class ShortFinalizationRunner(AgentControlPlaneRunner):
+        def run_agent_process(
+            self,
+            arguments: tuple[str, ...],
+            timeout: float,
+            output_limit_bytes: int,
+            termination_timeout_seconds: float,
+        ) -> BoundedSubprocessResult:
+            completed = super().run_agent_process(
+                arguments,
+                timeout,
+                output_limit_bytes,
+                termination_timeout_seconds,
+            )
+            # Keep a deterministic post-reap window in which an unblocked outer
+            # SIGALRM would discard the runner's lifecycle evidence.
+            threading.Event().wait(0.02)
+            return completed
+
+    runner = ShortFinalizationRunner([0.0])
+    runner.block_agent_process = True
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with (
+            pytest.raises(AgentPhaseDeadlineExceeded),
+            environment.agent_phase(
+                OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 1), deadlines())
+            ) as lease,
+        ):
+            lease.execute_agent_process(AgentProcessRequest(("python", "agent.py")))
+
+        evidence = lease.evidence
+        assert evidence.grant_state is AttemptGrantState.REVOKED
+        assert evidence.environment_quiescent is True
+        assert evidence.active_request_count_at_seal == 0
+        assert evidence.process_transcript[0].output_evidence is not None
+        assert evidence.process_transcript[0].output_evidence.lifecycle_proven is True
     finally:
         environment.close()
 

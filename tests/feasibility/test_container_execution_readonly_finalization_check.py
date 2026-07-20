@@ -98,9 +98,19 @@ def test_finalization_create_timeout_reconciles_absence_without_deleting_by_name
         if arguments[0] == "create":
             raise subprocess.TimeoutExpired(command, timeout=15)
         if arguments[:2] == ("rm", "--force"):
-            return subprocess.CompletedProcess(command, 1, "", "No such container")
+            return subprocess.CompletedProcess(
+                command,
+                1,
+                "",
+                f"Error: No such container: {arguments[-1]}",
+            )
         if arguments[:2] == ("container", "inspect"):
-            return subprocess.CompletedProcess(command, 1, "", "No such container")
+            return subprocess.CompletedProcess(
+                command,
+                1,
+                "",
+                f"Error: No such container: {arguments[-1]}",
+            )
         raise AssertionError(arguments)
 
     docker = IsolatedDockerClient(

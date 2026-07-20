@@ -13,6 +13,9 @@ SELF_IMPROVEMENT_PINNED_PACKAGE_RELATIVE_PATH = Path(
     "agent_memory_lab/implementations/memory_mechanisms/"
     "pinned_assets/pskoett_self_improvement_20e64cec"
 )
+CODEX_WORKSPACE_WRITE_SECCOMP_PROFILE_RELATIVE_PATH = Path(
+    "agent_memory_lab/execution/seccomp_profiles/" "codex_workspace_write_minimal_v1.json"
+)
 
 
 def test_pinned_mechanism_assets_are_present_in_built_wheel(tmp_path: Path) -> None:
@@ -76,4 +79,6 @@ def test_pinned_mechanism_assets_are_present_in_built_wheel(tmp_path: Path) -> N
         for relative_path in self_improvement_required_relative_paths
         if f"{self_improvement_prefix}/{relative_path}" not in wheel_files
     )
+    if CODEX_WORKSPACE_WRITE_SECCOMP_PROFILE_RELATIVE_PATH.as_posix() not in wheel_files:
+        missing.add(CODEX_WORKSPACE_WRITE_SECCOMP_PROFILE_RELATIVE_PATH.as_posix())
     assert missing == set()

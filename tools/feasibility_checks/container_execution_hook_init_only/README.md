@@ -10,8 +10,9 @@ The synthetic Claude registration also carries `UserPromptSubmit` and
 `PostToolUse(Bash)` entries. The check verifies their exact native shape and
 validates the real `SessionStart` payload field contract. The observed handler
 runs as uid/gid 10001 with no effective capabilities or provider credentials.
-Its root-owned configuration and handler are immutable to that process; the
-handler's expected SHA-256 digest is checked before and after activation. Two
+Its root-owned configurations and handlers are immutable to that process; the
+expected SHA-256 digest of every synthetic asset is checked before and after
+all three provider invocations. Two
 more init-only invocations prove the configured one-second timeout terminates a
 slow handler and that an exit-2 handler is dispatched. All three invocations
 must also return the observed Claude `--init-only` success status (exit zero).
@@ -32,21 +33,207 @@ Run from the repository root after building the local image documented in
 python3 tools/feasibility_checks/container_execution_hook_init_only/check.py
 ```
 
-The fixed `agent-memory-lab.hook-init-only/v1` result explicitly reports the
+The companion offline check uses the real production
+`SelfImprovementLoopMemory` contribution and the real Claude/Codex renderers.
+It executes the three transformed, pinned handlers with synthetic payloads and
+freezes their exact configuration hashes, handler hashes, native
+event/matcher/timeout mapping, context output, non-error silence, and
+deterministic read-only behavior when the same payload is replayed:
+
+```bash
+uv run python tools/feasibility_checks/container_execution_hook_init_only/offline_contract.py
+```
+
+`live_runner_contract.py` is deliberately non-executable. Its v12 contract is
+the immutable input for a separately authorized live provider session:
+bounded turn counts, no host mounts, declared gateways only, handler
+network/model denial, sanitized evidence only, no hook-trust bypass, exact
+cadence capture, four event-specific context effects, Stop blocking, and
+repeated-dispatch effect capture.
+
+H2 v12 keeps the three formal SelfImprovementLoop handler hashes and both formal
+provider configuration hashes unchanged. One feasibility-only executable at
+`probe_assets/hook_probe.py` is registered for the four context-effect events
+`SessionStart`, `UserPromptSubmit`, `PostToolUse(Bash)`, and `Stop`. Claude also
+registers the same executable for cadence-only `SessionEnd`; that path is
+silent, does not read or emit the nonce, and does not touch Stop state. Pinned
+Codex 0.144.1 exposes only the four official native events, so every Codex
+strategy record carries the hash-bound `native_event_unavailable` capability
+finding. Its independently observed CLI process/session close is lifecycle
+evidence, not native `SessionEnd` cadence. A mechanism that declares a native
+`SessionEnd` dependency therefore still fails closed on Codex.
+
+The handler accepts at most 64 KiB of strict, duplicate-key-free JSON. Its
+random base nonce exists only at
+`/run/agent-memory-lab/hook-dispatch/context-nonce` in a sidecar-private nested
+tmpfs, as root:root mode 0600, created with `O_EXCL|O_NOFOLLOW` and both file and
+parent-directory fsync. It derives four event-specific markers; retained
+evidence contains only their SHA-256 digests and four separate observed bits.
+Each strategy also resets and destroys its private Stop marker. No aggregate
+"nonce observed" bit is accepted.
+
+Before Docker, OAuth, or a model gateway can start, the composition
+byte-validates exactly one executable and these pins:
+
+- probe handler: `b85f26c1c7cc443db0b3a37c90a4dc3e9c0c7e675d34bae3e658daf86f27c208`;
+- Claude probe config (five registrations): `b9b29ea8f94abc9792ce2770ae435464aef6b3c56e945c07ba36f84bd13af956`;
+- Codex probe config (four registrations): `2ec2b50b517136d7ab5d2b02fa36beb2ee54784e03c2dba3428c4c71eb8c832d`.
+
+Both probe hashes and the SessionEnd capability/lifecycle fields are covered by
+each strategy's canonical evidence hash and transitively by the provider
+cadence/effect digest. The v12 canonical live contract SHA-256 is
+`8b61e47af7d468a22b9e96a867a4690043de1dd065c2a4aa640e299b3dde34e4`.
+The production gateway sidecar program SHA-256 is
+`cdd866827ad088c03e7a548462fc3d726d4d55e47de4064753f29f2951358321`.
+The strict transport schemas are sanitized capture v8, live result v9,
+provider evidence v8, project OAuth provider lifecycle v1, and gateway model
+runtime observation v2.
+
+The explicit Codex enrollment relay keeps provider RPC and raw process streams
+inside the disposable Agent container. Its dedicated fixed envelope carries
+only the canonical verification URL plus repr-hidden `loginId` and `userCode`;
+both transients enter the rejecting registry before user-code presentation.
+Credential-container removal and bootstrap close share one parent absolute
+cleanup deadline, while the bootstrap close retains its independent policy
+ceiling. A partial close is recorded once and is never retried.
+
+The exact Claude runtime is requested model `claude-sonnet-4-5`, resolved model
+`claude-sonnet-4-5-20250929`, `max_tokens=32000`, and
+`thinking.budget_tokens=31999`; the `thinking` object has exactly
+`budget_tokens` and `type=enabled`. The exact Codex runtime is requested and
+resolved model `gpt-5.6-sol`, provider `aml_local`,
+`parallel_tool_calls=false`, `reasoning.effort=high`, and
+`text.verbosity=low`. Every other member of the closed inference-parameter
+vocabulary must be absent unless declared. The gateway forwards only
+`JSON.stringify` of the validated parsed envelope, uses that normalized
+buffer's byte length for `Content-Length`, and never forwards the original raw
+request bytes.
+
+Each Claude strategy observes one nonfatal `HEAD` followed by one inference
+`POST`, so its authoritative model counts are received/provider/denied
+`2/1/1`, with one `route_not_declared` denial. Codex answers the exact local
+catalog target `/backend-api/codex/models?client_version=0.144.1` with 404 and
+never forwards it. CLI resume observes catalog requests `2,3` before its two
+inference requests and counts `7/2/5`; the long-lived app-server strategy
+observes `2,1` and counts `5/2/3`. Each provider scenario has one 300-second
+absolute provider deadline and at most four model turns.
+
+The request-bound parser still holds the current nonce plan and therefore
+checks every marker digest against that exact nonce before raw capture is
+released. The installed parser later checks strict schema, immutable pins, and
+canonical record integrity; it cannot and does not claim to re-derive dynamic
+markers from an erased nonce. Formal consumers bind the installed parser's
+canonical result/provider digests as runtime-lock evidence.
+
+The credential-free nested-mount check proves the sidecar can see its private
+nonce while both the Agent uid and a root probe of the parent socket volume
+cannot, then unlinks and fsyncs the private state:
+
+```bash
+uv run python tools/feasibility_checks/container_execution_hook_init_only/private_state_mount_check.py
+```
+
+The exact acknowledged entrypoint remains:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 UV_CACHE_DIR=/tmp/uv-cache uv run python tools/feasibility_checks/container_execution_hook_init_only/live_runner.py \
+  --acknowledge-real-claude-and-codex-native-hooks-and-up-to-sixteen-model-turns \
+  --project-oauth-helper-executable /absolute/path/to/agent-memory-lab-oauth-keychain \
+  --project-oauth-helper-content-sha256 <lowercase-sha256> \
+  --project-oauth-lock-root /absolute/path/to/project-oauth-locks
+```
+
+The seven arguments are exact and ordered. The three project-source values are
+non-secret pins; the runner does not consult environment variables or default
+host paths. They build the canonical
+`ProjectOAuthSourceRuntimeConfiguration`, whose commitment is retained in each
+provider lifecycle and cross-checked by the runtime-lock builder.
+
+The concrete provider command/sanitization/close-barrier adapters bind the
+v12 live runner to `DockerPrivateHookProbeStateLifecycle`. The
+credential-free mount command executes that same module against a real
+sidecar nested tmpfs and the Agent's read-only parent-volume view, including
+`st_nlink == 1`, Stop reset/destruction, fsync, absence, and cleanup proofs.
+This remains substrate evidence, not provider-native live evidence.
+
+After the exact acknowledgement, the default Claude/Codex drivers lazily create
+a disposable production topology: the exact locked Agent
+image, the production declared-gateway sidecar, one root/networkless hook
+sidecar with nested private tmpfs, the Agent's read-only socket-volume view, and
+the canonical provider hook configuration. The same
+`PrivateStateBoundProductionHookRuntime` proves that mount boundary before the
+runtime checks the model/OAuth aliases and denied control/general-network
+routes. Construction and import remain side-effect free, and cleanup proves the
+containers, gateway deployment, networks, and volumes absent.
+
+The v12 evidence schema admits the exact project-source facts and lifecycle:
+READY preflight, immediate registered initial writeback, one registered durable
+writeback after process stop and before seal for each exact strategy, and final
+READY release only after materialization destruction. Each provider lifecycle
+is bound to `h2-{provider}-hook-probe` and the two exact strategy Attempt ids.
+It has its own canonical commitment, which is transitively bound into the provider
+cadence/effect digest. No ambient
+provider credential source is read, the approved project source is read but is
+never mounted into the container, the project source remains persisted outside
+run artifacts, and raw credential values are absent from retained run
+artifacts. The production H2 bootstrap must project those facts from actual
+project-source materialization evidence rather than an interactive bootstrap
+or constants. Until that wiring and one acknowledged run succeed, the H2 live
+evidence gate remains `OPEN`; implementation capability is not live evidence.
+
+The fixed `agent-memory-lab.hook-init-only/v2` result explicitly reports the
 turn-bearing boundaries that this check cannot cross. The unresolved machine
 gates cover:
 
 - Claude `SessionStart`/`SessionEnd` cadence under both a long-lived process
   and per-Attempt CLI resume;
-- `UserPromptSubmit` and `Stop` cadence per Attempt/turn, the real `Stop`
-  exit-2 block effect, and duplicate-event handler idempotency;
-- Claude `PostToolUse`'s actual payload and injected context;
+- `UserPromptSubmit` and `Stop` cadence per Attempt/turn and the real `Stop`
+  block effect;
+- Claude `PostToolUse`'s provider-delivered payload and injected-context effect;
 - Codex activation/payload and cadence under both implementation strategies,
   project trust, and exact hook-hash trust; and
-- the pinned SelfImprovementLoop mappings and actual payload/context for
-  `SessionStart -> pre-flight.sh`, `UserPromptSubmit -> activator.sh`, and
-  `PostToolUse(Bash) -> error-detector.sh`.
+- actual provider cadence and the effect of repeated provider deliveries. The
+  harness intentionally does not claim provider-level exactly-once delivery.
+
+The pinned SelfImprovementLoop mappings and handler I/O are now proven without
+credentials. Provider delivery and actual model-context visibility remain live
+session questions; the offline result does not relabel them as runtime proof.
+
+## Resolved substrate; OPEN OAuth/H2 live evidence gates
+
+Frozen v8.1 now resolves the missing-native-id case with the harness-owned hook
+dispatch relay. Each provider delivery receives a new, non-reusable
+`hook_dispatch_id`; before the handler runs, an append-only ledger fsyncs that
+id together with CodingTask, provider session, event identity, and sequence.
+Only a transport retry carrying the same `hook_dispatch_id` reuses the cached
+result. Two different deliveries with identical payload hashes remain two
+dispatches. The credential-free v2 offline contract executes this path and
+proves both behaviors.
+
+The relay contract pins bounded strict-JSON stdin, bounded stdout/stderr,
+fixed-argv local handlers, no hook-handler network or model access, and a
+ledger/descriptor root outside candidate-visible mounts. Current
+SelfImprovementLoop handlers explicitly declare
+`context_only_read_only`. A future MemoryState- or workspace-mutating handler
+without a provider native event id fails during rendering.
+
+This closes the specification/credential-free implementation gap, not the live
+evidence gate. Formal admission still requires pinned cadence and repeated-
+dispatch-effect evidence for each provider CLI contract. The production image
+and runtime composition now install the exact relay profile at
+`/opt/agent-memory-lab/bin/hook-dispatch-relay`, prove its private ledger is not
+mounted into the candidate namespace, and are locally pinned to Agent image
+`sha256:a05d78d918297768482e968ab7cb8d729c28f14d69fe2d141a9f3d56c87c15f9`,
+whose exact derivative parent is
+`sha256:962fd586896fcc75292619fa8df07e1bca3c25944547a3722103e99f5e23f9dd`
+and whose parent provenance is
+`sha256:5bd4388e26bf2f11f4c3815ea52ca22c97010de04a7f49998a3fb683637a8e65`,
+and evaluator image
+`sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
+This closes the current local image gate; it does not substitute for the open
+interactive OAuth/H2 evidence.
 
 The exit-2 evidence here is only a credential-free `SessionStart` dispatch; it
-does not prove `Stop` blocking. A `passed` result therefore means only that the
-init-only slice passed; it is not full F0 hook evidence.
+does not prove `Stop` blocking. Passing both credential-free checks therefore
+means only that the init-only and offline-contract slices passed; it is not full
+F0 hook evidence.

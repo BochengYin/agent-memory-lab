@@ -18,6 +18,7 @@ from agent_memory_lab.models.agent_setup import (
     SkillBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
 
 _EVENT_NAMES = {
     AgentHookEvent.SESSION_START: "SessionStart",
@@ -31,6 +32,19 @@ _NATIVE_HOOK_CONTRACT_VERSION = "codex-cli-0.144.1-hooks"
 
 
 class CodexAgentSetupRenderer(AgentSetupRenderer):
+    def __init__(
+        self,
+        *,
+        cadence_effect_evidence: HookCadenceEffectEvidence | None = None,
+    ) -> None:
+        if cadence_effect_evidence is not None and (
+            type(cadence_effect_evidence) is not HookCadenceEffectEvidence
+            or cadence_effect_evidence.provider_id != "codex"
+            or cadence_effect_evidence.native_hook_contract_version != _NATIVE_HOOK_CONTRACT_VERSION
+        ):
+            raise ValueError("cadence_effect_evidence must match the pinned Codex hook contract")
+        self._cadence_effect_evidence = cadence_effect_evidence
+
     def render_instructions(
         self,
         contribution: AgentInstructions,
@@ -51,6 +65,11 @@ class CodexAgentSetupRenderer(AgentSetupRenderer):
         self,
         contribution: AgentHookBundle,
     ) -> RenderedAgentHookBundle:
+        evidence_by_hook_id = (
+            None
+            if self._cadence_effect_evidence is None
+            else {hook.hook_id: self._cadence_effect_evidence for hook in contribution.hooks}
+        )
         return render_native_hook_bundle(
             contribution,
             config_path=PurePosixPath(".codex/hooks.json"),
@@ -58,5 +77,7 @@ class CodexAgentSetupRenderer(AgentSetupRenderer):
             native_hook_contract_version=_NATIVE_HOOK_CONTRACT_VERSION,
             event_names=_EVENT_NAMES,
             matcher_names=_MATCHER_NAMES,
+            provider_native_event_id_available=False,
+            cadence_effect_evidence_by_hook_id=evidence_by_hook_id,
             required_feature_flags=("features.hooks",),
         )

@@ -10,10 +10,15 @@ from typing import BinaryIO
 
 import pytest
 
+from tools.feasibility_checks._support import sanitized_provider_process
 from tools.feasibility_checks._support.credential_sandbox import open_credential_material
 from tools.feasibility_checks._support.sanitized_provider_process import (
     ProviderProcessFailureKind,
     run_sanitized_provider_process,
+)
+from tools.feasibility_checks._support.sensitive_output_inspector import (
+    ContainerCredentialStoreSensitiveOutputInspector,
+    SensitiveOutputInspection,
 )
 
 
@@ -139,6 +144,36 @@ time.sleep(10)
     assert sensitive_output not in repr(result.failure)
 
 
+def test_timeout_enters_revoking_before_the_provider_process_group_is_killed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    original_kill = sanitized_provider_process._kill_process_group_and_drain
+
+    def record_kill(**kwargs):
+        events.append("kill")
+        return original_kill(**kwargs)
+
+    monkeypatch.setattr(
+        sanitized_provider_process,
+        "_kill_process_group_and_drain",
+        record_kill,
+    )
+
+    result = run_sanitized_provider_process(
+        arguments=(sys.executable, "-c", "import time; time.sleep(10)"),
+        environment_allowlist={},
+        timeout_seconds=0.05,
+        parse_stdout=json.loads,
+        credential_material=(),
+        before_process_termination=lambda: events.append("revoking"),
+    )
+
+    assert result.failure is not None
+    assert result.failure.kind is ProviderProcessFailureKind.TIMEOUT
+    assert events[:2] == ["revoking", "kill"]
+
+
 def test_timeout_kills_descendants_that_keep_capture_pipes_open() -> None:
     probe = """
 import subprocess
@@ -164,7 +199,7 @@ time.sleep(2)
 
 
 @pytest.mark.parametrize("stream_name", ("stdout", "stderr"))
-def test_provider_output_is_killed_at_the_explicit_per_stream_capture_limit(
+def test_provider_output_is_killed_at_the_explicit_aggregate_capture_limit(
     stream_name: str,
 ) -> None:
     probe = f"""
@@ -192,6 +227,30 @@ while True:
     assert result.failure is not None
     assert result.failure.kind is ProviderProcessFailureKind.OUTPUT_LIMIT_EXCEEDED
     assert result.failure.exit_code is None
+
+
+def test_stdout_and_stderr_share_one_aggregate_capture_limit() -> None:
+    probe = """
+import sys
+
+sys.stdout.buffer.write(b"x" * 6144)
+sys.stdout.buffer.flush()
+sys.stderr.buffer.write(b"y" * 6144)
+sys.stderr.buffer.flush()
+"""
+
+    result = run_sanitized_provider_process(
+        arguments=(sys.executable, "-c", probe),
+        environment_allowlist={},
+        timeout_seconds=2.0,
+        maximum_output_bytes=8192,
+        parse_stdout=json.loads,
+        credential_material=(),
+    )
+
+    assert not result.succeeded
+    assert result.failure is not None
+    assert result.failure.kind is ProviderProcessFailureKind.OUTPUT_LIMIT_EXCEEDED
 
 
 def test_default_provider_output_limit_is_finite() -> None:
@@ -449,3 +508,109 @@ def test_reversible_credential_encodings_are_detected(
 
     assert result.secret_exposure_detected
     assert encoded_secret not in repr(result)
+
+
+def test_container_credential_store_inspector_precedes_nonzero_failure() -> None:
+    secret = b"synthetic-container-store-token-1234567890"
+    inspector = ContainerCredentialStoreSensitiveOutputInspector(
+        scanner_command=lambda stdout, stderr: secret in stdout or secret in stderr,
+    )
+
+    result = run_sanitized_provider_process(
+        arguments=(
+            sys.executable,
+            "-c",
+            f"import sys; print({secret.decode()!r}); raise SystemExit(23)",
+        ),
+        environment_allowlist={},
+        timeout_seconds=2.0,
+        parse_stdout=json.loads,
+        credential_material=(),
+        sensitive_output_inspectors=(inspector,),
+    )
+
+    assert result.secret_exposure_detected
+    assert result.failure is not None
+    assert result.failure.kind is ProviderProcessFailureKind.SECRET_EXPOSURE
+    assert secret.decode() not in repr(result)
+
+
+def test_inspector_error_fails_closed_before_timeout_without_retaining_error() -> None:
+    sensitive_error = "synthetic-inspector-error-secret-1234567890"
+
+    class RaisingInspector:
+        def inspect(self, *, stdout: bytes, stderr: bytes) -> SensitiveOutputInspection:
+            del stdout, stderr
+            raise RuntimeError(sensitive_error)
+
+    started_at = time.monotonic()
+    result = run_sanitized_provider_process(
+        arguments=(sys.executable, "-c", "import time; time.sleep(10)"),
+        environment_allowlist={},
+        timeout_seconds=0.05,
+        parse_stdout=json.loads,
+        credential_material=(),
+        sensitive_output_inspectors=(RaisingInspector(),),
+    )
+
+    assert time.monotonic() - started_at < 1.0
+    assert result.secret_exposure_detected
+    assert result.failure is not None
+    assert result.failure.kind is ProviderProcessFailureKind.SECRET_EXPOSURE
+    assert sensitive_error not in repr(result)
+
+
+def test_incomplete_inspection_fails_closed_before_stdout_parser() -> None:
+    parser_ran = False
+
+    class IncompleteInspector:
+        def inspect(self, *, stdout: bytes, stderr: bytes) -> SensitiveOutputInspection:
+            del stdout, stderr
+            return SensitiveOutputInspection(
+                inspection_completed=False,
+                secret_exposure_detected=True,
+            )
+
+    def parser_must_not_run(_: str) -> object:
+        nonlocal parser_ran
+        parser_ran = True
+        raise AssertionError("parser ran after incomplete output inspection")
+
+    result = run_sanitized_provider_process(
+        arguments=(sys.executable, "-c", "print('not-json')"),
+        environment_allowlist={},
+        timeout_seconds=2.0,
+        parse_stdout=parser_must_not_run,
+        credential_material=(),
+        sensitive_output_inspectors=(IncompleteInspector(),),
+    )
+
+    assert result.secret_exposure_detected
+    assert result.failure is not None
+    assert result.failure.kind is ProviderProcessFailureKind.SECRET_EXPOSURE
+    assert not parser_ran
+
+
+def test_safe_container_credential_store_inspector_allows_parsed_success() -> None:
+    inspected: list[tuple[bytes, bytes]] = []
+
+    def record_safe_output(stdout: bytes, stderr: bytes) -> bool:
+        inspected.append((stdout, stderr))
+        return False
+
+    result = run_sanitized_provider_process(
+        arguments=(sys.executable, "-c", "print('{\"safe\": true}')"),
+        environment_allowlist={},
+        timeout_seconds=2.0,
+        parse_stdout=json.loads,
+        credential_material=(),
+        sensitive_output_inspectors=(
+            ContainerCredentialStoreSensitiveOutputInspector(
+                scanner_command=record_safe_output,
+            ),
+        ),
+    )
+
+    assert result.succeeded
+    assert result.parsed_output == {"safe": True}
+    assert inspected == [(b'{"safe": true}\n', b"")]

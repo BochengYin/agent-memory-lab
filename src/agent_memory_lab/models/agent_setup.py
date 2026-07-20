@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import PurePosixPath
 
+from agent_memory_lab.models.hook_dispatch import HookDispatchPolicy, HookEffectPolicy
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     MemoryIntegrationPoint,
@@ -230,6 +231,7 @@ class LocalHookHandler:
     relative_path: PurePosixPath
     content: bytes
     timeout_seconds: int
+    effect_policy: HookEffectPolicy
     execution_policy: HookHandlerExecutionPolicy = field(
         init=False,
         default=HookHandlerExecutionPolicy.LOCAL_ONLY,
@@ -245,6 +247,8 @@ class LocalHookHandler:
             or self.timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be a positive integer")
+        if type(self.effect_policy) is not HookEffectPolicy:
+            raise ValueError("effect_policy must be a HookEffectPolicy")
 
     @property
     def content_sha256(self) -> str:
@@ -324,6 +328,8 @@ class ResolvedAgentHook:
     handler_content_sha256: str
     handler_execution_policy: HookHandlerExecutionPolicy
     timeout_seconds: int
+    dispatch_policy: HookDispatchPolicy
+    relay_command: tuple[str, ...]
 
     def __post_init__(self) -> None:
         validate_stable_identifier("hook_id", self.hook_id)
@@ -345,6 +351,17 @@ class ResolvedAgentHook:
             or self.timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be a positive integer")
+        if type(self.dispatch_policy) is not HookDispatchPolicy:
+            raise ValueError("dispatch_policy must be a HookDispatchPolicy")
+        if (
+            type(self.relay_command) is not tuple
+            or not self.relay_command
+            or any(
+                type(token) is not str or not token or "\x00" in token
+                for token in self.relay_command
+            )
+        ):
+            raise ValueError("relay_command must be a non-empty immutable argv tuple")
 
 
 @dataclass(frozen=True)
@@ -359,6 +376,7 @@ class RenderedAgentHookBundle:
     configuration: bytes
     resolved_hooks: tuple[ResolvedAgentHook, ...]
     handler_files: tuple[DeterministicFile, ...]
+    relay_entrypoint: PurePosixPath
     required_feature_flags: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -381,6 +399,13 @@ class RenderedAgentHookBundle:
             type(handler) is not DeterministicFile for handler in self.handler_files
         ):
             raise ValueError("handler_files must be a tuple of DeterministicFile values")
+        if (
+            type(self.relay_entrypoint) is not PurePosixPath
+            or not self.relay_entrypoint.is_absolute()
+            or self.relay_entrypoint == PurePosixPath("/")
+            or ".." in self.relay_entrypoint.parts
+        ):
+            raise ValueError("relay_entrypoint must be a strict absolute POSIX path")
         handler_paths = tuple(handler.relative_path for handler in self.handler_files)
         if not handler_paths or len(handler_paths) != len(set(handler_paths)):
             raise ValueError("handler_files paths must be non-empty and unique")
@@ -394,6 +419,8 @@ class RenderedAgentHookBundle:
             raise ValueError("rendered hook handler paths must not overlap")
         if any(hook.handler_path not in set(handler_paths) for hook in self.resolved_hooks):
             raise ValueError("every resolved hook must reference one rendered handler file")
+        if any(hook.relay_command[0] != str(self.relay_entrypoint) for hook in self.resolved_hooks):
+            raise ValueError("every resolved hook must use the rendered relay entrypoint")
         handler_hashes = {
             handler.relative_path: hashlib.sha256(handler.content).hexdigest()
             for handler in self.handler_files

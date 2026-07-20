@@ -73,14 +73,37 @@ def interrupt_at_host_deadline(
         del signum, frame
         raise HostDeadlineExpired(f"{phase_label} deadline expired")
 
+    try:
+        delay, interval = signal.getitimer(signal.ITIMER_REAL)
+    except (OSError, ValueError) as error:
+        raise HostDeadlineControlError(
+            f"{phase_label} deadline timer control plane failed"
+        ) from error
+    if delay > 0 or interval > 0:
+        raise HostDeadlineControlError(
+            f"an existing process alarm prevents {phase_label} deadline enforcement"
+        )
+
     handler_installed = False
     timer_armed = False
     try:
         try:
             signal.signal(signal.SIGALRM, raise_deadline)
             handler_installed = True
-            signal.setitimer(signal.ITIMER_REAL, remaining)
+            displaced_timer = signal.setitimer(signal.ITIMER_REAL, remaining)
             timer_armed = True
+            if displaced_timer[0] > 0 or displaced_timer[1] > 0:
+                timer_armed = False
+                handler_installed = False
+                _restore_displaced_deadline_signal(
+                    previous_handler=previous_handler,
+                    previous_mask=previous_mask,
+                    displaced_timer=displaced_timer,
+                    phase_label=phase_label,
+                )
+                raise HostDeadlineControlError(
+                    f"an existing process alarm prevents {phase_label} deadline enforcement"
+                )
         except (OSError, ValueError) as error:
             raise HostDeadlineControlError(
                 f"{phase_label} deadline signal control plane failed"
@@ -95,6 +118,47 @@ def interrupt_at_host_deadline(
                 handler_installed=handler_installed,
                 phase_label=phase_label,
             )
+
+
+def _restore_displaced_deadline_signal(
+    *,
+    previous_handler,
+    previous_mask: set[signal.Signals],
+    displaced_timer: tuple[float, float],
+    phase_label: str,
+) -> None:
+    cleanup_errors: list[BaseException] = []
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+    except BaseException as error:
+        cleanup_errors.append(error)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except BaseException as error:
+        cleanup_errors.append(error)
+    try:
+        signal.signal(signal.SIGALRM, previous_handler)
+    except BaseException as error:
+        cleanup_errors.append(error)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, *displaced_timer)
+    except BaseException as error:
+        cleanup_errors.append(error)
+    try:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+    except BaseException as error:
+        cleanup_errors.append(error)
+    if not cleanup_errors:
+        return
+    control_plane_error = next(
+        (error for error in cleanup_errors if isinstance(error, (OSError, ValueError))),
+        None,
+    )
+    if control_plane_error is not None:
+        raise HostDeadlineControlError(
+            f"{phase_label} displaced deadline signal restoration failed"
+        ) from control_plane_error
+    raise cleanup_errors[0]
 
 
 def _restore_deadline_signal(

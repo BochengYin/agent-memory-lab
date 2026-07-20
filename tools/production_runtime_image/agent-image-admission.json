@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "python_version": "3.11.2",
+  "node": {
+    "executable_path": "/usr/local/bin/node",
+    "version": "v24.15.0"
+  },
+  "cli_versions": [
+    {
+      "cli_id": "claude",
+      "executable_path": "/usr/local/bin/claude",
+      "version": "2.1.185 (Claude Code)"
+    },
+    {
+      "cli_id": "codex",
+      "executable_path": "/usr/local/bin/codex",
+      "version": "codex-cli 0.144.1"
+    }
+  ],
+  "dependency_versions": [],
+  "tools": [
+    {
+      "executable": "aiwiki-toolkit",
+      "container_path": "/opt/agent-memory-lab/raw-tools/aiwiki-toolkit.pyz",
+      "content_sha256": "7478ed7e49a5699e49488c395c638938a3a52a2014e086f693060e2c41627b47",
+      "version": "0.1.40",
+      "source_revision": "b6607b01140b095481a0aeaf733ae8553fea94e9"
+    }
+  ]
+}

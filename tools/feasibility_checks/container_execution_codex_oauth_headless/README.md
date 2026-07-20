@@ -1,4 +1,12 @@
-# Codex OAuth/headless continuation
+# Historical Codex direct-egress continuation
+
+> Historical context only. This pre-D50 smoke is not a current OAuth gate and
+> must not be used to read or stage a host Codex credential. Current Codex
+> evidence is schema v3 and starts only from a pre-enrolled project Keychain
+> `READY` through
+> `container_execution_codex_declared_gateways_refresh/ready_reuse.py`.
+> The separate `project_oauth_enrollment/live_enroll.py` command is the only
+> current path allowed to perform device authorization or show OAuth UI.
 
 This disposable check rebuilds a minimal managed-ChatGPT auth file inside a fresh
 Linux container. It streams only `access_token`, `id_token`, `account_id`, and
@@ -31,15 +39,8 @@ not a general DLP system. Python may create immutable intermediate objects, so
 best-effort wiping of mutable buffers is not a strong process-memory zeroization
 guarantee.
 
-Run only with explicit credential/model authorization:
-
-```bash
-uv run python -m tools.feasibility_checks.container_execution_codex_oauth_headless.check \
-  --credential-source ~/.codex/auth.json
-```
-
-This check intentionally uses direct provider egress. It does **not** prove OAuth
-refresh or the required gateway-only topology. Because the real refresh token is
-excluded, its placeholder cannot refresh, and no forced refresh is requested,
-`refresh_gate` remains `not_exercised_no_forced_refresh` even when both turns
-pass.
+The retired invocation required an explicit host credential-source path; it is
+intentionally not reproduced here. That path reads a host credential source,
+uses direct provider egress, cannot refresh, and does **not** prove the required
+gateway-only topology. Its retained result is historical provenance only; it is
+ineligible for the current runtime lock.

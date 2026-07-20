@@ -31,6 +31,7 @@ from agent_memory_lab.models.agent import (
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
+from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
 
 _TOOL_ITEM_TYPES = frozenset(
     {
@@ -68,8 +69,6 @@ class _ParsedCodexTurn:
 class CodexCodingAgent(CodingAgent):
     """Create one resumable Codex CLI thread per logical CodingTask session."""
 
-    _SETUP_RENDERER = CodexAgentSetupRenderer()
-
     @property
     def capabilities(self) -> frozenset[AgentCapability]:
         # Native hook hash trust is intentionally not admitted until the frozen
@@ -79,13 +78,15 @@ class CodexCodingAgent(CodingAgent):
             AgentCapability.SKILLS,
             AgentCapability.DURABLE_STATE,
         }
+        if self._hook_cadence_effect_evidence is not None:
+            capabilities.add(AgentCapability.HOOKS)
         if self._externally_sandboxed:
             capabilities.add(AgentCapability.TOOLS)
         return frozenset(capabilities)
 
     @property
     def setup_renderer(self) -> CodexAgentSetupRenderer:
-        return self._SETUP_RENDERER
+        return self._setup_renderer
 
     def __init__(
         self,
@@ -93,6 +94,7 @@ class CodexCodingAgent(CodingAgent):
         executable: str = "codex",
         model: str | None = None,
         externally_sandboxed: bool = False,
+        hook_cadence_effect_evidence: HookCadenceEffectEvidence | None = None,
     ) -> None:
         if not executable or "\x00" in executable:
             raise ValueError("executable must be a non-empty process argument")
@@ -103,6 +105,10 @@ class CodexCodingAgent(CodingAgent):
         self._executable = executable
         self._model = model
         self._externally_sandboxed = externally_sandboxed
+        self._setup_renderer = CodexAgentSetupRenderer(
+            cadence_effect_evidence=hook_cadence_effect_evidence
+        )
+        self._hook_cadence_effect_evidence = hook_cadence_effect_evidence
 
     def start_coding_task_session(
         self, request: StartCodingTaskSessionRequest
@@ -217,10 +223,12 @@ class _CodexCodingTaskSession(CodingTaskSession):
         return self._final_summary
 
     def _build_arguments(self, input_text: str) -> tuple[str, ...]:
+        sandbox = "workspace-write" if self._externally_sandboxed else "read-only"
         safety = (
-            ("--dangerously-bypass-approvals-and-sandbox",)
-            if self._externally_sandboxed
-            else ("--ask-for-approval", "never", "--sandbox", "read-only")
+            "--ask-for-approval",
+            "never",
+            "--sandbox",
+            sandbox,
         )
         common = (
             "--json",

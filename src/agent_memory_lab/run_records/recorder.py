@@ -57,8 +57,10 @@ from agent_memory_lab.models.outcomes import (
 )
 from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
+    AgentPhaseClosePartialRecord,
     AttemptRecord,
     BenchmarkRunSummaryCommitment,
+    EmergencyEnvironmentCleanupEvidence,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
     PartialAttemptRecord,
@@ -69,10 +71,19 @@ from agent_memory_lab.models.run_records import (
     RunRecordPayload,
 )
 from agent_memory_lab.run_records.encoding import encode_run_record_envelope
+from agent_memory_lab.run_records.secret_filtering import (
+    ExactValueRunRecordSecretFilter,
+    RunRecordSecretFilter,
+    filter_run_record_envelope,
+)
 from agent_memory_lab.run_records.source_seal import build_run_record_source_seal
 
 
 class RunRecorderError(RuntimeError):
+    pass
+
+
+class RunRecordSecretFilteringError(RunRecorderError):
     pass
 
 
@@ -119,7 +130,9 @@ class CodingTaskPositionJournal:
         self._evaluation_results: list[EvaluationExecutionResult] = []
         self._attempt_records: list[AttemptRecord] = []
         self._partial_attempt_record: PartialAttemptRecord | None = None
+        self._agent_phase_close_partial_record: AgentPhaseClosePartialRecord | None = None
         self._attempt_grant_ids: set[str] = set()
+        self._gateway_identity_id: str | None = None
         self._finalization_evidence: FinalizationEvidence | None = None
         self._memory_observations: list[MemoryObservationEvidence] = []
         self._incidents: list[BenchmarkRunIncident] = []
@@ -136,6 +149,8 @@ class CodingTaskPositionJournal:
         self, event_id: str, failure: TerminalCodingTaskFailure
     ) -> TerminalCodingTaskFailureEvent:
         self._ensure_open()
+        if self._agent_phase_close_partial_record is not None:
+            raise PositionJournalStateError("terminal failure cannot follow a partial Agent close")
         if self._terminal_recorded:
             raise PositionJournalStateError(
                 "terminal failure cannot be appended after raw outcome or RunAbort"
@@ -263,6 +278,12 @@ class CodingTaskPositionJournal:
                 )
         if attempt.phase_evidence.grant_id in self._attempt_grant_ids:
             raise PositionJournalStateError("each Attempt requires a new AttemptGrant")
+        gateway = attempt.phase_evidence.authoritative_gateway_close
+        if gateway is not None:
+            self._validate_gateway_identity(
+                coding_task_id=gateway.coding_task_id,
+                gateway_identity_id=gateway.gateway_identity_id,
+            )
         self._recorder._validate_attempt_identity(attempt)
         lifecycle_evidence = self._recorder._validate_evaluation_lifecycle(
             attempt.evaluation,
@@ -275,6 +296,8 @@ class CodingTaskPositionJournal:
         self._recorder._record_snapshot_id(attempt.evaluation.snapshot.snapshot_id)
         self._attempt_records.append(attempt)
         self._attempt_grant_ids.add(attempt.phase_evidence.grant_id)
+        if gateway is not None:
+            self._gateway_identity_id = gateway.gateway_identity_id
 
     def record_partial_attempt(self, attempt: PartialAttemptRecord) -> None:
         self._ensure_open()
@@ -318,14 +341,92 @@ class CodingTaskPositionJournal:
                 )
         if attempt.phase_evidence.grant_id in self._attempt_grant_ids:
             raise PositionJournalStateError("each Attempt requires a new AttemptGrant")
+        gateway = attempt.phase_evidence.authoritative_gateway_close
+        if gateway is not None:
+            self._validate_gateway_identity(
+                coding_task_id=gateway.coding_task_id,
+                gateway_identity_id=gateway.gateway_identity_id,
+            )
         self._recorder._validate_attempt_identity(attempt)
         self._recorder._append(attempt, task_position=self.task_position)
         self._recorder._record_attempt_identity(attempt)
         self._partial_attempt_record = attempt
         self._attempt_grant_ids.add(attempt.phase_evidence.grant_id)
+        if gateway is not None:
+            self._gateway_identity_id = gateway.gateway_identity_id
+
+    def record_agent_phase_close_partial(
+        self,
+        record: AgentPhaseClosePartialRecord,
+    ) -> None:
+        """Append an unsealed Agent close safe-prefix before its incident."""
+
+        self._ensure_open()
+        self._ensure_accepts_new_work("partial Agent close")
+        if type(record) is not AgentPhaseClosePartialRecord:
+            raise TypeError("record must be AgentPhaseClosePartialRecord")
+        if record.task_position != self.task_position:
+            raise PositionJournalStateError(
+                "AgentPhaseClosePartialRecord position does not match journal"
+            )
+        if self._agent_phase_close_partial_record is not None:
+            raise PositionJournalStateError("position already has an AgentPhaseClosePartialRecord")
+        if self._finalization_evidence is not None or self._cleanup_record is not None:
+            raise PositionJournalStateError(
+                "partial Agent close must precede finalization and cleanup"
+            )
+        if self._incidents:
+            raise PositionJournalStateError(
+                "partial Agent close must be appended before its incident"
+            )
+        prerequisite_phases = tuple(
+            result.snapshot.phase for result in self._evaluation_results[:2]
+        )
+        if prerequisite_phases != (
+            EvaluationPhase.PRE_SETUP,
+            EvaluationPhase.TASK_ENTRY,
+        ):
+            raise PositionJournalStateError(
+                "partial Agent close requires PreSetupEvaluation and TaskEntryEvaluation"
+            )
+        resolution = self._recorder._policy_resolution_record
+        if resolution is None or record.policy_resolution_id != resolution.policy_resolution_id:
+            raise PositionJournalStateError(
+                "partial Agent close policy resolution does not match the run"
+            )
+        if (
+            record.partial_evidence.agent_phase.resolved_timeout_seconds
+            != resolution.policies.attempt_policy.agent_phase_timeout_seconds
+            or record.partial_evidence.resolved_close_timeout_seconds
+            != resolution.policies.phase_deadline_policy.agent_phase_close_timeout_seconds
+        ):
+            raise PositionJournalStateError(
+                "partial Agent close does not match the resolved timeout policy"
+            )
+        if (
+            record.attempt_id in self._recorder._attempt_ids
+            or record.grant_id in self._attempt_grant_ids
+        ):
+            raise PositionJournalStateError(
+                "partial Agent close requires a new Attempt and AttemptGrant"
+            )
+        binding = record.partial_evidence.agent_phase.binding
+        self._validate_gateway_identity(
+            coding_task_id=binding.coding_task_id,
+            gateway_identity_id=binding.gateway_identity_id,
+        )
+        self._recorder._append(record, task_position=self.task_position)
+        self._agent_phase_close_partial_record = record
+        self._recorder._attempt_ids.add(record.attempt_id)
+        self._attempt_grant_ids.add(record.grant_id)
+        self._gateway_identity_id = binding.gateway_identity_id
 
     def record_finalization(self, evidence: FinalizationEvidence) -> None:
         self._ensure_open()
+        if self._agent_phase_close_partial_record is not None:
+            raise PositionJournalStateError(
+                "FinalizationEvidence cannot follow a partial Agent close"
+            )
         if self._cleanup_record is not None:
             raise PositionJournalStateError(
                 "FinalizationEvidence cannot follow MemoryCleanupRecord"
@@ -471,6 +572,10 @@ class CodingTaskPositionJournal:
 
     def record_raw_outcome(self, result: CodingTaskResult) -> None:
         self._ensure_open()
+        if self._agent_phase_close_partial_record is not None:
+            raise PositionJournalStateError(
+                "partial Agent close requires RunAbort, not CodingTaskResult"
+            )
         if result.task_position != self.task_position:
             raise PositionJournalStateError("CodingTaskResult position does not match journal")
         if isinstance(result.outcome, NotReached):
@@ -637,8 +742,29 @@ class CodingTaskPositionJournal:
             )
 
     def _ensure_accepts_new_work(self, action: str) -> None:
+        if self._agent_phase_close_partial_record is not None:
+            raise PositionJournalStateError(f"{action} cannot follow a partial Agent close")
         if self._terminal_failure_events:
             raise PositionJournalStateError(f"{action} cannot follow a terminal failure event")
+
+    def _validate_gateway_identity(
+        self,
+        *,
+        coding_task_id: str,
+        gateway_identity_id: str,
+    ) -> None:
+        setup = self._memory_setup_record
+        if setup is None or coding_task_id != setup.coding_task_id:
+            raise PositionJournalStateError(
+                "gateway evidence coding task id does not match memory setup"
+            )
+        if (
+            self._gateway_identity_id is not None
+            and gateway_identity_id != self._gateway_identity_id
+        ):
+            raise PositionJournalStateError(
+                "Attempts in one CodingTask must preserve gateway identity"
+            )
 
     def _validate_exhausted_failure(self, failure: Exhausted) -> None:
         resolution = self._recorder._policy_resolution_record
@@ -693,7 +819,11 @@ class CodingTaskPositionJournal:
 
 
 class RunRecorder:
-    """Own sequence allocation and fsync every immutable record envelope."""
+    """Own sequence allocation and fsync every immutable record envelope.
+
+    Credential-bearing composition must inject a secret filter backed by the materialized
+    secret source.  The default empty exact-value filter is only for credential-free runs.
+    """
 
     def __init__(
         self,
@@ -701,6 +831,7 @@ class RunRecorder:
         *,
         clock: Callable[[], datetime] | None = None,
         record_id_factory: Callable[[], str] | None = None,
+        secret_filter: RunRecordSecretFilter | None = None,
     ) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
@@ -718,6 +849,9 @@ class RunRecorder:
         self._persistence_failed = False
         self._clock = clock or (lambda: datetime.now(UTC))
         self._record_id_factory = record_id_factory or (lambda: str(uuid.uuid4()))
+        self._secret_filter = (
+            secret_filter if secret_filter is not None else ExactValueRunRecordSecretFilter(())
+        )
         self._lock = threading.Lock()
         self._envelopes: list[RunRecordEnvelope] = []
         self._journals: dict[int, CodingTaskPositionJournal] = {}
@@ -729,6 +863,7 @@ class RunRecorder:
         self._summary_commitment: BenchmarkRunSummaryCommitment | None = None
         self._scenario_regression_ledger: ScenarioRegressionLedger | None = None
         self._policy_resolution_record: PolicyResolutionRecord | None = None
+        self._emergency_environment_cleanup: EmergencyEnvironmentCleanupEvidence | None = None
         self._lifecycle_evidence: dict[str, LifecyclePhaseEvidence] = {}
         self._lifecycle_phase_instance_ids: set[str] = set()
         self._consumed_lifecycle_evidence_ids: set[str] = set()
@@ -742,10 +877,20 @@ class RunRecorder:
 
     @property
     def reached_positions(self) -> tuple[int, ...]:
-        return tuple(sorted(self._journals))
+        return tuple(
+            envelope.payload.task_position
+            for envelope in self._envelopes
+            if isinstance(envelope.payload, PositionReached)
+        )
 
     def position_reached(self, task_position: int) -> bool:
-        return task_position in self._journals
+        return task_position in self.reached_positions
+
+    @property
+    def persistence_intact(self) -> bool:
+        """Whether durable appends still have a trustworthy in-memory classification."""
+
+        return not self._persistence_failed
 
     def open_position(self, task_position: int) -> CodingTaskPositionJournal:
         if (
@@ -781,12 +926,33 @@ class RunRecorder:
         return journal
 
     def record_policy_resolution(self, record: PolicyResolutionRecord) -> None:
-        if self._journals:
+        if self.reached_positions:
             raise PositionJournalStateError("PolicyResolutionRecord cannot follow PositionReached")
         if self._policy_resolution_record is not None:
             raise RunRecorderError("PolicyResolutionRecord is already recorded")
         self._append(record, task_position=None)
         self._policy_resolution_record = record
+
+    def record_emergency_environment_cleanup(
+        self,
+        evidence: EmergencyEnvironmentCleanupEvidence,
+    ) -> None:
+        """Fsync secret-free emergency close evidence before formal continuation."""
+
+        if type(evidence) is not EmergencyEnvironmentCleanupEvidence:
+            raise TypeError("evidence must be EmergencyEnvironmentCleanupEvidence")
+        if self._emergency_environment_cleanup is not None:
+            raise RunRecorderError("emergency environment cleanup is already recorded")
+        if self._disposition is not None or self._memory_audit_verdict is not None:
+            raise PositionJournalStateError(
+                "emergency environment cleanup must precede disposition and audit"
+            )
+        if evidence.batch_continuation_safe and self.reached_positions:
+            raise PositionJournalStateError(
+                "batch continuation cannot be safe after a reached-position failure"
+            )
+        self._append(evidence, task_position=None)
+        self._emergency_environment_cleanup = evidence
 
     def _validate_attempt_policy(self, attempt: AttemptRecord | PartialAttemptRecord) -> None:
         resolution = self._policy_resolution_record
@@ -1047,22 +1213,27 @@ class RunRecorder:
     def _validate_unreached_abort_target(self, abort: RunAbort) -> None:
         if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
             raise RunRecorderError("run already has BenchmarkRunOutcome or RunAbort")
-        if abort.target_task_position is None and self._journals:
+        reached_positions = self.reached_positions
+        if reached_positions != tuple(self._journals):
+            raise PositionJournalStateError(
+                "durable PositionReached evidence has no usable position journal"
+            )
+        if abort.target_task_position is None and reached_positions:
             raise PositionJournalStateError(
                 "a RunAbort after PositionReached must target the reached position "
                 "and be recorded in its journal"
             )
         if abort.target_task_position is not None:
-            expected_position = len(self._journals) + 1
+            expected_position = len(reached_positions) + 1
             if abort.target_task_position != expected_position:
                 raise PositionJournalStateError(
                     "an unreached RunAbort must target the next position " f"{expected_position}"
                 )
-            if self._journals and not self._journals[expected_position - 1].sealed:
+            if reached_positions and not self._journals[expected_position - 1].sealed:
                 raise PositionJournalStateError(
                     "an unreached RunAbort requires the previous position to be sealed"
                 )
-            if self._journals:
+            if reached_positions:
                 previous = self._journals[expected_position - 1]
                 if previous._raw_coding_task_result is None or not isinstance(
                     previous._raw_coding_task_result.outcome, Completed
@@ -1292,7 +1463,7 @@ class RunRecorder:
     ) -> None:
         if self._persistence_failed:
             raise RunRecorderError("record persistence failed; recorder rejects every later append")
-        envelope = RunRecordEnvelope(
+        candidate_envelope = RunRecordEnvelope(
             schema_version=1,
             record_id=self._record_id_factory(),
             sequence_number=len(self._envelopes) + 1,
@@ -1300,6 +1471,16 @@ class RunRecorder:
             task_position=task_position,
             payload=payload,
         )
+        envelope: RunRecordEnvelope | None = None
+        try:
+            envelope = filter_run_record_envelope(candidate_envelope, self._secret_filter)
+        except Exception:
+            self._reject_future_persistence_locked()
+        except BaseException:
+            self._reject_future_persistence_locked()
+            raise
+        if envelope is None:
+            raise RunRecordSecretFilteringError("run record secret inspection failed")
         encoded_envelope = encode_run_record_envelope(envelope)
         try:
             _require_record_file_seal(
@@ -1320,13 +1501,16 @@ class RunRecorder:
             if self._record_file_name_needs_fsync:
                 _fsync_directory(self._record_file.parent)
                 self._record_file_name_needs_fsync = False
+            self._envelopes.append(envelope)
         except BaseException:
-            self._persistence_failed = True
-            if self._record_file_finalizer.alive:
-                with suppress(OSError):
-                    self._record_file_finalizer()
+            self._reject_future_persistence_locked()
             raise
-        self._envelopes.append(envelope)
+
+    def _reject_future_persistence_locked(self) -> None:
+        self._persistence_failed = True
+        if self._record_file_finalizer.alive:
+            with suppress(OSError):
+                self._record_file_finalizer()
 
 
 def _open_sealed_record_file(path: Path) -> tuple[int, _RecordFileSeal, bool]:

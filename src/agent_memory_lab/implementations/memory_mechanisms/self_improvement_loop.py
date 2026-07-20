@@ -20,6 +20,7 @@ from agent_memory_lab.models.agent_setup import (
     SkillBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.hook_dispatch import HookEffectPolicy
 from agent_memory_lab.models.memory import (
     DeterministicFile,
     DeterministicFileInitializer,
@@ -196,6 +197,7 @@ def _build_hooks(
                 relative_path=PurePosixPath("self-improvement-loop-hooks/pre-flight.sh"),
                 content=files_by_path[PurePosixPath("pre-flight-check/scripts/pre-flight.sh")],
                 timeout_seconds=5,
+                effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
             ),
         ),
         AgentHook(
@@ -205,6 +207,7 @@ def _build_hooks(
                 relative_path=PurePosixPath("self-improvement-loop-hooks/activator.sh"),
                 content=files_by_path[PurePosixPath("self-improvement/scripts/activator.sh")],
                 timeout_seconds=5,
+                effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
             ),
         ),
         AgentHook(
@@ -215,6 +218,7 @@ def _build_hooks(
                 relative_path=PurePosixPath("self-improvement-loop-hooks/error-detector.sh"),
                 content=files_by_path[PurePosixPath("self-improvement/scripts/error-detector.sh")],
                 timeout_seconds=5,
+                effect_policy=HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
             ),
         ),
     )

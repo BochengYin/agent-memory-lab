@@ -6,8 +6,12 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from math import isfinite
 from typing import TypeAlias, get_args
 
+from agent_memory_lab.model_gateway.attempt_grant import (
+    AgentPhaseClosePartialEvidence,
+)
 from agent_memory_lab.models.agent import (
     AgentPhaseResult,
     AgentPhaseTerminationReason,
@@ -24,6 +28,7 @@ from agent_memory_lab.models.evaluation import (
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
+    AttemptGrantState,
     FinalizationEvidence,
 )
 from agent_memory_lab.models.feedback import PublicFeedback
@@ -32,6 +37,7 @@ from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     MemoryCleanupRecord,
+    validate_stable_identifier,
 )
 from agent_memory_lab.models.memory_observation import MemoryObservationEvidence
 from agent_memory_lab.models.outcomes import (
@@ -92,6 +98,181 @@ class EnvironmentResourceDisposition(str, Enum):
     NOT_CREATED = "not_created"
     DESTROYED = "destroyed"
     DESTRUCTION_UNPROVEN = "destruction_unproven"
+
+
+class AgentPhaseCloseFailureKind(str, Enum):
+    DEADLINE_EXCEEDED = "deadline_exceeded"
+    OPERATION_FAILED = "operation_failed"
+
+
+@dataclass(frozen=True)
+class AgentPhaseClosePartialRecord:
+    """Persist one validated close safe-prefix without claiming a terminal seal."""
+
+    task_position: int
+    policy_resolution_id: str
+    failure_kind: AgentPhaseCloseFailureKind
+    partial_evidence: AgentPhaseClosePartialEvidence
+    evidence_segment_sealed: bool = False
+    grant_revoked: bool = False
+    raw_provider_data_persisted: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.task_position, bool)
+            or not isinstance(self.task_position, int)
+            or self.task_position <= 0
+        ):
+            raise ValueError("task_position must be a positive integer")
+        if type(self.policy_resolution_id) is not str or not self.policy_resolution_id:
+            raise ValueError("policy_resolution_id must be a non-empty string")
+        if type(self.failure_kind) is not AgentPhaseCloseFailureKind:
+            raise ValueError("failure_kind must be an AgentPhaseCloseFailureKind")
+        if type(self.partial_evidence) is not AgentPhaseClosePartialEvidence:
+            raise ValueError("partial_evidence must be AgentPhaseClosePartialEvidence")
+        if self.partial_evidence.grant_state is not AttemptGrantState.REVOKING:
+            raise ValueError("partial close record must retain REVOKING state")
+        if self.failure_kind is AgentPhaseCloseFailureKind.DEADLINE_EXCEEDED:
+            if (
+                self.partial_evidence.close_ended_monotonic
+                < self.partial_evidence.close_deadline_monotonic
+            ):
+                raise ValueError("deadline failure must reach the close deadline")
+        elif (
+            self.partial_evidence.close_ended_monotonic
+            >= self.partial_evidence.close_deadline_monotonic
+        ):
+            raise ValueError("operation failure must precede the close deadline")
+        if (
+            self.evidence_segment_sealed is not False
+            or self.grant_revoked is not False
+            or self.raw_provider_data_persisted is not False
+        ):
+            raise ValueError("partial close records cannot claim terminal or raw evidence")
+
+    @property
+    def attempt_id(self) -> str:
+        return self.partial_evidence.agent_phase.attempt_id
+
+    @property
+    def grant_id(self) -> str:
+        return self.partial_evidence.agent_phase.grant_id
+
+    @property
+    def grant_state(self) -> AttemptGrantState:
+        return self.partial_evidence.grant_state
+
+    @property
+    def completed_safe_prefix(self) -> tuple[str, ...]:
+        return self.partial_evidence.operations
+
+    @property
+    def failed_operation(self) -> str:
+        return self.partial_evidence.failed_operation
+
+
+class EmergencyEnvironmentCleanupFailureKind(str, Enum):
+    EVIDENCE_UNPROVEN = "evidence_unproven"
+    OUTPUT_LIMIT_EXCEEDED = "output_limit_exceeded"
+    TIMEOUT_EXPIRED = "timeout_expired"
+    NON_ZERO_EXIT = "non_zero_exit"
+    INVALID_ABSENCE_PROOF = "invalid_absence_proof"
+    ENVIRONMENT_CLOSE_DEADLINE_EXPIRED = "environment_close_deadline_expired"
+    CLEANUP_CONTROL_ERROR = "cleanup_control_error"
+
+
+@dataclass(frozen=True)
+class EmergencyEnvironmentCleanupAttemptEvidence:
+    """Secret-free lifecycle evidence for one fixed emergency cleanup driver."""
+
+    cleanup_id: str
+    resource_absent: bool
+    termination_requested: bool
+    process_reaped: bool
+    streams_drained: bool
+    process_group_quiescent: bool
+    failure_kind: EmergencyEnvironmentCleanupFailureKind | None
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("cleanup_id", self.cleanup_id)
+        for name in (
+            "resource_absent",
+            "termination_requested",
+            "process_reaped",
+            "streams_drained",
+            "process_group_quiescent",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a bool")
+        if self.failure_kind is not None and type(self.failure_kind) is not (
+            EmergencyEnvironmentCleanupFailureKind
+        ):
+            raise ValueError("failure_kind must be an allowlisted cleanup failure or None")
+        if self.resource_absent != (self.failure_kind is None):
+            raise ValueError("resource absence and cleanup failure must be exact complements")
+        if self.resource_absent and (
+            not self.process_reaped or not self.streams_drained or not self.process_group_quiescent
+        ):
+            raise ValueError("resource absence requires complete process lifecycle evidence")
+
+
+@dataclass(frozen=True)
+class EmergencyEnvironmentCleanupEvidence:
+    """Durable run-level evidence from the independent emergency close clock."""
+
+    evidence_id: str
+    resolved_timeout_seconds: int
+    started_monotonic: float
+    deadline_monotonic: float
+    ended_monotonic: float
+    registered_cleanup_ids: tuple[str, ...]
+    attempts: tuple[EmergencyEnvironmentCleanupAttemptEvidence, ...]
+    clock_integrity: bool
+    resource_cleanup_safe: bool
+    batch_continuation_safe: bool
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("evidence_id", self.evidence_id)
+        if type(self.resolved_timeout_seconds) is not int or self.resolved_timeout_seconds <= 0:
+            raise ValueError("resolved_timeout_seconds must be a positive int")
+        for name in ("started_monotonic", "deadline_monotonic", "ended_monotonic"):
+            value = getattr(self, name)
+            if type(value) not in {int, float} or not isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
+        if self.deadline_monotonic != self.started_monotonic + self.resolved_timeout_seconds:
+            raise ValueError("cleanup deadline must derive from its resolved timeout")
+        if self.ended_monotonic < self.started_monotonic:
+            raise ValueError("cleanup cannot end before it starts")
+        if type(self.registered_cleanup_ids) is not tuple:
+            raise ValueError("registered_cleanup_ids must be a tuple")
+        for cleanup_id in self.registered_cleanup_ids:
+            validate_stable_identifier("registered cleanup id", cleanup_id)
+        if len(set(self.registered_cleanup_ids)) != len(self.registered_cleanup_ids):
+            raise ValueError("registered cleanup ids must be unique")
+        if type(self.attempts) is not tuple or any(
+            type(attempt) is not EmergencyEnvironmentCleanupAttemptEvidence
+            for attempt in self.attempts
+        ):
+            raise ValueError("attempts must be emergency cleanup attempt evidence")
+        if tuple(attempt.cleanup_id for attempt in self.attempts) != tuple(
+            reversed(self.registered_cleanup_ids)
+        ):
+            raise ValueError("cleanup attempts must exactly cover registered ids in LIFO order")
+        if type(self.clock_integrity) is not bool:
+            raise ValueError("clock_integrity must be a bool")
+        expected_resource_safety = (
+            self.clock_integrity
+            and self.ended_monotonic < self.deadline_monotonic
+            and all(attempt.resource_absent for attempt in self.attempts)
+        )
+        if type(self.resource_cleanup_safe) is not bool or (
+            self.resource_cleanup_safe is not expected_resource_safety
+        ):
+            raise ValueError("resource_cleanup_safe must equal exact cleanup evidence")
+        if type(self.batch_continuation_safe) is not bool:
+            raise ValueError("batch_continuation_safe must be a bool")
+        if self.batch_continuation_safe and not self.resource_cleanup_safe:
+            raise ValueError("batch continuation requires safe resource cleanup")
 
 
 @dataclass(frozen=True)
@@ -311,6 +492,7 @@ RunRecordPayload: TypeAlias = (
     PolicyResolutionRecord
     | PositionReached
     | PositionSealed
+    | AgentPhaseClosePartialRecord
     | CodingTaskResult
     | RunAbort
     | TerminalCodingTaskFailureEvent
@@ -326,6 +508,7 @@ RunRecordPayload: TypeAlias = (
     | MemoryCleanupRecord
     | MemoryObservationEvidence
     | LifecyclePhaseEvidence
+    | EmergencyEnvironmentCleanupEvidence
     | EnvironmentCloseEvidence
     | CompletedBenchmarkRun
     | FailedAt

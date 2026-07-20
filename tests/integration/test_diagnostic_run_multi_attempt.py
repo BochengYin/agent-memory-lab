@@ -152,6 +152,7 @@ from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
     EnvironmentCloseEvidence,
+    EnvironmentResourceDisposition,
     PartialAttemptRecord,
     PolicyResolutionRecord,
     PositionReached,
@@ -2430,7 +2431,13 @@ class GuardDivergenceThenFinalizationDeadlineEnvironment(AttemptGuardDivergenceE
 
 
 class CloseFailingTaskEnvironment(FakeCodingTaskEnvironment):
+    def __init__(self, *, evidence_integrity: bool = True) -> None:
+        super().__init__()
+        self.evidence_integrity = evidence_integrity
+        self.close_count = 0
+
     def close(self) -> EnvironmentCloseResult:
+        self.close_count += 1
         self.closed = True
         assert self.open_request is not None
         phase_instance_id = f"task-{self.open_request.task_position}:environment-close-failure"
@@ -2446,6 +2453,7 @@ class CloseFailingTaskEnvironment(FakeCodingTaskEnvironment):
         )
         raise ExecutionEnvironmentError(
             "synthetic close control failure",
+            evidence_integrity=self.evidence_integrity,
             lifecycle_evidence=(evidence,),
         )
 
@@ -2458,7 +2466,7 @@ class GuardDivergenceThenCloseFailureEnvironment(AttemptGuardDivergenceEnvironme
                 actor=IncidentActor.CANDIDATE,
             )
         )
-        self.task_environment = CloseFailingTaskEnvironment()
+        self.task_environment = CloseFailingTaskEnvironment(evidence_integrity=False)
 
 
 def test_finalization_infrastructure_failure_cannot_erase_sealed_exhaustion(
@@ -2662,6 +2670,51 @@ def test_finalization_deadline_is_a_scored_mechanism_failure_after_first_green(
     assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
 
 
+def test_mechanism_cleanup_failure_after_first_green_preserves_first_green(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def refuse_workspace_cleanup(self, cleanup, context):
+        del self, cleanup, context
+        raise MemoryContributionRemovalError(
+            "synthetic mechanism cleanup refusal",
+            attribution=MemoryCleanupAttribution.MECHANISM,
+        )
+
+    monkeypatch.setattr(WorkspaceOverlayApplier, "remove", refuse_workspace_cleanup)
+
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "first-green-then-mechanism-cleanup-failure",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            SyntheticSetupMechanism(),
+            SequencedEvaluationEnvironment(passing_attempt=1),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
+        )
+    )
+
+    cleanup = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, MemoryCleanupRecord)
+    )
+    assert result.raw_coding_task_result.first_green_attempt == 1
+    assert isinstance(result.raw_coding_task_result.outcome, MechanismFailed)
+    assert result.raw_coding_task_result.outcome.phase is MechanismFailurePhase.CLEANUP
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.attribution is MemoryCleanupAttribution.MECHANISM
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+
+
 @pytest.mark.parametrize(
     "evidence_mode",
     ["missing", "wrong-actor", "wrong-termination", "multiple"],
@@ -2794,40 +2847,51 @@ def test_protocol_failure_precedes_later_finalization_deadline(
     assert result.disposition is BenchmarkRunDisposition.SCORED
 
 
-def test_secondary_infrastructure_failure_excludes_when_scored_evidence_is_lost(
+def test_finalization_infrastructure_uncertainty_cannot_erase_sealed_exhaustion(
     tmp_path: Path,
 ) -> None:
     scenario, policies = diagnostic_inputs(max_attempts=1)
     recorder = RunRecorder(tmp_path / "run-records")
 
-    with pytest.raises(DiagnosticRunError, match="finalization control failure"):
-        execute_diagnostic_run(
-            DiagnosticRunRequest(
-                "exhausted-evidence-lost",
-                scenario,
-                1,
-                tmp_path / "work",
-                policies,
-                RecordingAgent(),
-                CountingMemoryMechanism(),
-                FinalizationFailingEnvironment(evidence_integrity=False),
-                SanitizedFailureFeedbackProjector(),
-                recorder,
-            )
+    result = execute_diagnostic_run(
+        DiagnosticRunRequest(
+            "exhausted-finalization-uncertain",
+            scenario,
+            1,
+            tmp_path / "work",
+            policies,
+            RecordingAgent(),
+            CountingMemoryMechanism(),
+            FinalizationFailingEnvironment(evidence_integrity=False),
+            SanitizedFailureFeedbackProjector(),
+            recorder,
         )
-
-    assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
-    assert not any(
-        isinstance(envelope.payload, CodingTaskResult) for envelope in recorder.envelopes
     )
-    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+    task_result = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, CodingTaskResult)
+    )
+    incident = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, BenchmarkRunIncident)
+        and envelope.payload.kind is IncidentKind.INFRASTRUCTURE
+    )
+    assert isinstance(task_result.outcome, Exhausted)
+    assert incident.evidence_integrity is False
+    assert result.raw_coding_task_result == task_result
+    assert result.disposition is BenchmarkRunDisposition.SCORED
+    assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
 
 
-def test_close_infrastructure_failure_cannot_erase_sealed_protocol_failure(
+def test_unproven_close_cannot_erase_sealed_protocol_failure(
     tmp_path: Path,
 ) -> None:
     scenario, policies = diagnostic_inputs(max_attempts=1)
     recorder = RunRecorder(tmp_path / "run-records")
+    environment = GuardDivergenceThenCloseFailureEnvironment()
 
     result = execute_diagnostic_run(
         DiagnosticRunRequest(
@@ -2838,7 +2902,7 @@ def test_close_infrastructure_failure_cannot_erase_sealed_protocol_failure(
             policies,
             RecordingAgent(),
             CountingMemoryMechanism(),
-            GuardDivergenceThenCloseFailureEnvironment(),
+            environment,
             SanitizedFailureFeedbackProjector(),
             recorder,
         )
@@ -2854,13 +2918,44 @@ def test_close_infrastructure_failure_cannot_erase_sealed_protocol_failure(
         for envelope in recorder.envelopes
         if isinstance(envelope.payload, BenchmarkRunIncident)
     ]
+    close_evidence = next(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, EnvironmentCloseEvidence)
+    )
     assert isinstance(task_result.outcome, ProtocolFailed)
     assert task_result.outcome.actor is IncidentActor.CANDIDATE
     assert [incident.kind for incident in incidents] == [
         IncidentKind.PROTOCOL,
         IncidentKind.INFRASTRUCTURE,
     ]
-    assert all(incident.evidence_integrity for incident in incidents)
+    assert [incident.evidence_integrity for incident in incidents] == [True, False]
+    assert close_evidence.evidence_integrity is False
+    assert (
+        close_evidence.resource_disposition is EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+    )
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    terminal_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, TerminalCodingTaskFailureEvent)
+    )
+    close_index = payloads.index(close_evidence)
+    secondary_incident_index = payloads.index(incidents[-1])
+    result_index = payloads.index(task_result)
+    seal_index = next(
+        index for index, payload in enumerate(payloads) if isinstance(payload, PositionSealed)
+    )
+    assert terminal_index < close_index < secondary_incident_index < result_index < seal_index
+    assert environment.task_environment.close_count == 1
+    assert (
+        sum(
+            isinstance(payload, BenchmarkRunIncident)
+            and payload.kind is IncidentKind.INFRASTRUCTURE
+            for payload in payloads
+        )
+        == 1
+    )
     assert not any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
     assert result.raw_coding_task_result == task_result
     assert result.disposition is BenchmarkRunDisposition.SCORED

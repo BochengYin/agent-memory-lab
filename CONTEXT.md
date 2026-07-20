@@ -81,6 +81,30 @@ _Avoid_: Independent agent invocation, new session, retry process
 The problem-solving role filled by Claude Code or Codex in formal runs.
 _Avoid_: Model, runner
 
+**ProjectOAuthEnrollment**:
+The explicit operator command that may perform one official provider login outside a BenchmarkRun
+and persist a reusable project-owned macOS Keychain item only after disposable credential-container
+destruction and bootstrap close are proven. An existing `READY` item is reused without UI. Codex
+keeps provider RPC and raw streams inside the disposable container; its dedicated fixed enrollment
+envelope registers canonical `loginId` and `userCode` together before presenting the user code.
+Container removal and bootstrap close share one absolute cleanup deadline, and a failed close is
+not retried.
+_Avoid_: Per-CodingTask login, implicit enrollment, ambient host credential import
+
+**ProjectOAuthCodingTaskCredentials**:
+The READY-only lease that materializes the enrolled source into one CodingTask's private Linux
+tmpfs credential store, commits initial and per-Attempt rotation writebacks, and returns the source
+to `READY` only after store destruction is proven. It exposes no login, browser handoff, or device
+authorization capability. Claude's reusable materialization subprocess keeps ordinary CLI config
+under `/home/agent/.claude` while the only secure-storage target remains
+`/credential-store/.claude/.credentials.json`; Codex keeps its independent `.codex` store.
+Claude initial-generation failures may attach the separately pinned, failure-only
+materialization diagnostic only after the OAuth bootstrap grant has entered revocation,
+all provider processes are quiescent, and the grant is closed. That diagnostic contains
+only a closed phase, bounded request counts, and fixed credential-state booleans; it never
+contains token/scope values, provider output, or raw exceptions.
+_Avoid_: ProjectOAuthEnrollment, shared credential mount, interactive task authentication
+
 **ReferenceSolutionAgent**:
 A diagnostic CodingAgent that applies a known-correct solution to validate a RepositoryScenario
 and the harness; it is excluded from formal agent and memory comparisons.

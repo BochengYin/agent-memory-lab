@@ -6,7 +6,10 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from agent_memory_lab.models.tool_mediator import AuthoritativeToolDescriptor
 
 from agent_memory_lab.models.agent import AgentCapability
 from agent_memory_lab.models.immutability import is_deeply_immutable
@@ -72,6 +75,21 @@ def validate_stable_identifier(name: str, value: object) -> None:
             f"{name} must be a stable identifier containing only letters, digits, '.', '_', "
             "':', '@', or '-'"
         )
+
+
+def _validate_optional_authoritative_tool_descriptor(
+    integration_point: MemoryIntegrationPoint,
+    descriptor: AuthoritativeToolDescriptor | None,
+) -> None:
+    from agent_memory_lab.models.tool_mediator import AuthoritativeToolDescriptor
+
+    if integration_point is MemoryIntegrationPoint.AGENT_TOOLS:
+        if type(descriptor) is not AuthoritativeToolDescriptor:
+            raise ValueError(
+                "agent tool setup entries require an AuthoritativeToolDescriptor"
+            )
+    elif descriptor is not None:
+        raise ValueError("only agent tool setup entries may carry an AuthoritativeToolDescriptor")
 
 
 def validate_strict_relative_path(name: str, value: object) -> None:
@@ -528,6 +546,7 @@ class PreparedContributionRecordEntry:
     integration_point: MemoryIntegrationPoint
     owner: str
     cleanup_descriptor: ContributionCleanupDescriptor
+    authoritative_tool_descriptor: AuthoritativeToolDescriptor | None = None
 
     def __post_init__(self) -> None:
         for name in ("contribution_id", "owner"):
@@ -543,6 +562,15 @@ class PreparedContributionRecordEntry:
             raise ValueError("cleanup descriptor integration point must match prepared entry")
         if self.cleanup_descriptor.owner != self.owner:
             raise ValueError("cleanup descriptor owner must match prepared entry")
+        _validate_optional_authoritative_tool_descriptor(
+            self.integration_point,
+            self.authoritative_tool_descriptor,
+        )
+        if (
+            self.authoritative_tool_descriptor is not None
+            and self.authoritative_tool_descriptor.contribution_id != self.contribution_id
+        ):
+            raise ValueError("authoritative tool descriptor contribution_id must match entry")
 
 
 @dataclass(frozen=True)
@@ -554,6 +582,7 @@ class ContributionSetupRecordEntry:
     prepared_sequence_number: int
     applied_sequence_number: int | None
     applied_content_sha256: str | None
+    authoritative_tool_descriptor: AuthoritativeToolDescriptor | None = None
 
     def __post_init__(self) -> None:
         for name in ("contribution_id", "owner"):
@@ -586,6 +615,15 @@ class ContributionSetupRecordEntry:
         validate_optional_sha256("applied_content_sha256", self.applied_content_sha256)
         if self.applied_sequence_number is None and self.applied_content_sha256 is not None:
             raise ValueError("an unapplied contribution cannot claim applied content")
+        _validate_optional_authoritative_tool_descriptor(
+            self.integration_point,
+            self.authoritative_tool_descriptor,
+        )
+        if (
+            self.authoritative_tool_descriptor is not None
+            and self.authoritative_tool_descriptor.contribution_id != self.contribution_id
+        ):
+            raise ValueError("authoritative tool descriptor contribution_id must match entry")
 
 
 @dataclass(frozen=True)

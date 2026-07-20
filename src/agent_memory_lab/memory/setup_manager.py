@@ -662,6 +662,13 @@ class MemorySetupManager:
             raise MemorySetupManagerError(
                 "prepared cleanup integration point differs from applier registration"
             )
+        if (
+            applier.integration_point is MemoryIntegrationPoint.AGENT_TOOLS
+            and prepared.authoritative_tool_descriptor is None
+        ):
+            raise MemorySetupManagerError(
+                "agent tool contributions require an authoritative mediator descriptor"
+            )
 
     @staticmethod
     def _validate_applied_result(

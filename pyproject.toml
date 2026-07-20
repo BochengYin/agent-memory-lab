@@ -20,6 +20,8 @@ dev = ["pytest>=8.4"]
 where = ["src"]
 
 [tool.setuptools.package-data]
+"agent_memory_lab.cli" = ["*.runtime-lock.json"]
+"agent_memory_lab.execution" = ["seccomp_profiles/*.json"]
 "agent_memory_lab.implementations.memory_mechanisms.pinned_assets.ai_wiki_b6607b0" = [
     "LICENSE",
     "manifest.json",
@@ -62,6 +64,9 @@ ignore = ["UP042"]
 # the resource context whose __exit__ behavior is under test.
 "tests/feasibility/test_credential_sandbox.py" = ["SIM117"]
 "tests/unit/test_docker_agent_phase_control_plane.py" = ["SIM117"]
+# This runtime source is byte-pinned into the reproducible production image. The
+# lookup intentionally validates membership without exposing the private descriptor.
+"tools/production_runtime_image/runtime/hook_dispatch_mediator_server.py" = ["F841"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
@@ -69,8 +74,11 @@ combine-as-imports = true
 [tool.black]
 line-length = 100
 target-version = ["py311"]
+# Exact bytes are production-image pinned and formatted only through explicit rebuild.
 extend-exclude = '''
 /src/agent_memory_lab/implementations/memory_mechanisms/pinned_assets/
+|^/src/agent_memory_lab/(?:__init__\.py|authentication/(?:__init__|models|official_oauth)\.py|execution/(?:__init__|bounded_subprocess|hook_dispatch_evidence|hook_dispatch_relay|host_deadline|tool_mediator)\.py|models/(?:__init__|agent|agent_setup|execution|feedback|hook_dispatch|immutability|memory|policies|tool_mediator)\.py)$
+|^/tools/production_runtime_image/runtime/(?:aiwiki_toolkit_client|aiwiki_toolkit_mediator_server|hook_dispatch_client|hook_dispatch_mediator_server)\.py$
 '''
 
 [tool.isort]

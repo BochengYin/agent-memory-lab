@@ -15,6 +15,11 @@ from enum import Enum
 from typing import BinaryIO, Generic, TypeVar
 
 from tools.feasibility_checks._support.credential_sandbox import CredentialMaterial
+from tools.feasibility_checks._support.sensitive_output_inspector import (
+    CredentialMaterialSensitiveOutputInspector,
+    SensitiveOutputInspection,
+    SensitiveOutputInspector,
+)
 
 ParsedOutput = TypeVar("ParsedOutput")
 
@@ -34,6 +39,7 @@ class ProviderProcessFailureKind(str, Enum):
     OUTPUT_LIMIT_EXCEEDED = "output_limit_exceeded"
     STDIN_WRITE_FAILED = "stdin_write_failed"
     PROCESS_DRAIN_FAILED = "process_drain_failed"
+    PRE_TERMINATION_BARRIER_FAILED = "pre_termination_barrier_failed"
 
 
 @dataclass(frozen=True)
@@ -63,42 +69,49 @@ class SanitizedProviderProcessResult(Generic[ParsedOutput]):
         )
 
 
-def _captured_bytes(value: bytes | str | None) -> bytes:
-    if isinstance(value, bytes):
-        return value
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    return b""
-
-
-def _contains_sensitive_value(
+def _sensitive_output_requires_fail_closed(
     materials: tuple[CredentialMaterial, ...],
-    stdout: bytes | str | None,
-    stderr: bytes | str | None,
+    inspectors: tuple[SensitiveOutputInspector, ...],
+    stdout: bytes,
+    stderr: bytes,
 ) -> bool:
-    captured_stdout = _captured_bytes(stdout)
-    captured_stderr = _captured_bytes(stderr)
-    return any(
-        material.contains_sensitive_value(captured_stdout)
-        or material.contains_sensitive_value(captured_stderr)
-        for material in materials
-    )
+    try:
+        all_inspectors = (
+            tuple(CredentialMaterialSensitiveOutputInspector(material) for material in materials)
+            + inspectors
+        )
+    except BaseException:
+        return True
+
+    for inspector in all_inspectors:
+        try:
+            inspection = inspector.inspect(stdout=stdout, stderr=stderr)
+        except BaseException:
+            return True
+        if type(inspection) is not SensitiveOutputInspection:
+            return True
+        if not inspection.inspection_completed or inspection.secret_exposure_detected:
+            return True
+    return False
 
 
 class _BoundedOutputCapture:
-    """Capture each provider stream without allowing one to starve the other."""
+    """Capture both provider streams under one aggregate retained-byte quota."""
 
-    def __init__(self, maximum_bytes_per_stream: int) -> None:
-        self._maximum_bytes_per_stream = maximum_bytes_per_stream
+    def __init__(self, maximum_bytes: int) -> None:
+        self._maximum_bytes = maximum_bytes
+        self._retained_bytes = 0
         self._stdout = bytearray()
         self._stderr = bytearray()
         self.limit_exceeded = False
 
     def append(self, stream_name: str, chunk: bytes) -> None:
         destination = self._stdout if stream_name == "stdout" else self._stderr
-        remaining = self._maximum_bytes_per_stream - len(destination)
+        remaining = self._maximum_bytes - self._retained_bytes
         if remaining > 0:
-            destination.extend(chunk[:remaining])
+            retained = chunk[:remaining]
+            destination.extend(retained)
+            self._retained_bytes += len(retained)
         if len(chunk) > remaining:
             self.limit_exceeded = True
 
@@ -113,17 +126,20 @@ def run_sanitized_provider_process(
     timeout_seconds: float,
     parse_stdout: Callable[[str], ParsedOutput],
     credential_material: Iterable[CredentialMaterial],
+    sensitive_output_inspectors: Iterable[SensitiveOutputInspector] = (),
+    before_process_termination: Callable[[], None] | None = None,
     write_stdin: Callable[[BinaryIO], None] | None = None,
     maximum_output_bytes: int = _DEFAULT_MAXIMUM_OUTPUT_BYTES,
 ) -> SanitizedProviderProcessResult[ParsedOutput]:
     """Run with exactly the supplied environment and return parsed stdout only.
 
-    ``maximum_output_bytes`` bounds each of stdout and stderr independently so a
-    flood on one stream cannot hide credential evidence already emitted on the
-    other.  The default bounds total retained provider output to at most 2 MiB.
+    ``maximum_output_bytes`` is one aggregate retained-byte quota shared by stdout
+    and stderr.  The default bounds total retained provider output to at most 1 MiB.
 
-    Credential exposure takes precedence over timeout, nonzero exit, and parsing so
-    callers cannot accidentally report a less security-relevant failure.
+    Credential exposure or an incomplete inspection takes precedence over timeout,
+    nonzero exit, and parsing so callers cannot accidentally report a less
+    security-relevant failure. ``credential_material`` remains the file-backed
+    compatibility path; other credential stores can supply output inspectors.
     """
 
     if (
@@ -132,7 +148,13 @@ def run_sanitized_provider_process(
         or maximum_output_bytes <= 0
     ):
         raise ValueError("maximum_output_bytes must be a positive integer")
+    if before_process_termination is not None and not callable(before_process_termination):
+        raise TypeError("before_process_termination must be callable or None")
     materials = tuple(credential_material)
+    try:
+        inspectors = tuple(sensitive_output_inspectors)
+    except BaseException:
+        return _secret_exposure_result()
     started_at = time.monotonic()
     process = subprocess.Popen(
         tuple(arguments),
@@ -181,6 +203,12 @@ def run_sanitized_provider_process(
             failure_kind = ProviderProcessFailureKind.PROCESS_DRAIN_FAILED
         drained = True
         if failure_kind is not None:
+            callback_failed = False
+            if before_process_termination is not None:
+                try:
+                    before_process_termination()
+                except BaseException:
+                    callback_failed = True
             drained = _kill_process_group_and_drain(
                 process=process,
                 output_selector=output_selector,
@@ -188,6 +216,8 @@ def run_sanitized_provider_process(
                 writer=writer,
                 writer_done=writer_done,
             )
+            if callback_failed:
+                failure_kind = ProviderProcessFailureKind.PRE_TERMINATION_BARRIER_FAILED
     finally:
         _close_output_selector(output_selector)
         if writer_done.is_set():
@@ -197,12 +227,22 @@ def run_sanitized_provider_process(
 
     stdout, stderr = capture.collected()
     if failure_kind is not None:
-        if _contains_sensitive_value(materials, stdout, stderr):
+        if _sensitive_output_requires_fail_closed(
+            materials,
+            inspectors,
+            stdout,
+            stderr,
+        ):
             return _secret_exposure_result()
         if not drained:
             return _process_drain_failed_result()
         return _failure_result(failure_kind)
-    if _contains_sensitive_value(materials, stdout, stderr):
+    if _sensitive_output_requires_fail_closed(
+        materials,
+        inspectors,
+        stdout,
+        stderr,
+    ):
         return _secret_exposure_result(exit_code=process.returncode)
     if process.returncode != 0:
         return _failure_result(

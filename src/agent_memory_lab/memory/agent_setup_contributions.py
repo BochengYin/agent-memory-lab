@@ -13,6 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from agent_memory_lab._filesystem_safety import hash_regular_file as _hash_regular_file
+from agent_memory_lab.execution.tool_mediator import (
+    authoritative_tool_descriptor_json,
+    build_authoritative_tool_descriptor,
+)
 from agent_memory_lab.memory.filesystem_contributions import (
     FilesystemContributionContext,
     FilesystemContributionError,
@@ -30,6 +34,7 @@ from agent_memory_lab.models.agent_setup import (
     SkillBundle,
     ToolBundle,
 )
+from agent_memory_lab.models.hook_dispatch import HookDispatchPolicy
 from agent_memory_lab.models.memory import (
     ContributionCleanupDescriptor,
     ContributionRemovalRequest,
@@ -39,6 +44,7 @@ from agent_memory_lab.models.memory import (
     PreparedContributionRecordEntry,
     validate_strict_relative_path,
 )
+from agent_memory_lab.models.tool_mediator import AuthoritativeToolDescriptor
 from agent_memory_lab.workspace import (
     WorkspaceMutationError,
     WorkspaceOverlayBinding,
@@ -341,14 +347,17 @@ class AgentHookBundleApplier(MemoryContributionApplier):
             resolution_evidence={
                 "native_hook_contract_version": rendered.native_hook_contract_version,
                 "provider_id": rendered.provider_id,
+                "relay_entrypoint": str(rendered.relay_entrypoint),
                 "required_feature_flags": list(rendered.required_feature_flags),
                 "resolved_hooks": [
                     {
+                        "dispatch_policy": _hook_dispatch_policy_evidence(hook.dispatch_policy),
                         "handler_content_sha256": hook.handler_content_sha256,
                         "handler_path": str(hook.handler_path),
                         "hook_id": hook.hook_id,
                         "native_event": hook.native_event,
                         "native_matcher": hook.native_matcher,
+                        "relay_command": list(hook.relay_command),
                         "timeout_seconds": hook.timeout_seconds,
                     }
                     for hook in rendered.resolved_hooks
@@ -404,6 +413,10 @@ class ToolBundleApplier(MemoryContributionApplier):
     ) -> PreparedContributionRecordEntry:
         context = _require_context(context)
         artifact = _resolve_exact_tool_artifact(contribution, context)
+        authoritative_descriptor = resolve_authoritative_tool_descriptor(
+            contribution,
+            artifact,
+        )
         target_path = PurePosixPath(
             ".agent-memory-lab/tool-declarations",
             f"{contribution.contribution_id}.json",
@@ -411,14 +424,10 @@ class ToolBundleApplier(MemoryContributionApplier):
         declaration = (
             json.dumps(
                 {
-                    "allowed_subcommands": [
-                        list(command) for command in contribution.allowed_subcommands
-                    ],
-                    "artifact": _tool_artifact_evidence(artifact),
-                    # The frozen v8.1 ToolBundle contract has no whole-shell command
-                    # enforcement seam. This label prevents this evidence from being
-                    # misreported as an enforced OS policy.
-                    "enforcement": "expected_surface_only",
+                    "authoritative_descriptor": authoritative_tool_descriptor_json(
+                        authoritative_descriptor
+                    ),
+                    "schema_version": 1,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -442,11 +451,9 @@ class ToolBundleApplier(MemoryContributionApplier):
             files=(file,),
             prior_target_states=((target_path, None, None),),
             resolution_evidence={
-                "allowed_subcommands": [
-                    list(command) for command in contribution.allowed_subcommands
-                ],
-                "artifact": _tool_artifact_evidence(artifact),
-                "enforcement": "expected_surface_only",
+                "authoritative_descriptor": authoritative_tool_descriptor_json(
+                    authoritative_descriptor
+                ),
             },
         )
         return _prepared_entry(
@@ -455,6 +462,7 @@ class ToolBundleApplier(MemoryContributionApplier):
             integration_point=self.integration_point,
             resource_kind=self.cleanup_resource_kind,
             manifest=manifest,
+            authoritative_tool_descriptor=authoritative_descriptor,
         )
 
     def apply(
@@ -596,6 +604,7 @@ def _prepared_entry(
     resource_kind: MemoryCleanupResourceKind,
     manifest: _AgentSetupManifest,
     prior_content_sha256: str | None = None,
+    authoritative_tool_descriptor: AuthoritativeToolDescriptor | None = None,
 ) -> PreparedContributionRecordEntry:
     return PreparedContributionRecordEntry(
         contribution_id=contribution_id,
@@ -609,6 +618,7 @@ def _prepared_entry(
             owner=owner,
             prior_content_sha256=prior_content_sha256,
         ),
+        authoritative_tool_descriptor=authoritative_tool_descriptor,
     )
 
 
@@ -847,14 +857,50 @@ def _matching_tool_artifacts(
     )
 
 
-def _tool_artifact_evidence(artifact: ResolvedToolArtifact) -> dict[str, str]:
+def resolve_authoritative_tool_descriptor(
+    contribution: ToolBundle,
+    artifact: ResolvedToolArtifact,
+) -> AuthoritativeToolDescriptor:
+    """Bind one ToolBundle to the exact artifact admitted with its Agent image."""
+
+    if type(contribution) is not ToolBundle:
+        raise TypeError("contribution must be a ToolBundle")
+    if type(artifact) is not ResolvedToolArtifact:
+        raise TypeError("artifact must be a ResolvedToolArtifact")
+    if artifact not in _matching_tool_artifacts(contribution, (artifact,)):
+        raise FilesystemContributionError(
+            "ToolBundle requires exact image-provided executable/version/revision evidence"
+        )
+    return build_authoritative_tool_descriptor(
+        contribution_id=contribution.contribution_id,
+        public_executable=contribution.executable,
+        artifact_evidence_id=artifact.evidence_id,
+        artifact_version=artifact.version,
+        artifact_source_revision=artifact.source_revision,
+        artifact_path=artifact.container_path,
+        artifact_content_sha256=artifact.content_sha256,
+        allowed_subcommands=contribution.allowed_subcommands,
+    )
+
+
+def _hook_dispatch_policy_evidence(policy: HookDispatchPolicy) -> dict[str, object]:
+    evidence = policy.cadence_effect_evidence
     return {
-        "container_path": str(artifact.container_path),
-        "content_sha256": artifact.content_sha256,
-        "evidence_id": artifact.evidence_id,
-        "executable": artifact.executable,
-        "source_revision": artifact.source_revision,
-        "version": artifact.version,
+        "cadence_effect_evidence": (
+            None
+            if evidence is None
+            else {
+                "content_sha256": evidence.content_sha256,
+                "evidence_id": evidence.evidence_id,
+                "native_hook_contract_version": evidence.native_hook_contract_version,
+                "provider_id": evidence.provider_id,
+            }
+        ),
+        "deduplication_policy": policy.deduplication_policy.value,
+        "effect_policy": policy.effect_policy.value,
+        "formal_admission_ready": policy.formal_admission_ready,
+        "identity_source": policy.identity_source.value,
+        "provider_exactly_once_claimed": policy.provider_exactly_once_claimed,
     }
 
 

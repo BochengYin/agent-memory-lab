@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "python_version": "3.9.25",
+  "node": null,
+  "cli_versions": [],
+  "dependency_versions": [
+    {
+      "name": "Flask",
+      "version": "2.3.3"
+    },
+    {
+      "name": "pytest",
+      "version": "6.2.4"
+    }
+  ],
+  "tools": []
+}

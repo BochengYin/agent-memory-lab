@@ -20,6 +20,12 @@ from agent_memory_lab.models.agent_setup import (
     SkillBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.hook_dispatch import (
+    HOOK_DISPATCH_RELAY_ENTRYPOINT,
+    HookCadenceEffectEvidence,
+    HookDispatchAdmissionError,
+    resolve_hook_dispatch_policy,
+)
 from agent_memory_lab.models.memory import DeterministicFile
 
 
@@ -75,6 +81,8 @@ def render_native_hook_bundle(
     native_hook_contract_version: str,
     event_names: Mapping[AgentHookEvent, str],
     matcher_names: Mapping[ToolCategory, str],
+    provider_native_event_id_available: bool,
+    cadence_effect_evidence_by_hook_id: Mapping[str, HookCadenceEffectEvidence] | None = None,
     required_feature_flags: tuple[str, ...] = (),
 ) -> RenderedAgentHookBundle:
     """Resolve a whole bundle before returning any provider-native configuration."""
@@ -88,6 +96,10 @@ def render_native_hook_bundle(
     ):
         raise AgentSetupRenderError("native hook configuration and handler paths must not overlap")
 
+    evidence_by_hook_id = cadence_effect_evidence_by_hook_id or {}
+    unknown_evidence = set(evidence_by_hook_id) - {hook.hook_id for hook in contribution.hooks}
+    if unknown_evidence:
+        raise AgentSetupRenderError("cadence/effect evidence names an undeclared hook")
     resolved_hooks: list[ResolvedAgentHook] = []
     for hook in contribution.hooks:
         try:
@@ -106,6 +118,25 @@ def render_native_hook_bundle(
                     f"hook {hook.hook_id} uses an unsupported tool category for this agent: "
                     f"{hook.tool_category.value}"
                 ) from error
+        try:
+            dispatch_policy = resolve_hook_dispatch_policy(
+                provider_id=provider_id,
+                native_hook_contract_version=native_hook_contract_version,
+                effect_policy=hook.handler.effect_policy,
+                provider_native_event_id_available=provider_native_event_id_available,
+                cadence_effect_evidence=evidence_by_hook_id.get(hook.hook_id),
+            )
+        except HookDispatchAdmissionError as error:
+            raise AgentSetupRenderError(f"hook {hook.hook_id}: {error}") from error
+        relay_command = (
+            str(HOOK_DISPATCH_RELAY_ENTRYPOINT),
+            "--provider-id",
+            provider_id,
+            "--contribution-id",
+            contribution.contribution_id,
+            "--hook-id",
+            hook.hook_id,
+        )
         resolved_hooks.append(
             ResolvedAgentHook(
                 hook_id=hook.hook_id,
@@ -115,6 +146,8 @@ def render_native_hook_bundle(
                 handler_content_sha256=hook.handler.content_sha256,
                 handler_execution_policy=hook.handler.execution_policy,
                 timeout_seconds=hook.handler.timeout_seconds,
+                dispatch_policy=dispatch_policy,
+                relay_command=relay_command,
             )
         )
 
@@ -124,7 +157,7 @@ def render_native_hook_bundle(
             "hooks": [
                 {
                     "type": "command",
-                    "command": shlex.quote(f"./{hook.handler_path}"),
+                    "command": shlex.join(hook.relay_command),
                     "timeout": hook.timeout_seconds,
                 }
             ]
@@ -162,5 +195,6 @@ def render_native_hook_bundle(
         configuration=configuration,
         resolved_hooks=tuple(resolved_hooks),
         handler_files=tuple(handler_files),
+        relay_entrypoint=HOOK_DISPATCH_RELAY_ENTRYPOINT,
         required_feature_flags=required_feature_flags,
     )

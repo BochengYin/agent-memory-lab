@@ -307,6 +307,142 @@ def test_process_group_quiescence_retries_one_inconclusive_ps_probe(
     assert clock[0] < 101.0
 
 
+def test_process_group_quiescence_probes_after_transient_killpg_permission_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe_calls: list[tuple[int, float]] = []
+
+    def deny_signal_zero(*_args) -> None:
+        raise PermissionError("synthetic Darwin zombie-only process group")
+
+    def probe(process_group_id: int, *, timeout_seconds: float) -> bool:
+        probe_calls.append((process_group_id, timeout_seconds))
+        return False
+
+    monkeypatch.setattr(supervised_process.os, "killpg", deny_signal_zero)
+    monkeypatch.setattr(supervised_process, "_process_group_has_runnable_members", probe)
+
+    assert supervised_process._wait_for_process_group_quiescence(
+        731,
+        deadline_monotonic=time.monotonic() + 1.0,
+    )
+    assert probe_calls == [(731, pytest.approx(0.2))]
+
+
+@pytest.mark.parametrize("probe_result", (True, None))
+def test_killpg_permission_error_remains_fail_closed_without_positive_probe(
+    monkeypatch: pytest.MonkeyPatch,
+    probe_result: bool | None,
+) -> None:
+    clock = [100.0]
+    probe_timeouts: list[float] = []
+
+    def deny_signal_zero(*_args) -> None:
+        raise PermissionError("synthetic Darwin zombie-only process group")
+
+    def probe(process_group_id: int, *, timeout_seconds: float) -> bool | None:
+        assert process_group_id == 731
+        probe_timeouts.append(timeout_seconds)
+        clock[0] += timeout_seconds
+        return probe_result
+
+    monkeypatch.setattr(supervised_process.os, "killpg", deny_signal_zero)
+    monkeypatch.setattr(supervised_process.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        supervised_process.time,
+        "sleep",
+        lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+    monkeypatch.setattr(supervised_process, "_process_group_has_runnable_members", probe)
+
+    assert not supervised_process._wait_for_process_group_quiescence(
+        731,
+        deadline_monotonic=100.41,
+    )
+    assert probe_timeouts
+    assert all(0 < timeout <= 0.2 for timeout in probe_timeouts)
+    assert clock[0] >= 100.41
+
+
+def test_process_group_probe_queries_only_the_exact_group_and_fails_closed_on_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands: list[tuple[str, ...]] = []
+    outputs = iter(("731 Z\n", "732 Z\n"))
+
+    def run(arguments, **kwargs):
+        commands.append(tuple(arguments))
+        assert kwargs["timeout"] == pytest.approx(0.2)
+        return subprocess.CompletedProcess(
+            arguments,
+            0,
+            stdout=next(outputs),
+            stderr="",
+        )
+
+    monkeypatch.setattr(supervised_process.subprocess, "run", run)
+
+    assert (
+        supervised_process._process_group_has_runnable_members(
+            731,
+            timeout_seconds=0.2,
+        )
+        is False
+    )
+    assert (
+        supervised_process._process_group_has_runnable_members(
+            731,
+            timeout_seconds=0.2,
+        )
+        is None
+    )
+    assert commands == [
+        ("/bin/ps", "-o", "pgid=,stat=", "-g", "731"),
+        ("/bin/ps", "-o", "pgid=,stat=", "-g", "731"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    (
+        ("nonzero", None),
+        ("empty", None),
+        ("malformed", None),
+        ("timeout", None),
+        ("oserror", None),
+        ("runnable", True),
+    ),
+)
+def test_process_group_probe_fails_closed_when_exact_state_is_unobservable(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    expected: bool | None,
+) -> None:
+    def run(arguments, **kwargs):
+        if mode == "timeout":
+            raise subprocess.TimeoutExpired(arguments, kwargs["timeout"])
+        if mode == "oserror":
+            raise OSError("synthetic ps failure")
+        if mode == "nonzero":
+            return subprocess.CompletedProcess(arguments, 1, stdout="", stderr="")
+        stdout = {
+            "empty": "",
+            "malformed": "not-a-process-record\n",
+            "runnable": "731 S\n",
+        }[mode]
+        return subprocess.CompletedProcess(arguments, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(supervised_process.subprocess, "run", run)
+
+    assert (
+        supervised_process._process_group_has_runnable_members(
+            731,
+            timeout_seconds=0.2,
+        )
+        is expected
+    )
+
+
 def test_deadline_cleanup_shares_one_absolute_budget_and_finally_does_not_rewait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

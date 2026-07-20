@@ -21,6 +21,12 @@ from agent_memory_lab.models.agent_setup import (
     SkillBundle,
     ToolCategory,
 )
+from agent_memory_lab.models.hook_dispatch import (
+    HookCadenceEffectEvidence,
+    HookDispatchDeduplicationPolicy,
+    HookEffectPolicy,
+    HookEventIdentitySource,
+)
 from agent_memory_lab.models.memory import DeterministicFile
 
 
@@ -28,11 +34,13 @@ def local_handler(
     relative_path: str,
     *,
     content: bytes = b"#!/bin/sh\nexit 0\n",
+    effect_policy: HookEffectPolicy = HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
 ) -> LocalHookHandler:
     return LocalHookHandler(
         relative_path=PurePosixPath(relative_path),
         content=content,
         timeout_seconds=30,
+        effect_policy=effect_policy,
     )
 
 
@@ -60,6 +68,52 @@ def test_production_agents_expose_their_setup_renderer_and_admitted_capabilities
     assert AgentCapability.TOOLS in ClaudeCodeAgent(externally_sandboxed=True).capabilities
     assert AgentCapability.TOOLS in CodexCodingAgent(externally_sandboxed=True).capabilities
     assert AgentCapability.HOOKS not in CodexCodingAgent(externally_sandboxed=True).capabilities
+
+
+@pytest.mark.parametrize(
+    ("renderer_type", "provider_id", "contract_version"),
+    (
+        (
+            ClaudeCodeAgentSetupRenderer,
+            "claude-code",
+            "claude-code-2.1.185-hooks",
+        ),
+        (CodexAgentSetupRenderer, "codex", "codex-cli-0.144.1-hooks"),
+    ),
+)
+def test_pinned_cadence_effect_evidence_makes_read_only_hooks_formally_admissible(
+    renderer_type: type[ClaudeCodeAgentSetupRenderer] | type[CodexAgentSetupRenderer],
+    provider_id: str,
+    contract_version: str,
+) -> None:
+    evidence = HookCadenceEffectEvidence(
+        evidence_id=f"{provider_id}-hook-cadence-effect",
+        provider_id=provider_id,
+        native_hook_contract_version=contract_version,
+        content_sha256="a" * 64,
+    )
+    renderer = renderer_type(cadence_effect_evidence=evidence)
+    contribution = AgentHookBundle(
+        contribution_id="learning-hooks",
+        owner="memory-mechanism",
+        hooks=(
+            AgentHook(
+                hook_id="pre-flight",
+                event=AgentHookEvent.SESSION_START,
+                handler=local_handler(".memory/hooks/pre-flight.sh"),
+            ),
+        ),
+    )
+
+    rendered = renderer.render_hook_bundle(contribution)
+
+    assert rendered.resolved_hooks[0].dispatch_policy.cadence_effect_evidence == evidence
+    assert rendered.resolved_hooks[0].dispatch_policy.formal_admission_ready is True
+    if provider_id == "codex":
+        assert (
+            AgentCapability.HOOKS
+            in CodexCodingAgent(hook_cadence_effect_evidence=evidence).capabilities
+        )
 
 
 @pytest.mark.parametrize(
@@ -227,6 +281,7 @@ def test_hook_bundle_resolves_provider_events_matchers_and_local_handlers(
     assert rendered.native_hook_contract_version == native_hook_contract_version
     assert rendered.config_path == config_path
     assert rendered.required_feature_flags == required_feature_flags
+    assert str(rendered.relay_entrypoint) == ("/opt/agent-memory-lab/bin/hook-dispatch-relay")
     assert tuple(
         (
             hook.hook_id,
@@ -253,19 +308,96 @@ def test_hook_bundle_resolves_provider_events_matchers_and_local_handlers(
         ),
     )
     assert tuple(
+        (
+            hook.dispatch_policy.effect_policy,
+            hook.dispatch_policy.identity_source,
+            hook.dispatch_policy.deduplication_policy,
+            hook.dispatch_policy.provider_exactly_once_claimed,
+            hook.dispatch_policy.formal_admission_ready,
+        )
+        for hook in rendered.resolved_hooks
+    ) == (
+        (
+            HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
+            HookEventIdentitySource.HARNESS_DISPATCH_ID,
+            HookDispatchDeduplicationPolicy.SAME_DISPATCH_ID_TRANSPORT_RETRY_ONLY,
+            False,
+            False,
+        ),
+        (
+            HookEffectPolicy.CONTEXT_ONLY_READ_ONLY,
+            HookEventIdentitySource.HARNESS_DISPATCH_ID,
+            HookDispatchDeduplicationPolicy.SAME_DISPATCH_ID_TRANSPORT_RETRY_ONLY,
+            False,
+            False,
+        ),
+    )
+    assert tuple(hook.relay_command for hook in rendered.resolved_hooks) == (
+        (
+            "/opt/agent-memory-lab/bin/hook-dispatch-relay",
+            "--provider-id",
+            provider_id,
+            "--contribution-id",
+            "learning-hooks",
+            "--hook-id",
+            "pre-flight",
+        ),
+        (
+            "/opt/agent-memory-lab/bin/hook-dispatch-relay",
+            "--provider-id",
+            provider_id,
+            "--contribution-id",
+            "learning-hooks",
+            "--hook-id",
+            "error-detector",
+        ),
+    )
+    assert tuple(
         (handler.relative_path, handler.content) for handler in rendered.handler_files
     ) == (
         (PurePosixPath(".memory/hooks/pre-flight.sh"), b"#!/bin/sh\nexit 0\n"),
         (PurePosixPath(".memory/hooks/error-detector.sh"), b"#!/bin/sh\nexit 0\n"),
     )
+    relay_prefix = (
+        "/opt/agent-memory-lab/bin/hook-dispatch-relay --provider-id "
+        f"{provider_id} --contribution-id learning-hooks --hook-id "
+    )
     expected_configuration = (
-        '{"hooks":{"PostToolUse":[{"hooks":[{"command":"./.memory/hooks/'
-        'error-detector.sh","timeout":30,"type":"command"}],"matcher":"'
+        '{"hooks":{"PostToolUse":[{"hooks":[{"command":"'
+        + relay_prefix
+        + 'error-detector","timeout":30,"type":"command"}],"matcher":"'
         + shell_matcher
-        + '"}],"SessionStart":[{"hooks":[{"command":"./.memory/hooks/pre-flight.sh",'
-        '"timeout":30,"type":"command"}]}]}}\n'
+        + '"}],"SessionStart":[{"hooks":[{"command":"'
+        + relay_prefix
+        + 'pre-flight","timeout":30,"type":"command"}]}]}}\n'
     ).encode()
     assert rendered.configuration == expected_configuration
+
+
+@pytest.mark.parametrize(
+    "renderer",
+    (ClaudeCodeAgentSetupRenderer(), CodexAgentSetupRenderer()),
+)
+def test_hook_renderer_fails_closed_for_a_mutating_hook_without_native_event_id(
+    renderer: ClaudeCodeAgentSetupRenderer | CodexAgentSetupRenderer,
+) -> None:
+    contribution = AgentHookBundle(
+        contribution_id="mutating-hooks",
+        owner="future-mechanism",
+        hooks=(
+            AgentHook(
+                hook_id="mutate-memory",
+                event=AgentHookEvent.STOP,
+                handler=local_handler(
+                    ".memory/hooks/mutate.sh",
+                    effect_policy=HookEffectPolicy.MEMORY_STATE_MUTATING,
+                ),
+            ),
+        ),
+    )
+
+    with pytest.raises(AgentSetupRenderError, match="native event id"):
+        renderer.render_hook_bundle(contribution)
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,77 @@
+{
+  "schema_version": "agent-memory-lab.production-runtime-lock/v3",
+  "lock_id": "core-v1-batch-1-production-v1",
+  "plan": {
+    "plan_id": "core-v1-batch-1-preflight-proposal",
+    "suite_id": "core-v1",
+    "suite_version": "1.0.0",
+    "suite_content_sha256": "7ba29149fe70238a3c70290155a61b88e2184c36287f1039230cca382d21b51b",
+    "scenario_ids": [
+      "flask-extension-sequence"
+    ],
+    "coding_agent_ids": [
+      "claude-code",
+      "codex"
+    ],
+    "mechanism_ids": [
+      "none",
+      "ai_wiki_no_router@b6607b0-default-v1",
+      "pskoett_self_improvement_loop@20e64cec-full-hooks-v1"
+    ]
+  },
+  "required_pins": [
+    {
+      "pin_id": "claude-declared-gateways-oauth-refresh",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "claude-model-configuration",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "claude-provider-native-hook-cadence-effect",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "codex-declared-gateways-oauth-refresh",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "codex-model-configuration",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "codex-provider-native-hook-cadence-effect",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-agent-image",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-credential-materializer-evidence",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-declared-gateway-image",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-declared-gateway-profile",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-evaluator-image",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-execution-environment",
+      "content_sha256": null
+    },
+    {
+      "pin_id": "production-project-oauth-source",
+      "content_sha256": null
+    }
+  ],
+  "runtime": null
+}

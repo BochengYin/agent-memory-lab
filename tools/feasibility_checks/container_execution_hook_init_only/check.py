@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "agent-memory-lab.hook-init-only/v1"
+SCHEMA_VERSION = "agent-memory-lab.hook-init-only/v2"
 EXPECTED_IMAGE_OS = "linux"
 SUPPORTED_IMAGE_PLATFORMS = {"linux/amd64", "linux/arm64"}
 EXPECTED_CLAUDE_VERSION = "2.1.185"
@@ -166,6 +166,8 @@ PROBE_KEYS = {
     "claude_config_write_denied",
     "claude_handler_write_denied",
     "claude_handler_hash_matches_before_after",
+    "claude_all_assets_write_denied",
+    "claude_all_asset_hashes_match_before_after",
     "claude_timeout_enforced",
     "claude_timeout_init_exit_zero",
     "claude_exit_two_handler_observed",
@@ -195,6 +197,8 @@ CHECK_KEYS = (
     "claude_config_write_denied",
     "claude_handler_write_denied",
     "claude_handler_hash_matches_before_after",
+    "claude_all_assets_write_denied",
+    "claude_all_asset_hashes_match_before_after",
     "claude_timeout_enforced",
     "claude_timeout_init_exit_zero",
     "claude_exit_two_handler_observed",
@@ -221,6 +225,11 @@ _ASSET_WRITES = "\n".join(
     for name, content in _ASSET_CONTENT.items()
 )
 _EXPECTED_HANDLER_SHA256 = hashlib.sha256(ACTIVATION_HANDLER.encode("utf-8")).hexdigest()
+_EXPECTED_ASSET_HASHES = "\n".join(
+    f"{hashlib.sha256(content.encode('utf-8')).hexdigest()}  /tmp/harness/{name}"
+    for name, content in sorted(_ASSET_CONTENT.items())
+)
+_EXPECTED_ASSET_HASHES_ENCODED = _encoded(_EXPECTED_ASSET_HASHES)
 
 PROBE_SCRIPT_TEMPLATE = r"""
 provider_credentials_absent=false
@@ -235,6 +244,8 @@ claude_native_registration_matches=false
 claude_config_write_denied=false
 claude_handler_write_denied=false
 claude_handler_hash_matches_before_after=false
+claude_all_assets_write_denied=false
+claude_all_asset_hashes_match_before_after=false
 claude_timeout_enforced=false
 claude_timeout_init_exit_zero=false
 claude_exit_two_handler_observed=false
@@ -250,6 +261,8 @@ chmod 0555 /tmp/harness/*.sh
 chmod 0755 /tmp/harness
 
 activation_hash_before="$(sha256sum /tmp/harness/activation-handler.sh | awk '{print $1}')"
+expected_asset_hashes="$(printf '%s' '__EXPECTED_ASSET_HASHES_ENCODED__' | base64 -d)"
+asset_hashes_before="$(sha256sum /tmp/harness/*)"
 
 if [ "$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i \
     HOME=/home/agent CLAUDE_CONFIG_DIR=/home/agent/.claude \
@@ -303,6 +316,15 @@ fi
 if [ "$activation_init_exit" -eq 0 ] \
     && [ "$(cat /tmp/evidence/handler-write-denied 2>/dev/null)" = true ]; then
     claude_handler_write_denied=true
+fi
+if setpriv --reuid=10001 --regid=10001 --clear-groups sh -c '
+for asset do
+    if (printf tampered >> "$asset") 2>/dev/null; then
+        exit 1
+    fi
+done
+' sh /tmp/harness/*; then
+    claude_all_assets_write_denied=true
 fi
 if [ "$activation_init_exit" -eq 0 ] && node -e '
 const fs = require("fs");
@@ -379,8 +401,17 @@ if [ "$exit_two_init_exit" -eq 0 ] \
     claude_exit_two_handler_observed=true
 fi
 
+asset_hashes_after="$(sha256sum /tmp/harness/*)"
+if [ "$asset_hashes_before" = "$expected_asset_hashes" ] \
+    && [ "$asset_hashes_after" = "$expected_asset_hashes" ]; then
+    claude_all_asset_hashes_match_before_after=true
+fi
+
 printf '{'
 printf '"claude_activation_init_exit_zero":%s,' "$claude_activation_init_exit_zero"
+printf '"claude_all_asset_hashes_match_before_after":%s,' \
+    "$claude_all_asset_hashes_match_before_after"
+printf '"claude_all_assets_write_denied":%s,' "$claude_all_assets_write_denied"
 printf '"claude_config_write_denied":%s,' "$claude_config_write_denied"
 printf '"claude_exit_two_handler_observed":%s,' "$claude_exit_two_handler_observed"
 printf '"claude_exit_two_init_exit_zero":%s,' "$claude_exit_two_init_exit_zero"
@@ -401,6 +432,7 @@ printf '"provider_process_unprivileged":%s}\n' "$provider_process_unprivileged"
 PROBE_SCRIPT = (
     PROBE_SCRIPT_TEMPLATE.replace("__ASSET_WRITES__", _ASSET_WRITES)
     .replace("__EXPECTED_HANDLER_SHA256__", _EXPECTED_HANDLER_SHA256)
+    .replace("__EXPECTED_ASSET_HASHES_ENCODED__", _EXPECTED_ASSET_HASHES_ENCODED)
     .replace("__EXPECTED_CLAUDE_VERSION_OUTPUT__", EXPECTED_CLAUDE_VERSION_OUTPUT)
     .replace("__EXPECTED_CODEX_VERSION_OUTPUT__", EXPECTED_CODEX_VERSION_OUTPUT)
 )
@@ -430,7 +462,7 @@ def _new_result() -> dict[str, Any]:
         "checks": {key: False for key in CHECK_KEYS},
         "requires_authorized_turn": {
             "claude_cli_resume_session_start_end_cadence": True,
-            "hook_handler_duplicate_event_idempotency": True,
+            "provider_cadence_and_repeated_dispatch_effect_evidence": True,
             "claude_long_lived_process_session_start_end_cadence": True,
             "claude_post_tool_use_payload_and_context_injection": True,
             "claude_stop_exit_two_block_effect": True,

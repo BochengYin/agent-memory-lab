@@ -32,6 +32,7 @@ from agent_memory_lab.models.agent import (
     FinalizeCodingTaskSessionRequest,
     StartCodingTaskSessionRequest,
 )
+from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,6 @@ class _ParsedClaudeCodeTurn:
 
 class ClaudeCodeAgent(CodingAgent):
     """Create one resumable Claude Code provider session per CodingTask."""
-
-    _SETUP_RENDERER = ClaudeCodeAgentSetupRenderer()
 
     @property
     def capabilities(self) -> frozenset[AgentCapability]:
@@ -60,7 +59,7 @@ class ClaudeCodeAgent(CodingAgent):
 
     @property
     def setup_renderer(self) -> ClaudeCodeAgentSetupRenderer:
-        return self._SETUP_RENDERER
+        return self._setup_renderer
 
     def __init__(
         self,
@@ -68,6 +67,7 @@ class ClaudeCodeAgent(CodingAgent):
         executable: str = "claude",
         model: str | None = None,
         externally_sandboxed: bool = False,
+        hook_cadence_effect_evidence: HookCadenceEffectEvidence | None = None,
     ) -> None:
         if not executable or "\x00" in executable:
             raise ValueError("executable must be a non-empty process argument")
@@ -78,6 +78,9 @@ class ClaudeCodeAgent(CodingAgent):
         self._executable = executable
         self._model = model
         self._externally_sandboxed = externally_sandboxed
+        self._setup_renderer = ClaudeCodeAgentSetupRenderer(
+            cadence_effect_evidence=hook_cadence_effect_evidence
+        )
 
     def start_coding_task_session(
         self, request: StartCodingTaskSessionRequest

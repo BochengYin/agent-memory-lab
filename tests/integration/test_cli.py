@@ -5,15 +5,21 @@ import io
 import json
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from agent_memory_lab.cli.main import main
+from agent_memory_lab.cli.main import _load_stable_experiment_manifest, main
 from agent_memory_lab.experiment_orchestrator.manifest import (
+    build_experiment_manifest,
     write_experiment_manifest,
+)
+from agent_memory_lab.experiment_orchestrator.plan_experiment import (
+    PlannedExperiment,
+    plan_experiment,
 )
 from agent_memory_lab.models.experiment import ExperimentManifest
 from agent_memory_lab.models.metrics import BenchmarkRunIdentity
@@ -93,12 +99,15 @@ def write_plan(path: Path) -> Path:
 def invoke(
     *arguments: str,
     scenario_execution_validator: Callable[..., None] | None = None,
+    formal_runtime_loader: Callable[[PlannedExperiment], object] | None = None,
 ) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
     kwargs = {"stdout": stdout, "stderr": stderr}
     if scenario_execution_validator is not None:
         kwargs["scenario_execution_validator"] = scenario_execution_validator
+    if formal_runtime_loader is not None:
+        kwargs["formal_runtime_loader"] = formal_runtime_loader
     result = main(list(arguments), **kwargs)
     return result, stdout.getvalue(), stderr.getvalue()
 
@@ -381,6 +390,7 @@ def test_plan_is_read_only_and_exposes_resolved_clocks_order_and_gate(
     assert "Canonical: yes" in stdout
     assert "Comparative: yes" in stdout
     assert "Suite coverage: full" in stdout
+    assert "Formal runtime binding: unbound (not executable)" in stdout
     assert "Resolved BenchmarkRuns: 2" in stdout
     assert "Maximum Attempts per CodingTask: 10" in stdout
     assert "Agent phase deadline: 7200 seconds" in stdout
@@ -557,3 +567,179 @@ def test_run_command_fails_closed_without_execution_composition(tmp_path: Path) 
     assert stdout == ""
     assert "did not start any BenchmarkRun" in stderr
     assert "fresh explicit formal-execution authorization" in stderr
+
+
+def _write_resolved_cli_experiment(
+    tmp_path: Path,
+) -> tuple[Path, Path, PlannedExperiment]:
+    plan_path = write_plan(tmp_path / "plan.yaml")
+    planned = plan_experiment(
+        plan_manifest_path=plan_path,
+        suite_manifest_path=SUITE_MANIFEST,
+        scenario_store=SCENARIO_STORE,
+    )
+    manifest_path = tmp_path / "experiment-manifest.json"
+    write_experiment_manifest(build_experiment_manifest(planned), manifest_path)
+    return plan_path, manifest_path, planned
+
+
+def _formal_run_arguments(
+    *,
+    plan_path: Path,
+    manifest_path: Path,
+    artifact_root: Path,
+    authorization_sha256: str,
+) -> tuple[str, ...]:
+    return (
+        "run",
+        "--plan",
+        str(plan_path),
+        "--suite",
+        str(SUITE_MANIFEST),
+        "--scenario-store",
+        str(SCENARIO_STORE),
+        "--experiment-manifest",
+        str(manifest_path),
+        "--artifact-root",
+        str(artifact_root),
+        "--authorize-exact-manifest-sha256",
+        authorization_sha256,
+    )
+
+
+def test_run_rejects_an_inexact_invocation_authorization_before_runtime_loading(
+    tmp_path: Path,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    artifact_root = tmp_path / "formal-artifacts"
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256="0" * 64,
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "authorization does not match the exact experiment manifest" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
+
+
+def test_formal_manifest_authorization_decodes_the_exact_bytes_that_are_hashed(
+    tmp_path: Path,
+) -> None:
+    manifest_a = experiment_manifest()
+    manifest_b = replace(
+        manifest_a,
+        estimated_max_duration_seconds=manifest_a.estimated_max_duration_seconds + 1,
+    )
+    path_a = tmp_path / "manifest-a.json"
+    path_b = tmp_path / "manifest-b.json"
+    write_experiment_manifest(manifest_a, path_a)
+    write_experiment_manifest(manifest_b, path_b)
+    bytes_a = path_a.read_bytes()
+    bytes_b = path_b.read_bytes()
+
+    class ABAManifestPath:
+        def __init__(self) -> None:
+            self.read_count = 0
+
+        def _next_bytes(self) -> bytes:
+            sequence = (bytes_a, bytes_b, bytes_a)
+            result = sequence[self.read_count]
+            self.read_count += 1
+            return result
+
+        def read_bytes(self) -> bytes:
+            return self._next_bytes()
+
+        def read_text(self, *, encoding: str) -> str:
+            return self._next_bytes().decode(encoding)
+
+    changing_path = ABAManifestPath()
+
+    loaded, authorized_sha256 = _load_stable_experiment_manifest(changing_path)  # type: ignore[arg-type]
+
+    assert loaded == manifest_a
+    assert authorized_sha256 == hashlib.sha256(bytes_a).hexdigest()
+    assert changing_path.read_count == 1
+
+
+def test_run_rejects_a_manifest_not_reproduced_by_the_frozen_plan_before_runtime_loading(
+    tmp_path: Path,
+) -> None:
+    plan_path, _, _ = _write_resolved_cli_experiment(tmp_path)
+    manifest_path = tmp_path / "different-manifest.json"
+    write_experiment_manifest(experiment_manifest(), manifest_path)
+    artifact_root = tmp_path / "formal-artifacts"
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest does not exactly match the frozen plan" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
+
+
+def test_run_with_exact_authorization_rejects_an_unbound_runtime_manifest(
+    tmp_path: Path,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    artifact_root = tmp_path / "formal-artifacts"
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        )
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest does not bind a formal runtime" in stderr
+    assert "did not start any BenchmarkRun" in stderr
+    assert not artifact_root.exists()
+
+
+def test_run_rejects_an_unbound_manifest_before_loading_runtime_or_creating_artifacts(
+    tmp_path: Path,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    artifact_root = tmp_path / "formal-artifacts"
+
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest does not bind a formal runtime" in stderr
+    assert "did not start any BenchmarkRun" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()

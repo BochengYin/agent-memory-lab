@@ -17,6 +17,7 @@ from agent_memory_lab.models.lifecycle_execution import (
     EvaluationPhaseExecution,
 )
 from agent_memory_lab.models.run_records import (
+    AgentPhaseClosePartialRecord,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
 )
@@ -31,6 +32,7 @@ class ExecutionEnvironmentError(RuntimeError):
         *,
         evidence_integrity: bool = True,
         lifecycle_evidence: tuple[LifecyclePhaseEvidence, ...] = (),
+        agent_phase_close_partial_record: AgentPhaseClosePartialRecord | None = None,
     ) -> None:
         if not message:
             raise ValueError("execution environment error message must not be empty")
@@ -40,8 +42,16 @@ class ExecutionEnvironmentError(RuntimeError):
             not isinstance(evidence, LifecyclePhaseEvidence) for evidence in lifecycle_evidence
         ):
             raise ValueError("lifecycle_evidence must contain only LifecyclePhaseEvidence values")
+        if (
+            agent_phase_close_partial_record is not None
+            and type(agent_phase_close_partial_record) is not AgentPhaseClosePartialRecord
+        ):
+            raise ValueError(
+                "agent_phase_close_partial_record must be AgentPhaseClosePartialRecord or None"
+            )
         self.evidence_integrity = evidence_integrity
         self.lifecycle_evidence = lifecycle_evidence
+        self.agent_phase_close_partial_record = agent_phase_close_partial_record
         super().__init__(message)
 
 
