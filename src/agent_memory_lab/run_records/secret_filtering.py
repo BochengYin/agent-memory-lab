@@ -7,12 +7,13 @@ import hashlib
 import re
 import secrets
 import threading
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import is_dataclass, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import PurePath
 from typing import Protocol, cast
 
+from agent_memory_lab.models.run_record_canonical import persisted_dataclass_fields
 from agent_memory_lab.models.run_records import RunRecordEnvelope
 
 RUN_RECORD_SECRET_REDACTION_MARKER = "[REDACTED_SECRET]"
@@ -225,7 +226,7 @@ def _filter_value(value: object, secret_filter: RunRecordSecretFilter) -> object
         return frozenset(filtered_items)
     if is_dataclass(value):
         replacements: dict[str, object] = {}
-        for field in fields(value):
+        for field in persisted_dataclass_fields(value):
             original = getattr(value, field.name)
             filtered = _filter_value(original, secret_filter)
             if filtered is original:

@@ -37,6 +37,7 @@ from agent_memory_lab.models.execution import (
     AttemptGrantState,
 )
 from agent_memory_lab.models.feedback import PublicFeedback
+from agent_memory_lab.models.experiment import RuntimeContainerImageDeclaration
 from agent_memory_lab.models.outcomes import IncidentActor
 from agent_memory_lab.models.policies import AttemptPolicy
 from agent_memory_lab.models.regressions import (
@@ -45,6 +46,23 @@ from agent_memory_lab.models.regressions import (
     RegressionTimeline,
 )
 from agent_memory_lab.models.run_records import AttemptRecord
+
+
+def test_runtime_image_declaration_represents_an_absent_node_runtime() -> None:
+    image = RuntimeContainerImageDeclaration(
+        reference="example.invalid/evaluator@sha256:" + "a" * 64,
+        content_id="sha256:" + "b" * 64,
+        platform="linux/arm64",
+        python_version="3.9.25",
+        node_version=None,
+        cli_versions=(),
+        dependency_versions=(),
+        tools=(),
+    )
+
+    assert image.node_version is None
+    with pytest.raises(ValueError, match="node_version"):
+        replace(image, node_version="")
 
 
 def phase_evidence_with_transcript(

@@ -5,8 +5,9 @@ mechanisms across ordered coding work. The frozen v8.1 protocol and implementati
 order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
-The working tree implements Steps 1 through 9 as credential-free/local vertical
-slices:
+The working tree implements Steps 1 through 10 as credential-free/local vertical
+slices plus retained evidence from one completed and one safely aborted,
+exactly authorized formal execution:
 
 - Disposable container and process feasibility checks that do not inspect host
   credentials.
@@ -24,8 +25,14 @@ slices:
   efficiency metrics, JSON and Markdown reports, and the `memorylab` CLI.
 
 Steps 1 through 9 have passed repository-wide credential-free/local verification. The
-implementation remains at the formal-execution gate, and no formal BenchmarkRun has
-been started.
+Step 10 exact-manifest gate has also completed once: all six formal BenchmarkRuns were
+sealed, audited, and scored without an infrastructure-invalid, benchmark-invalid, or
+experiment-contaminated disposition. This single repetition is execution evidence, not
+a statistically sufficient mechanism comparison. A post-run fail-closed review then
+advanced the host gateway program, so that completed execution is retained D71 evidence
+rather than authorization or runtime evidence for a D73 rerun. A later current-runtime
+D76 execution stopped safely at a reached `RunAbort`; it produced no experiment-level
+summary or score and does not add a second mechanism-comparison result.
 
 Useful free local commands include:
 
@@ -96,11 +103,10 @@ and evaluator image
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`;
 local verification combines exact image admission with topology inspection of the
 relay, tool surface, isolation, and provider-aware Codex workspace-write seccomp
-contract. The remaining real-environment gates are a
-successful official Claude/Codex OAuth materialization and refresh through the declared
-gateways, followed by one successful H2 v12 provider-native hook live result. The
-project-owned one-time enrollment and H2 flows have not yet sealed a passing current
-retained envelope, so both OAuth readiness and H2 live evidence remain `OPEN`.
+contract. The current project-owned Claude/Codex OAuth sources are `READY`.
+Fresh D74 READY-reuse envelopes passed through the declared gateways, and the
+D74 H2 v12 provider-native hook live result passed with cleanup proven and the
+exact gateway-program commitment in its canonical preimage.
 Enrollment is the only path allowed to display provider OAuth UI; later H2 and formal
 runs can only reuse pre-existing READY project Keychain items. Current retained OAuth
 evidence requires `agent-memory-lab.claude-oauth-refresh-live/v5` for Claude and
@@ -109,9 +115,42 @@ Codex v2 envelopes are historical evidence only and are rejected by the current
 runtime lock. The pre-D51 live-login entrypoints are retired as current gates; only
 the explicit project enrollment command may start provider login or OAuth UI.
 The current H2 v12 contract SHA-256 is
-`8b61e47af7d468a22b9e96a867a4690043de1dd065c2a4aa640e299b3dde34e4`;
+`07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`;
 its sanitized capture/live result/provider evidence/project OAuth lifecycle/model
-observation schemas are v8/v9/v8/v1/v2.
+observation schemas are v8/v10/v8/v1/v3. The live result and contract both bind the
+exact production gateway sidecar source SHA-256, so a pre-D73 H2 artifact is rejected.
+The current production gateway sidecar
+program SHA-256 is
+`165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675`.
+The D74 runtime lock was regenerated twice from the fresh live evidence with
+byte-identical output; its SHA-256 is
+`09461098f41b0dafd70019022b008ef0812df85c201bc54a1d9b424c75c79978`.
+Two independently resolved, production-bound manifests were also byte-identical;
+the D75 Step 10 manifest SHA-256 is
+`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`.
+After exact authorization, its formal execution safely sealed the first Codex
+Self Improvement Loop run, then stopped at a reached `RunAbort` in task position 4
+of the Codex AI Wiki No Router run. The close barrier completed through
+`before_usage_seal_completed` but `usage_sealed` failed closed; the run was classified
+`InfrastructureInvalid`, emergency cleanup was proven safe, the remaining four runs
+did not start, and no experiment audit, summary, score, or report was produced. This
+was not an OAuth failure, and no `aml-*` Docker resource remained.
+
+The retained D74 Claude v5 and Codex v3 READY envelopes have SHA-256
+`98fef648adfbe4ea30481c1910cafad3e2d0e9797a81f003c2863e66178ef4b3`
+and `d5b507ee224e90dc87ba91a68970f8db02507398c4ffd31c4895e0f01c8b4874`.
+The D74 passing H2 result has SHA-256
+`f0099ff9737e1b059c2af6a55c9a985db36c4322119ae482ed71994f433e8351`.
+The historical D71 authorized formal manifest has SHA-256
+`5c2a849c5109071bef2091f59d6fd6e05810bdfa995d28c762e7213bf7d34723`,
+and its canonical score/report JSON has SHA-256
+`23184c223f79435dcddccc63f0bac514422da92a29c38a6fa6de0ada66ea9d50`.
+Codex completed all four positions for all three mechanism variants. Claude reached
+completed prefixes of three, three, and two positions for Self Improvement Loop,
+AI Wiki No Router, and the none calibration respectively; each later failure was a
+clean benchmark outcome rather than an evidence or infrastructure failure.
+These D71/D72 hashes remain immutable historical evidence, but their old or absent
+gateway-program binding cannot close the current D73 READY/H2/runtime-lock gates.
 
 The separate credential-free D53 proof runs the current production image with
 `--cap-drop ALL` and adds exactly `CHOWN`, `DAC_READ_SEARCH`, `KILL`, `SETGID`,
@@ -131,7 +170,8 @@ coverage of transient, deleted, or derived encodings. The credential-free hook
 relay assigns one non-reusable dispatch id per provider delivery and only replays a cached
 result for a transport retry of that same id; it does not claim provider-level
 exactly-once. These checks are documented under `tools/feasibility_checks`; no formal
-BenchmarkRun has started, and formal execution still requires exact-manifest authorization.
+rerun is implicitly authorized by the completed Step 10 execution. Any future formal
+execution remains subject to a newly generated exact manifest and its own authorization.
 
 Claude READY-reuse materialization failures retain only one of four fixed outer phases.
 After a proven bootstrap abort, an `initial_generation` failure may additionally retain

@@ -50,6 +50,7 @@ from agent_memory_lab.models.run_records import AttemptRecord, RunRecordEnvelope
 from agent_memory_lab.run_records.encoding import encode_run_record_envelope
 from agent_memory_lab.run_records.secret_filtering import (
     RejectingExactValueRunRecordSecretFilter,
+    filter_run_record_envelope,
 )
 
 
@@ -74,7 +75,7 @@ def _model_runtime_observation_payload(
 ) -> dict[str, object]:
     inference_observed = inference_request_count > 0
     return {
-        "schema_version": ("agent-memory-lab.gateway-model-runtime-observation/v2"),
+        "schema_version": ("agent-memory-lab.gateway-model-runtime-observation/v3"),
         "provider": provider.value,
         "model_runtime": {
             "requested_model_id": "gpt-5",
@@ -90,6 +91,7 @@ def _model_runtime_observation_payload(
         "inference_request_count": inference_request_count,
         "request_envelope_observed_count": inference_request_count,
         "response_model_observed_count": 0,
+        "claude_stream_error_response_count": 0,
         "resolution_source": ("request_model_identity" if inference_observed else "not_observed"),
         "requested_model_observed_at_gateway": inference_observed,
         "resolved_model_observed_at_gateway": inference_observed,
@@ -663,6 +665,10 @@ def test_formal_record_encoding_retains_gateway_model_observation_preimage() -> 
         payload=replace(attempt, phase_evidence=phase),
     )
 
+    assert filter_run_record_envelope(
+        envelope,
+        RejectingExactValueRunRecordSecretFilter(),
+    ) is envelope
     encoded = json.loads(encode_run_record_envelope(envelope))
     retained = encoded["payload"]["phase_evidence"]["authoritative_gateway_close"]
     assert retained["provider"] == "codex"
@@ -672,6 +678,50 @@ def test_formal_record_encoding_retains_gateway_model_observation_preimage() -> 
     assert json.loads(retained["model_runtime_observation_canonical_json"]) == json.loads(
         gateway.model_runtime_observation_canonical_json
     )
+
+
+def test_formal_record_encoding_excludes_rotation_registration_capability() -> None:
+    from tests.integration.test_run_recorder import attempt_record
+
+    attempt = attempt_record()
+    gateway = replace(
+        _evidence(),
+        attempt_id=attempt.attempt_id,
+        grant_id=attempt.phase_evidence.grant_id,
+    )
+    rotation = _rotation_registration(
+        coding_task_id=gateway.coding_task_id,
+        gateway_identity_id=gateway.gateway_identity_id,
+        generation_id=f"{attempt.attempt_id}:oauth-rotation",
+    )
+    phase = replace(
+        attempt.phase_evidence,
+        model_usage=AgentPhaseUsageEvidence(usage_observed=True),
+        authoritative_gateway_close=gateway,
+        credential_rotation_registration=rotation,
+    )
+    envelope = RunRecordEnvelope(
+        schema_version=1,
+        record_id="record-rotation-registration",
+        sequence_number=1,
+        recorded_at_utc=datetime(2026, 7, 20, tzinfo=UTC),
+        task_position=attempt.task_position,
+        payload=replace(attempt, phase_evidence=phase),
+    )
+
+    encoded = json.loads(encode_run_record_envelope(envelope))
+    registration = encoded["payload"]["phase_evidence"][
+        "credential_rotation_registration"
+    ]["secret_registration"]
+    assert set(registration) == {
+        "generation",
+        "generation_id",
+        "raw_owner_destroyed",
+        "registered_value_count",
+        "registration_context_sha256",
+        "secret_registration_completed",
+    }
+    assert "_authority" not in registration
 
 
 def _attempt_with_gateway_identity(

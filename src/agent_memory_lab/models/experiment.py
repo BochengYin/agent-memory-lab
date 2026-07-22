@@ -354,7 +354,7 @@ class RuntimeContainerImageDeclaration:
     content_id: str
     platform: str
     python_version: str
-    node_version: str
+    node_version: str | None
     cli_versions: tuple[RuntimeCliVersionPin, ...]
     dependency_versions: tuple[RuntimeDependencyVersionPin, ...]
     tools: tuple[RuntimeToolPin, ...]
@@ -367,7 +367,8 @@ class RuntimeContainerImageDeclaration:
         if re.fullmatch(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*", self.platform) is None:
             raise ValueError("runtime image platform is invalid")
         _validate_runtime_text("python_version", self.python_version)
-        _validate_runtime_text("node_version", self.node_version)
+        if self.node_version is not None:
+            _validate_runtime_text("node_version", self.node_version)
         _validate_unique_sorted_runtime_tuple(
             "cli_versions",
             self.cli_versions,

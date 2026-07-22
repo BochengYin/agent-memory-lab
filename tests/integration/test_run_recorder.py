@@ -91,6 +91,7 @@ from agent_memory_lab.models.run_records import (
     AgentPhaseCloseFailureKind,
     AgentPhaseClosePartialRecord,
     AttemptRecord,
+    EmergencyEnvironmentCleanupEvidence,
     EnvironmentCloseEvidence,
     PartialAttemptRecord,
     PolicyResolutionRecord,
@@ -1511,6 +1512,46 @@ def test_position_reached_remains_true_when_pre_setup_evaluation_aborts(tmp_path
     with pytest.raises(PositionJournalStateError, match="excluded disposition"):
         recorder.record_disposition(BenchmarkRunDisposition.SCORED)
     recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
+
+
+def test_reached_abort_accepts_emergency_cleanup_after_disposition_before_audit(
+    tmp_path: Path,
+) -> None:
+    recorder = recorder_with_resolved_policies(tmp_path / "run-records")
+    position = recorder.open_position(1)
+    record_abort_incident(position, 1)
+    record_close_evidence(position, 1)
+    position.record_run_abort(
+        RunAbort(
+            phase=RunPhase.AGENT,
+            target_task_position=1,
+            reached_task_position=1,
+            partial_state=RunPartialState.AGENT_PARTIAL,
+            evidence_integrity=False,
+        )
+    )
+    position.seal()
+    recorder.record_disposition(BenchmarkRunDisposition.INFRASTRUCTURE_INVALID)
+
+    recorder.record_emergency_environment_cleanup(
+        EmergencyEnvironmentCleanupEvidence(
+            evidence_id="run-1:emergency-environment-cleanup",
+            resolved_timeout_seconds=60,
+            started_monotonic=10.0,
+            deadline_monotonic=70.0,
+            ended_monotonic=11.0,
+            registered_cleanup_ids=(),
+            attempts=(),
+            clock_integrity=True,
+            resource_cleanup_safe=True,
+            batch_continuation_safe=False,
+        )
+    )
+
+    assert isinstance(
+        recorder.envelopes[-1].payload,
+        EmergencyEnvironmentCleanupEvidence,
+    )
 
 
 @pytest.mark.parametrize(

@@ -23,9 +23,14 @@ from tools.feasibility_checks.container_execution_hook_init_only import (
     production_topology,
 )
 from tools.feasibility_checks.container_execution_hook_init_only.live_runner import (
+    HookImplementationStrategy,
     HookLiveProvider,
     ProviderHookLiveGateFailed,
     build_provider_live_request,
+    expected_provider_hook_cadence,
+)
+from tools.feasibility_checks.container_execution_hook_init_only.context_nonce_contract import (
+    PrivateContextNoncePlan,
 )
 from tools.feasibility_checks.container_execution_hook_init_only.probe_asset_contract import (
     EXPECTED_HOOK_PROBE_HANDLER_SHA256,
@@ -40,6 +45,7 @@ from tools.feasibility_checks.container_execution_hook_init_only.production_live
 )
 from tools.feasibility_checks.container_execution_hook_init_only.production_topology import (
     CredentialFreeProductionHookProviderRuntime,
+    ProductionProjectOAuthEnrollmentBootstrap,
     ProductionProjectOAuthSourceBootstrap,
     build_default_production_hook_dependencies,
     build_production_hook_sidecar_manifest,
@@ -127,6 +133,261 @@ def test_default_dependency_builder_never_installs_interactive_oauth(
     assert runtime.close_resources() is True
 
 
+def test_codex_project_and_exact_hook_trust_are_preseeded_without_bypass() -> None:
+    class RecordingDocker:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, ...]] = []
+
+        def run(self, *arguments: str, **_keywords: object):
+            self.calls.append(arguments)
+            if len(self.calls) == 1:
+                return subprocess.CompletedProcess(
+                    arguments,
+                    0,
+                    "codex-project-proven\n",
+                    "",
+                )
+            return subprocess.CompletedProcess(
+                arguments,
+                0,
+                "codex-hook-trust-proven\n",
+                "",
+            )
+
+    docker = RecordingDocker()
+    runtime = object.__new__(CredentialFreeProductionHookProviderRuntime)
+    runtime._provider = HookLiveProvider.CODEX
+    runtime._docker = docker
+    runtime._agent_container_name = "codex-agent"
+    runtime._request = build_provider_live_request(HookLiveProvider.CODEX)
+
+    runtime._prepare_codex_project()
+    assert runtime._preseed_codex_hook_trust() is True
+
+    assert len(docker.calls) == 2
+    assert docker.calls[0][:7] == (
+        "exec",
+        "--user",
+        "10001:10001",
+        "codex-agent",
+        "python3",
+        "-c",
+        production_topology._PREPARE_CODEX_PROJECT_SOURCE,
+    )
+    assert docker.calls[1][:7] == (
+        "exec",
+        "--user",
+        "10001:10001",
+        "codex-agent",
+        "python3",
+        "-c",
+        production_topology._PRESEED_CODEX_HOOK_TRUST_SOURCE,
+    )
+    assert (
+        docker.calls[1][8]
+        == runtime._request.expected_probe_configuration_sha256
+    )
+    assert "--dangerously-bypass-hook-trust" not in (
+        production_topology._PRESEED_CODEX_HOOK_TRUST_SOURCE
+    )
+    assert '"postToolUse"' in production_topology._PRESEED_CODEX_HOOK_TRUST_SOURCE
+    assert '"sessionStart"' in production_topology._PRESEED_CODEX_HOOK_TRUST_SOURCE
+    assert '"userPromptSubmit"' in production_topology._PRESEED_CODEX_HOOK_TRUST_SOURCE
+    assert '"trusted_hash"' in production_topology._PRESEED_CODEX_HOOK_TRUST_SOURCE
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr"),
+    (
+        (1, "", ""),
+        (0, "", ""),
+        (0, "unexpected\n", ""),
+        (0, "codex-hook-trust-proven\n", "unexpected"),
+    ),
+)
+def test_codex_exact_hook_trust_preseed_fails_closed(
+    returncode: int,
+    stdout: str,
+    stderr: str,
+) -> None:
+    class RecordingDocker:
+        def run(self, *arguments: str, **_keywords: object):
+            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr)
+
+    runtime = object.__new__(CredentialFreeProductionHookProviderRuntime)
+    runtime._provider = HookLiveProvider.CODEX
+    runtime._docker = RecordingDocker()
+    runtime._agent_container_name = "codex-agent"
+    runtime._request = build_provider_live_request(HookLiveProvider.CODEX)
+
+    assert runtime._preseed_codex_hook_trust() is False
+
+
+def test_codex_project_configuration_and_trust_follow_oauth_materialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+
+    class Bootstrap:
+        def bootstrap_official_user_assisted(self, **_arguments: object) -> bool:
+            events.append("oauth")
+            return True
+
+    runtime = object.__new__(CredentialFreeProductionHookProviderRuntime)
+    runtime._provider = HookLiveProvider.CODEX
+    runtime._oauth_bootstrap = Bootstrap()
+    runtime._gateway_runtime = object()
+    runtime._agent_container_id = "agent-id"
+    runtime._agent_container_name = "agent-name"
+    runtime._docker = object()
+    runtime._opened = True
+    runtime._closed = False
+    runtime._probe_assets = build_provider_hook_probe_assets("codex")
+    runtime._project_oauth_source_evidence = None
+    runtime._isolated_oauth_bootstrap_proven = False
+    monkeypatch.setattr(
+        runtime,
+        "_prepare_codex_project",
+        lambda: events.append("project"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_write_agent_configuration",
+        lambda assets: events.append(f"configuration:{assets.provider}"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_preseed_codex_hook_trust",
+        lambda: events.append("trust") or True,
+    )
+
+    assert runtime.bootstrap_official_user_assisted() is True
+    assert runtime._isolated_oauth_bootstrap_proven is True
+    assert events == ["oauth", "project", "configuration:codex", "trust"]
+
+
+def test_explicit_codex_enrollment_does_not_touch_its_destroyed_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bootstrap = object.__new__(ProductionProjectOAuthEnrollmentBootstrap)
+    monkeypatch.setattr(
+        ProductionProjectOAuthEnrollmentBootstrap,
+        "bootstrap_official_user_assisted",
+        lambda self, **_arguments: True,
+    )
+    runtime = object.__new__(CredentialFreeProductionHookProviderRuntime)
+    runtime._provider = HookLiveProvider.CODEX
+    runtime._oauth_bootstrap = bootstrap
+    runtime._gateway_runtime = object()
+    runtime._agent_container_id = "destroyed-by-enrollment"
+    runtime._agent_container_name = "agent-name"
+    runtime._docker = object()
+    runtime._opened = True
+    runtime._closed = False
+    runtime._probe_assets = build_provider_hook_probe_assets("codex")
+    runtime._project_oauth_source_evidence = None
+    runtime._isolated_oauth_bootstrap_proven = False
+    monkeypatch.setattr(
+        runtime,
+        "_prepare_codex_project",
+        lambda: pytest.fail("destroyed enrollment Agent must not be touched"),
+    )
+
+    assert runtime.bootstrap_official_user_assisted() is True
+    assert runtime._isolated_oauth_bootstrap_proven is True
+
+
+def test_codex_hook_configuration_is_not_presented_to_oauth_before_bootstrap() -> None:
+    source = Path(production_topology.__file__).read_text(encoding="utf-8")
+    open_body = source.split(
+        "    def open(\n",
+        1,
+    )[1].split(
+        "    def build_private_state(\n",
+        1,
+    )[0]
+
+    assert "if self._provider is HookLiveProvider.CLAUDE:" in open_body
+    assert "self._prepare_codex_project()" not in open_body
+
+
+def test_dispatch_evidence_export_crosses_sidecar_fifo_barrier_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class RecordingDocker:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, ...]] = []
+
+        def run(self, *arguments: str, **_keywords: object):
+            self.calls.append(arguments)
+            if len(self.calls) == 1:
+                return subprocess.CompletedProcess(arguments, 0, "barrier-proven\n", "")
+            return subprocess.CompletedProcess(arguments, 0, "sealed-evidence", "")
+
+    docker = RecordingDocker()
+    runtime = object.__new__(CredentialFreeProductionHookProviderRuntime)
+    runtime._provider = HookLiveProvider.CLAUDE
+    runtime._docker = docker
+    runtime._sidecar_container_id = "sidecar-id"
+    runtime._sidecar_container_name = "sidecar-name"
+    runtime._request = build_provider_live_request(HookLiveProvider.CLAUDE)
+    expected = object()
+    monkeypatch.setattr(
+        production_topology,
+        "parse_sanitized_hook_dispatch_evidence",
+        lambda serialized, *, expected_coding_task_id: expected,
+    )
+
+    observed, audit = runtime._read_hook_dispatch_evidence(
+        timeout_seconds=10.0,
+        audit_strategy=None,
+    )
+
+    assert observed is expected
+    assert audit is None
+    assert len(docker.calls) == 2
+    assert docker.calls[0][:7] == (
+        "exec",
+        "--user",
+        "0:0",
+        "sidecar-name",
+        "python3",
+        "-c",
+        production_topology._HOOK_DISPATCH_FIFO_BARRIER_SOURCE,
+    )
+    assert docker.calls[0][7] == production_topology._HOOK_DISPATCH_SOCKET_PATH
+    assert docker.calls[1][5:] == (
+        production_topology._HOOK_SERVER_PATH,
+        "--export-evidence",
+    )
+
+
+def test_dispatch_evidence_export_rejects_an_unproven_sidecar_fifo_barrier() -> None:
+    class RecordingDocker:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, ...]] = []
+
+        def run(self, *arguments: str, **_keywords: object):
+            self.calls.append(arguments)
+            return subprocess.CompletedProcess(arguments, 0, "unexpected\n", "")
+
+    docker = RecordingDocker()
+    runtime = object.__new__(CredentialFreeProductionHookProviderRuntime)
+    runtime._provider = HookLiveProvider.CLAUDE
+    runtime._docker = docker
+    runtime._sidecar_container_id = "sidecar-id"
+    runtime._sidecar_container_name = "sidecar-name"
+    runtime._request = build_provider_live_request(HookLiveProvider.CLAUDE)
+
+    with pytest.raises(RuntimeError, match="FIFO barrier failed"):
+        runtime._read_hook_dispatch_evidence(
+            timeout_seconds=10.0,
+            audit_strategy=None,
+        )
+
+    assert len(docker.calls) == 1
+
+
 @pytest.mark.parametrize("provider", tuple(HookLiveProvider))
 def test_enrollment_topology_binds_the_official_oauth_proxy_alias(
     monkeypatch: pytest.MonkeyPatch,
@@ -141,6 +402,8 @@ def test_enrollment_topology_binds_the_official_oauth_proxy_alias(
     class AliasObserved(RuntimeError):
         pass
 
+    request = build_provider_live_request(provider)
+
     class Docker:
         def resolve_local_image(self, image_tag: str) -> object:
             assert image_tag == DEFAULT_IMAGE_TAG
@@ -152,6 +415,9 @@ def test_enrollment_topology_binds_the_official_oauth_proxy_alias(
     def capture_bundle(**values: object) -> object:
         assert values["model_network_alias"] == "model"
         assert values["oauth_network_alias"] == expected_oauth_alias
+        identity = values["identity"]
+        assert identity.coding_task_id == f"h2-{provider.value}-hook-probe"
+        assert identity.identity_id == f"h2-gateway-{provider.value}-proxyalias"
         raise AliasObserved
 
     monkeypatch.setattr(
@@ -174,7 +440,7 @@ def test_enrollment_topology_binds_the_official_oauth_proxy_alias(
 
     with pytest.raises(AliasObserved):
         runtime.open(
-            request=build_provider_live_request(provider),
+            request=request,
             probe_assets=build_provider_hook_probe_assets(provider.value),
             isolation_plan=build_production_hook_isolation_plan(),
         )
@@ -467,3 +733,183 @@ def test_real_credential_free_default_topology_opens_proves_routes_and_cleans(
 
     assert cleanup_proven is True
     assert runtime.close_resources() is False
+
+
+def test_real_credential_free_claude_two_strategy_activations_are_proven(
+    tmp_path: Path,
+) -> None:
+    docker_executable = shutil.which("docker")
+    if docker_executable is None:
+        pytest.skip("Docker CLI is unavailable")
+    docker = IsolatedDockerClient(
+        tmp_path / "docker-activation",
+        docker_executable=docker_executable,
+    )
+    try:
+        daemon = docker.run("version", "--format", "{{.Server.Version}}", check=False)
+        agent_image = docker.resolve_local_image(DEFAULT_IMAGE_TAG)
+    except (RuntimeError, subprocess.SubprocessError):
+        pytest.skip("local Docker fixture is unavailable")
+    if daemon.returncode != 0 or agent_image is None:
+        pytest.skip("local Docker fixture is unavailable")
+
+    class CredentialFreeBootstrapProbe:
+        def bootstrap_official_user_assisted(
+            self,
+            *,
+            gateway_runtime,
+            **_arguments: object,
+        ) -> bool:
+            activated = gateway_runtime.open_oauth_bootstrap(
+                bootstrap_id="credential-free-activation-probe"
+            )
+            closed = gateway_runtime.close_oauth_bootstrap()
+            return activated.binding == closed.binding
+
+    runtime, private_state_factory = build_default_production_hook_dependencies(
+        HookLiveProvider.CLAUDE,
+        oauth_bootstrap=CredentialFreeBootstrapProbe(),
+    )
+    request = build_provider_live_request(HookLiveProvider.CLAUDE)
+    private_state = None
+    cleanup_proven = False
+    try:
+        names = runtime.open(
+            request=request,
+            probe_assets=build_provider_hook_probe_assets("claude"),
+            isolation_plan=build_production_hook_isolation_plan(),
+        )
+        private_state = private_state_factory(names)
+        assert private_state.prove_topology() is True
+        nonce_plan = PrivateContextNoncePlan(request.context_nonce)
+        stage = private_state.stage(
+            HookImplementationStrategy.CLI_RESUME,
+            plan=nonce_plan,
+        )
+        assert stage.proves(nonce_plan) is True
+        assert runtime.prove_declared_routes() is True
+        assert runtime.bootstrap_official_user_assisted() is True
+        activation_failures: list[str] = []
+        gateway = runtime._gateway_runtime
+        assert gateway is not None
+        original_activate_attempt = gateway.activate_attempt
+
+        def capture_activation_failure(**arguments: object) -> object:
+            try:
+                return original_activate_attempt(**arguments)
+            except BaseException as error:
+                activation_failures.append(type(error).__name__)
+                raise
+
+        gateway.activate_attempt = capture_activation_failure  # type: ignore[method-assign]
+
+        assert (
+            runtime.activate_strategy(
+                HookImplementationStrategy.CLI_RESUME,
+                hard_timeout_seconds=request.hard_timeout_seconds,
+            )
+            is True
+        ), (runtime.activation_failure_stage, activation_failures)
+        hook_id_by_event = dict(
+            zip(
+                production_topology.probe_events_for_provider("claude"),
+                HOOK_PROBE_HOOK_IDS,
+                strict=False,
+            )
+        )
+        dispatch_source = r"""
+import json
+import subprocess
+import sys
+
+event = sys.argv[1]
+payload = {
+    "hook_event_name": event,
+    "session_id": "credential-free-dispatch-probe",
+}
+if event == "PostToolUse":
+    payload["tool_name"] = "Bash"
+    payload["tool_response"] = {"status": "synthetic"}
+completed = subprocess.run(
+    [
+        "/opt/agent-memory-lab/bin/hook-dispatch-relay",
+        "--provider-id", "claude-code",
+        "--contribution-id", "agent-memory-lab-context-stop-probe",
+        "--hook-id", sys.argv[2],
+    ],
+    input=(json.dumps(payload, sort_keys=True) + "\n").encode("utf-8"),
+    capture_output=True,
+    check=False,
+)
+allowed = {0, 2} if event == "Stop" else {0}
+raise SystemExit(0 if completed.returncode in allowed else 71)
+"""
+        first_order, _first_counts = expected_provider_hook_cadence(
+            "claude",
+            HookImplementationStrategy.CLI_RESUME.value,
+        )
+        for event in first_order:
+            dispatched = docker.run(
+                "exec",
+                "--user",
+                "10001:10001",
+                names.agent_container_name,
+                "python3",
+                "-c",
+                dispatch_source,
+                event,
+                hook_id_by_event[event],
+                check=False,
+            )
+            assert (dispatched.returncode, dispatched.stdout, dispatched.stderr) == (
+                0,
+                "",
+                "",
+            )
+        destroyed_before_seal = []
+
+        def finish_dispatch_before_usage_seal(remaining: float) -> bool:
+            destroyed = private_state.destroy(
+                HookImplementationStrategy.CLI_RESUME,
+                plan=nonce_plan,
+            )
+            destroyed_before_seal.append(destroyed)
+            return destroyed.proves(nonce_plan) is True and (
+                runtime._finish_strategy_dispatch_range(
+                    HookImplementationStrategy.CLI_RESUME,
+                    timeout_seconds=remaining,
+                )
+                is True
+            )
+
+        first_close = gateway.close_attempt(
+            grant_id="h2-claude-cli_resume-grant",
+            close_timeout_seconds=20,
+            stop_agent_processes=lambda _remaining: 0,
+            drain_agent_process_streams=lambda _remaining: True,
+            observe_agent_process_count=lambda _remaining: 0,
+            before_usage_seal=finish_dispatch_before_usage_seal,
+        )
+        assert first_close.operations[-1] == "grant_revoked"
+        assert len(destroyed_before_seal) == 1
+        runtime._active_strategy = None
+        runtime._active_attempt_id = None
+        runtime._active_grant_id = None
+        runtime._active_process_transport = None
+        second_stage = private_state.stage(
+            HookImplementationStrategy.LONG_LIVED_PROCESS,
+            plan=nonce_plan,
+        )
+        assert second_stage.proves(nonce_plan) is True
+
+        assert (
+            runtime.activate_strategy(
+                HookImplementationStrategy.LONG_LIVED_PROCESS,
+                hard_timeout_seconds=request.hard_timeout_seconds,
+            )
+            is True
+        ), (runtime.activation_failure_stage, activation_failures)
+    finally:
+        cleanup_proven = runtime.close_resources()
+
+    assert cleanup_proven is True

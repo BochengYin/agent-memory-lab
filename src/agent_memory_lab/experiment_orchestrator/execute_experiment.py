@@ -14,7 +14,9 @@ from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
 from agent_memory_lab.experiment_orchestrator.execute_run import (
     FormalRunAborted,
     FormalRunEnvironmentFactory,
+    FormalRunExecutionError,
     FormalRunIsolationUnproven,
+    FormalRunReachedAbort,
     RawFormalRunExecution,
     execute_run,
 )
@@ -71,6 +73,29 @@ class FormalExperimentExecutionResult:
     runs: tuple[CompletedFormalRun, ...]
     score: ExperimentScore
     scheduler_stop: FormalSchedulerStopEvidence | None = None
+
+
+class FormalExperimentReachedAbort(FormalRunExecutionError):
+    """A reached run sealed safely, but the authorized schedule stopped before audit."""
+
+    def __init__(
+        self,
+        *,
+        run: RawFormalRunExecution,
+        remaining_run_ids: tuple[str, ...],
+    ) -> None:
+        if type(run) is not RawFormalRunExecution or run.raw_execution is not None:
+            raise TypeError("run must be a raw-outcome-less RawFormalRunExecution")
+        if type(remaining_run_ids) is not tuple or any(
+            type(run_id) is not str or not run_id for run_id in remaining_run_ids
+        ):
+            raise TypeError("remaining_run_ids must contain non-empty string ids")
+        self.run = run
+        self.remaining_run_ids = remaining_run_ids
+        super().__init__(
+            "formal experiment stopped after a safely sealed reached RunAbort; "
+            "remaining BenchmarkRuns did not start and no audit, summary, or score was produced"
+        )
 
 
 @dataclass(frozen=True)
@@ -140,6 +165,12 @@ def execute_experiment(
             if not aborted.continuation_safe:
                 raise
             run = aborted.run
+        except FormalRunReachedAbort as reached_abort:
+            remaining_runs = manifest.schedule.runs[run_index + 1 :]
+            raise FormalExperimentReachedAbort(
+                run=reached_abort.run,
+                remaining_run_ids=tuple(run.run_id for run in remaining_runs),
+            ) from None
         except FormalRunIsolationUnproven as isolation_failure:
             run = isolation_failure.run
             raw_runs.append(run)

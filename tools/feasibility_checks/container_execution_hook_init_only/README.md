@@ -82,12 +82,16 @@ byte-validates exactly one executable and these pins:
 Both probe hashes and the SessionEnd capability/lifecycle fields are covered by
 each strategy's canonical evidence hash and transitively by the provider
 cadence/effect digest. The v12 canonical live contract SHA-256 is
-`8b61e47af7d468a22b9e96a867a4690043de1dd065c2a4aa640e299b3dde34e4`.
+`07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`.
 The production gateway sidecar program SHA-256 is
-`cdd866827ad088c03e7a548462fc3d726d4d55e47de4064753f29f2951358321`.
-The strict transport schemas are sanitized capture v8, live result v9,
+`165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675`.
+The strict transport schemas are sanitized capture v8, live result v10,
 provider evidence v8, project OAuth provider lifecycle v1, and gateway model
-runtime observation v2.
+runtime observation v3. A request rejected locally for an exact model-runtime
+envelope mismatch records `model_runtime_mismatch`, performs no provider write,
+and seals exact zero usage without poisoning provider model observation. A
+provider response or response-body ambiguity still poisons that observation and
+fails closed.
 
 The explicit Codex enrollment relay keeps provider RPC and raw process streams
 inside the disposable Agent container. Its dedicated fixed envelope carries
@@ -109,14 +113,15 @@ vocabulary must be absent unless declared. The gateway forwards only
 buffer's byte length for `Content-Length`, and never forwards the original raw
 request bytes.
 
-Each Claude strategy observes one nonfatal `HEAD` followed by one inference
-`POST`, so its authoritative model counts are received/provider/denied
-`2/1/1`, with one `route_not_declared` denial. Codex answers the exact local
+Each Claude strategy now proves five sequential inference `POST` requests, so
+its authoritative model counts are received/provider/denied `5/5/0`, with no
+denial category and five zero local-catalog prefixes. Codex answers the exact local
 catalog target `/backend-api/codex/models?client_version=0.144.1` with 404 and
-never forwards it. CLI resume observes catalog requests `2,3` before its two
-inference requests and counts `7/2/5`; the long-lived app-server strategy
-observes `2,1` and counts `5/2/3`. Each provider scenario has one 300-second
-absolute provider deadline and at most four model turns.
+never forwards it. CLI resume observes catalog requests `2,0,0,3,0` before
+its five inference requests and counts `10/5/5`; the long-lived app-server
+strategy observes `2,0,0,1,0` and counts `8/5/3`. Each provider scenario has
+one 300-second absolute provider deadline; the acknowledged H2 run allows at
+most 16 model turns in total and at most five per strategy.
 
 The request-bound parser still holds the current nonce plan and therefore
 checks every marker digest against that exact nonce before raw capture is
@@ -176,10 +181,10 @@ cadence/effect digest. No ambient
 provider credential source is read, the approved project source is read but is
 never mounted into the container, the project source remains persisted outside
 run artifacts, and raw credential values are absent from retained run
-artifacts. The production H2 bootstrap must project those facts from actual
+artifacts. The production H2 bootstrap projects those facts from actual
 project-source materialization evidence rather than an interactive bootstrap
-or constants. Until that wiring and one acknowledged run succeed, the H2 live
-evidence gate remains `OPEN`; implementation capability is not live evidence.
+or constants. The current acknowledged run completed that gate without opening
+provider OAuth UI.
 
 The fixed `agent-memory-lab.hook-init-only/v2` result explicitly reports the
 turn-bearing boundaries that this check cannot cross. The unresolved machine
@@ -199,7 +204,7 @@ The pinned SelfImprovementLoop mappings and handler I/O are now proven without
 credentials. Provider delivery and actual model-context visibility remain live
 session questions; the offline result does not relabel them as runtime proof.
 
-## Resolved substrate; OPEN OAuth/H2 live evidence gates
+## Resolved substrate and passing current OAuth/H2 live evidence
 
 Frozen v8.1 now resolves the missing-native-id case with the harness-owned hook
 dispatch relay. Each provider delivery receives a new, non-reusable
@@ -217,9 +222,11 @@ SelfImprovementLoop handlers explicitly declare
 `context_only_read_only`. A future MemoryState- or workspace-mutating handler
 without a provider native event id fails during rendering.
 
-This closes the specification/credential-free implementation gap, not the live
-evidence gate. Formal admission still requires pinned cadence and repeated-
-dispatch-effect evidence for each provider CLI contract. The production image
+The current retained D74 Claude v5 and Codex v3 READY-reuse envelopes pass, and the
+D74 H2 v12 result supplies the pinned cadence and repeated-dispatch-effect evidence
+required for both provider CLI contracts. It binds D72's fail-closed stream-error
+hardening through the exact gateway program commitment and has closed the current
+runtime-lock input gate. The production image
 and runtime composition now install the exact relay profile at
 `/opt/agent-memory-lab/bin/hook-dispatch-relay`, prove its private ledger is not
 mounted into the candidate namespace, and are locally pinned to Agent image
@@ -230,8 +237,24 @@ and whose parent provenance is
 `sha256:5bd4388e26bf2f11f4c3815ea52ca22c97010de04a7f49998a3fb683637a8e65`,
 and evaluator image
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
-This closes the current local image gate; it does not substitute for the open
-interactive OAuth/H2 evidence.
+The current H2 semantic contract SHA-256 is
+`07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`;
+the current D74 passing H2 live result SHA-256 is
+`f0099ff9737e1b059c2af6a55c9a985db36c4322119ae482ed71994f433e8351`.
+The two current D74 runtime-lock builds were byte-identical with SHA-256
+`09461098f41b0dafd70019022b008ef0812df85c201bc54a1d9b424c75c79978`;
+the two resulting production-bound manifests were byte-identical with SHA-256
+`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`.
+The exact digest was authorized and Step 10 safely stopped after the second scheduled
+run reached a task-position-4 `RunAbort`: its close prefix completed through
+`before_usage_seal_completed`, but `usage_sealed` failed closed. The first run's
+sealed journal SHA-256 is
+`48746d9301c5be8561a775476ebb6033834fd33afb78bc4aef86167cabd0bac9`;
+the aborted second run's sealed journal SHA-256 is
+`ad34ced24ff8d0dbb114d7c032d07c87be065c0af11b42cd467107039de6ca87`.
+No experiment audit, summary, score, or report was produced, and no `aml-*` Docker
+resource remained.
+The D71 runtime lock and its H2 result remain immutable historical evidence.
 
 The exit-2 evidence here is only a credential-free `SessionStart` dispatch; it
 does not prove `Stop` blocking. Passing both credential-free checks therefore

@@ -46,6 +46,9 @@ from agent_memory_lab.model_gateway.attempt_grant import (
     parse_gateway_model_runtime_observation_payload,
 )
 from agent_memory_lab.model_gateway.policy import GatewayDenialCategory
+from agent_memory_lab.model_gateway.production_sidecar import (
+    PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
+)
 from agent_memory_lab.models.experiment import ModelRequestParameter
 from agent_memory_lab.models.memory import validate_stable_identifier
 from tools.feasibility_checks.container_execution_hook_init_only.context_nonce_contract import (
@@ -93,6 +96,27 @@ _EXPECTED_CONFIGURATION_HASHES = {
     "codex": "02d971fbbb39e4ca3b2a9097bd5d4e24b88d08f018b718c9b6b0b5290a7558cb",
 }
 _EXPECTED_CLI_VERSIONS = {"claude": "2.1.185", "codex": "0.144.1"}
+_CLEANUP_FAILURE_OPERATIONS = frozenset(
+    {
+        "grant_revoke_started",
+        "agent_processes_stopped",
+        "inflight_requests_cancelled",
+        "streams_drained",
+        "quiescence_observed",
+        "before_usage_seal_completed",
+        "usage_sealed",
+        "grant_revoked",
+        "strategy_close",
+        "resource_cleanup",
+        "private_state_stage",
+        "strategy_activation",
+        "strategy_activation_precondition",
+        "strategy_activation_deadline",
+        "strategy_activation_dispatch_prefix",
+        "strategy_activation_process_transport",
+        "strategy_activation_gateway_activation",
+    }
+)
 _EXPECTED_EVENTS = {
     "claude": frozenset({"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"}),
     "codex": frozenset({"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"}),
@@ -106,31 +130,32 @@ _EXPECTED_MODEL_GATEWAY_POLICY = {
         (0, 0, 0, 0, 0),
     ),
     ("claude", "long_lived_process"): (
-        2,
-        1,
-        1,
-        (("route_not_declared", 1),),
-        (0,),
+        5,
+        5,
+        0,
+        (),
+        (0, 0, 0, 0, 0),
     ),
     ("codex", "cli_resume"): (
-        7,
-        2,
+        10,
+        5,
         5,
         (("local_catalog_fallback", 5),),
-        (2, 3),
+        (2, 0, 0, 3, 0),
     ),
     ("codex", "long_lived_process"): (
+        8,
         5,
-        2,
         3,
         (("local_catalog_fallback", 3),),
-        (2, 1),
+        (2, 0, 0, 1, 0),
     ),
 }
 _RELAY_IMPLEMENTATION_ID = "agent-memory-lab-hook-dispatch-relay"
 _RELAY_IMPLEMENTATION_VERSION = "1"
 _RELAY_PROFILE_SHA256 = "3f55cf987d62106bf157a16c111aaec14dd308c4b42adfb0047eaf7a3b657d5b"
 _MAXIMUM_SANITIZED_CAPTURE_BYTES = 64 * 1024
+_MAXIMUM_FAILURE_DIAGNOSTIC_REQUEST_COUNT = 256
 _SANITIZED_CAPTURE_SAFETY_FIELDS = frozenset(
     {
         "declared_gateway_only",
@@ -173,6 +198,28 @@ _INFERENCE_AFFECTING_MODEL_PARAMETER_NAMES = frozenset(
 
 SANITIZED_PROVIDER_EVIDENCE_FIELDS = PROVIDER_HOOK_STRATEGY_EVIDENCE_FIELDS
 
+_ISOLATED_CREDENTIAL_BOOTSTRAP_FAILURE_STAGES = frozenset(
+    {
+        "store_prepare",
+        "provider_refresh_process",
+        "provider_process_quiescence",
+        "credential_scan",
+        "rotation_export",
+        "keychain_writeback",
+        "deadline_commit",
+    }
+)
+_SANITIZED_CAPTURE_FAILURE_STAGES = frozenset(
+    {
+        "canonical_digest",
+        "dispatch_audit",
+        "envelope",
+        "event_shape",
+        "model_runtime",
+        "request_binding",
+        "typed_evidence",
+    }
+)
 _GATE_KINDS = frozenset(
     {
         "cleanup_unproven",
@@ -213,16 +260,33 @@ _GATE_KINDS = frozenset(
         "provider_event_count_mismatch",
         "provider_lifecycle_end_unproven",
         "provider_session_continuity_unproven",
+        "provider_turn_observation_unproven",
         "project_credential_source_persistence_unproven",
         "project_credential_source_read_unproven",
         "raw_credential_values_persisted_in_run_artifacts",
         "raw_provider_output_persisted",
         "resolved_image_invalid",
+        "sanitized_capture_parse_unproven",
+        "sanitized_capture_state_unproven",
+        "sanitized_capture_export_unproven",
         "stop_block_unproven",
         "stop_probe_asset_mismatch",
         "session_end_capability_mismatch",
     }
+) | frozenset(
+    f"isolated_credential_bootstrap_unproven_{stage}"
+    for stage in _ISOLATED_CREDENTIAL_BOOTSTRAP_FAILURE_STAGES
+) | frozenset(
+    f"sanitized_capture_{stage}_unproven" for stage in _SANITIZED_CAPTURE_FAILURE_STAGES
 )
+
+
+def isolated_credential_bootstrap_failure_kind(stage: object) -> str:
+    """Return one closed, secret-free bootstrap gate without exception details."""
+
+    if type(stage) is str and stage in _ISOLATED_CREDENTIAL_BOOTSTRAP_FAILURE_STAGES:
+        return f"isolated_credential_bootstrap_unproven_{stage}"
+    return "isolated_credential_bootstrap_unproven"
 
 
 class HookLiveProvider(StrEnum):
@@ -240,6 +304,25 @@ class SessionEndNativeHookStatus(StrEnum):
 
     DELIVERY_OBSERVED = "native_hook_delivery_observed"
     NATIVE_EVENT_UNAVAILABLE = "native_event_unavailable"
+
+
+class SanitizedCaptureValidationError(ValueError):
+    """One fixed parse stage with no provider content or exception detail."""
+
+    def __init__(self, stage: str) -> None:
+        if stage not in _SANITIZED_CAPTURE_FAILURE_STAGES:
+            raise ValueError("sanitized capture failure stage is not allowlisted")
+        self.stage = stage
+        super().__init__("provider sanitized capture is invalid")
+
+
+def sanitized_capture_failure_kind(error: object) -> str:
+    """Map one parser failure to an allowlisted, secret-free gate kind."""
+
+    stage = getattr(error, "stage", None)
+    if type(stage) is str and stage in _SANITIZED_CAPTURE_FAILURE_STAGES:
+        return f"sanitized_capture_{stage}_unproven"
+    return "sanitized_capture_parse_unproven"
 
 
 @dataclass(frozen=True)
@@ -625,6 +708,85 @@ class ProviderHookStrategyEvidence:
         return result
 
 
+@dataclass(frozen=True)
+class ModelGatewayPolicyFailureDiagnostic:
+    """Bounded, provider-content-free counts retained only on policy failure."""
+
+    implementation_strategy: HookImplementationStrategy
+    model_received_request_count: int
+    model_provider_request_count: int
+    model_denied_request_count: int
+    model_denial_category_counts: tuple[tuple[str, int], ...]
+    local_catalog_fallback_request_count: int
+    local_catalog_fallback_request_counts_before_inference_request: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        counts = (
+            self.model_received_request_count,
+            self.model_provider_request_count,
+            self.model_denied_request_count,
+            self.local_catalog_fallback_request_count,
+        )
+        if (
+            type(self.implementation_strategy) is not HookImplementationStrategy
+            or any(
+                type(count) is not int
+                or count < 0
+                or count > _MAXIMUM_FAILURE_DIAGNOSTIC_REQUEST_COUNT
+                for count in counts
+            )
+            or self.model_provider_request_count <= 0
+            or self.model_received_request_count
+            != self.model_provider_request_count + self.model_denied_request_count
+            or type(self.model_denial_category_counts) is not tuple
+            or any(
+                type(item) is not tuple
+                or len(item) != 2
+                or type(item[0]) is not str
+                or item[0] not in {category.value for category in GatewayDenialCategory}
+                or type(item[1]) is not int
+                or item[1] <= 0
+                or item[1] > _MAXIMUM_FAILURE_DIAGNOSTIC_REQUEST_COUNT
+                for item in self.model_denial_category_counts
+            )
+            or tuple(category for category, _count in self.model_denial_category_counts)
+            != tuple(sorted({category for category, _count in self.model_denial_category_counts}))
+            or sum(count for _category, count in self.model_denial_category_counts)
+            != self.model_denied_request_count
+            or self.local_catalog_fallback_request_count
+            != dict(self.model_denial_category_counts).get(
+                GatewayDenialCategory.LOCAL_CATALOG_FALLBACK.value,
+                0,
+            )
+            or type(self.local_catalog_fallback_request_counts_before_inference_request)
+            is not tuple
+            or len(self.local_catalog_fallback_request_counts_before_inference_request)
+            != self.model_provider_request_count
+            or any(
+                type(count) is not int
+                or count < 0
+                or count > self.local_catalog_fallback_request_count
+                for count in self.local_catalog_fallback_request_counts_before_inference_request
+            )
+        ):
+            raise ValueError("model gateway policy failure diagnostic is invalid")
+
+    def sanitized(self) -> dict[str, object]:
+        return {
+            "implementation_strategy": self.implementation_strategy.value,
+            "local_catalog_fallback_request_count": (
+                self.local_catalog_fallback_request_count
+            ),
+            "local_catalog_fallback_request_counts_before_inference_request": list(
+                self.local_catalog_fallback_request_counts_before_inference_request
+            ),
+            "model_denial_category_counts": dict(self.model_denial_category_counts),
+            "model_denied_request_count": self.model_denied_request_count,
+            "model_provider_request_count": self.model_provider_request_count,
+            "model_received_request_count": self.model_received_request_count,
+        }
+
+
 class ProviderHookLiveGateFailed(RuntimeError):
     """One fixed provider/strategy gate failed without retaining raw details."""
 
@@ -634,6 +796,7 @@ class ProviderHookLiveGateFailed(RuntimeError):
         provider: HookLiveProvider,
         strategy: HookImplementationStrategy | None,
         kind: str,
+        diagnostic: ModelGatewayPolicyFailureDiagnostic | None = None,
     ) -> None:
         if type(provider) is not HookLiveProvider:
             raise ValueError("provider must be a HookLiveProvider")
@@ -641,9 +804,18 @@ class ProviderHookLiveGateFailed(RuntimeError):
             raise ValueError("strategy must be a HookImplementationStrategy or None")
         if kind not in _GATE_KINDS:
             raise ValueError("provider live gate kind is not allowlisted")
+        if kind == "model_gateway_policy_evidence_mismatch":
+            if (
+                type(diagnostic) is not ModelGatewayPolicyFailureDiagnostic
+                or strategy is not diagnostic.implementation_strategy
+            ):
+                raise ValueError("model gateway policy failure requires exact diagnostic")
+        elif diagnostic is not None:
+            raise ValueError("provider live gate diagnostic is not allowed")
         self.provider = provider
         self.strategy = strategy
         self.kind = kind
+        self.diagnostic = diagnostic
         super().__init__(kind)
 
 
@@ -679,7 +851,7 @@ def parse_provider_hook_sanitized_capture(
         or type(expected_provider) is not HookLiveProvider
         or type(expected_strategy) is not HookImplementationStrategy
     ):
-        raise ValueError("provider sanitized capture is invalid")
+        raise SanitizedCaptureValidationError("envelope")
     try:
         value = json.loads(
             serialized,
@@ -687,7 +859,7 @@ def parse_provider_hook_sanitized_capture(
             parse_constant=_reject_json_constant,
         )
     except (UnicodeError, json.JSONDecodeError, ValueError):
-        raise ValueError("provider sanitized capture is invalid") from None
+        raise SanitizedCaptureValidationError("envelope") from None
     expected_fields = set(SANITIZED_PROVIDER_EVIDENCE_FIELDS) | {"schema_version"}
     if (
         type(value) is not dict
@@ -696,17 +868,18 @@ def parse_provider_hook_sanitized_capture(
         or value["provider"] != expected_provider.value
         or value["implementation_strategy"] != expected_strategy.value
     ):
-        raise ValueError("provider sanitized capture is invalid")
+        raise SanitizedCaptureValidationError("envelope")
     safety = value["safety"]
     if type(safety) is not dict or set(safety) != _SANITIZED_CAPTURE_SAFETY_FIELDS:
-        raise ValueError("provider sanitized capture is invalid")
+        raise SanitizedCaptureValidationError("envelope")
     model_runtime = value["model_runtime"]
     if type(model_runtime) is not dict or set(model_runtime) != {
         "model_request_parameters",
         "requested_model_id",
         "resolved_model_id",
     }:
-        raise ValueError("provider sanitized capture is invalid")
+        raise SanitizedCaptureValidationError("envelope")
+    stage = "event_shape"
     try:
         event_order = _strict_string_tuple(value["event_order"])
         event_counts_by_name = _strict_int_mapping(value["event_counts"])
@@ -729,6 +902,7 @@ def parse_provider_hook_sanitized_capture(
             context_effects_by_event
         ) != set(CONTEXT_EFFECT_EVENTS):
             raise ValueError
+        stage = "model_runtime"
         model_request_parameters = _strict_model_request_parameters(
             model_runtime["model_request_parameters"]
         )
@@ -738,6 +912,7 @@ def parse_provider_hook_sanitized_capture(
         model_denial_category_counts_by_name = _strict_int_mapping_allow_empty(
             value["model_denial_category_counts"]
         )
+        stage = "dispatch_audit"
         coding_task_identity_sha256 = _strict_string(value["coding_task_identity_sha256"])
         dispatch_audit_evidence = parse_provider_hook_dispatch_audit_evidence(
             value["dispatch_audit_evidence"],
@@ -745,6 +920,7 @@ def parse_provider_hook_sanitized_capture(
             expected_strategy=expected_strategy.value,
             expected_coding_task_identity_sha256=(coding_task_identity_sha256),
         )
+        stage = "typed_evidence"
         evidence = ProviderHookStrategyEvidence(
             provider=expected_provider,
             implementation_strategy=expected_strategy,
@@ -836,6 +1012,7 @@ def parse_provider_hook_sanitized_capture(
             hard_timeout_seconds=_strict_int(safety["hard_timeout_seconds"]),
         )
         validate_provider_strategy_evidence(evidence)
+        stage = "request_binding"
         if (
             expected_context_nonce_sha256 is not None
             and evidence.context_nonce_sha256 != expected_context_nonce_sha256
@@ -844,10 +1021,13 @@ def parse_provider_hook_sanitized_capture(
             and evidence.context_marker_sha256_by_event != expected_context_marker_sha256_by_event
         ):
             raise ValueError
+        stage = "canonical_digest"
         if value["canonical_evidence_sha256"] != evidence.sanitized()["canonical_evidence_sha256"]:
             raise ValueError
-    except (KeyError, TypeError, ValueError, ProviderHookLiveGateFailed):
-        raise ValueError("provider sanitized capture is invalid") from None
+    except ProviderHookLiveGateFailed:
+        raise
+    except (KeyError, TypeError, ValueError):
+        raise SanitizedCaptureValidationError(stage) from None
     return evidence
 
 
@@ -1039,7 +1219,24 @@ def validate_provider_strategy_evidence(
         evidence.model_runtime_observation.local_catalog_fallback_request_count
         != expected_local_catalog_fallback_count
     ):
-        fail("model_gateway_policy_evidence_mismatch")
+        raise ProviderHookLiveGateFailed(
+            provider=provider,
+            strategy=strategy,
+            kind="model_gateway_policy_evidence_mismatch",
+            diagnostic=ModelGatewayPolicyFailureDiagnostic(
+                implementation_strategy=strategy,
+                model_received_request_count=evidence.model_received_request_count,
+                model_provider_request_count=evidence.model_provider_request_count,
+                model_denied_request_count=evidence.model_denied_request_count,
+                model_denial_category_counts=evidence.model_denial_category_counts,
+                local_catalog_fallback_request_count=(
+                    evidence.model_runtime_observation.local_catalog_fallback_request_count
+                ),
+                local_catalog_fallback_request_counts_before_inference_request=(
+                    evidence.model_runtime_observation.local_catalog_fallback_request_counts_before_inference_request
+                ),
+            ),
+        )
     if evidence.declared_gateway_only is not True:
         fail("declared_gateway_route_unproven")
     if evidence.isolated_credential_bootstrap is not True:
@@ -1158,9 +1355,23 @@ def run_acknowledged(
         except BaseException:
             cleanup_proven = False
         if not cleanup_proven:
-            return _failed_payload(driver.provider, "cleanup_unproven", False), 1
+            operation = getattr(driver, "cleanup_failure_operation", None)
+            cleanup_kind = (
+                f"cleanup_unproven_{operation}"
+                if type(operation) is str and operation in _CLEANUP_FAILURE_OPERATIONS
+                else "cleanup_unproven"
+            )
+            return _failed_payload(driver.provider, cleanup_kind, False), 1
         if failure is not None:
-            return _failed_payload(failure.provider, failure.kind, True), 1
+            return (
+                _failed_payload(
+                    failure.provider,
+                    failure.kind,
+                    True,
+                    diagnostic=failure.diagnostic,
+                ),
+                1,
+            )
         try:
             source_evidence = driver.project_oauth_source_lifecycle_evidence()
             if (
@@ -1186,6 +1397,9 @@ def run_acknowledged(
         "status": "passed",
         "gate": "none",
         "contract_sha256": hashlib.sha256(canonical_contract).hexdigest(),
+        "production_gateway_sidecar_source_sha256": (
+            PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+        ),
         "cleanup_proven": True,
         "provider_evidence": serialized,
         "project_oauth_source_evidence": project_oauth_sources,
@@ -1248,6 +1462,8 @@ def _failed_payload(
     provider: HookLiveProvider | None,
     kind: str,
     cleanup_proven: bool,
+    *,
+    diagnostic: ModelGatewayPolicyFailureDiagnostic | None = None,
 ) -> dict[str, object]:
     gate = f"{provider.value}_{kind}" if provider is not None else kind
     result: dict[str, object] = {
@@ -1258,6 +1474,8 @@ def _failed_payload(
     }
     if provider is not None:
         result["provider"] = provider.value
+    if diagnostic is not None:
+        result["diagnostic"] = diagnostic.sanitized()
     return result
 
 

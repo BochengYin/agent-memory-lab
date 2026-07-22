@@ -943,9 +943,9 @@ class RunRecorder:
             raise TypeError("evidence must be EmergencyEnvironmentCleanupEvidence")
         if self._emergency_environment_cleanup is not None:
             raise RunRecorderError("emergency environment cleanup is already recorded")
-        if self._disposition is not None or self._memory_audit_verdict is not None:
+        if self._memory_audit_verdict is not None:
             raise PositionJournalStateError(
-                "emergency environment cleanup must precede disposition and audit"
+                "emergency environment cleanup must precede audit"
             )
         if evidence.batch_continuation_safe and self.reached_positions:
             raise PositionJournalStateError(

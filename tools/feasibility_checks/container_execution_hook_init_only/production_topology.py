@@ -90,6 +90,9 @@ from agent_memory_lab.implementations.authentication.project_oauth_coding_task_c
     ProjectOAuthCodingTaskCredentialController,
     ProjectOAuthInitialCredentialMaterialization,
 )
+from agent_memory_lab.implementations.authentication.project_oauth_initial_materialization import (
+    ProjectOAuthInitialMaterializationPhase,
+)
 from agent_memory_lab.implementations.authentication.project_oauth_enrollment import (
     ProjectOAuthEnrollmentExecutionReceipt,
     ProjectOAuthEnrollmentExecutor,
@@ -149,6 +152,11 @@ from tools.feasibility_checks._support.isolated_docker_client import (
     ExpectedContainerIdentity,
     IsolatedDockerClient,
 )
+from tools.feasibility_checks.container_execution_hook_init_only.claude_stream_json_session import (
+    ClaudeStreamJsonProcessSession,
+    ClaudeStreamJsonSessionPort,
+    ClaudeStreamJsonTurnResult,
+)
 from tools.feasibility_checks.container_execution_hook_init_only.codex_app_server_session import (
     CodexAppServerProcessSession,
     CodexAppServerSessionPort,
@@ -169,6 +177,7 @@ from tools.feasibility_checks.container_execution_hook_init_only.live_runner imp
     SessionEndNativeHookStatus,
     expected_provider_hook_cadence,
     parse_provider_hook_sanitized_capture,
+    sanitized_capture_failure_kind,
 )
 from tools.feasibility_checks.container_execution_hook_init_only.probe_asset_contract import (
     EXPECTED_HOOK_PROBE_CONFIGURATION_SHA256,
@@ -207,6 +216,7 @@ from tools.production_runtime_image.runtime.hook_dispatch_mediator_server import
 
 _OWNERSHIP_LABEL = "agent-memory-lab.feasibility-hook-live-topology"
 _HOOK_SERVER_PATH = "/opt/agent-memory-lab/runtime/hook_dispatch_mediator_server.py"
+_HOOK_DISPATCH_SOCKET_PATH = "/run/agent-memory-lab/hook-dispatch.sock"
 _HOOK_SOURCE_PATH = "/opt/agent-memory-lab/hook-input/hook_probe.py"
 _MAXIMUM_INSPECTION_BYTES = 1024 * 1024
 _TOPOLOGY_OPERATION_TIMEOUT_SECONDS = 30.0
@@ -227,6 +237,27 @@ _NATIVE_HOOK_CONTRACT_VERSION = {
 
 
 ProductionHookDispatchAuditEvidence = ProviderHookDispatchAuditEvidence
+
+
+_HOOK_DISPATCH_FIFO_BARRIER_SOURCE = r"""
+import socket
+import sys
+
+expected = b'{"schema_version":1,"status":"failed"}\n'
+content = bytearray()
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.settimeout(float(sys.argv[2]))
+    client.connect(sys.argv[1])
+    client.sendall(b"{}\n")
+    while b"\n" not in content and len(content) <= 4096:
+        chunk = client.recv(4096)
+        if not chunk:
+            break
+        content.extend(chunk)
+if bytes(content) != expected:
+    raise SystemExit(70)
+sys.stdout.write("barrier-proven\n")
+"""
 
 
 _ROUTE_PROBE_SOURCE = r"""
@@ -316,6 +347,240 @@ try:
 finally:
     os.close(descriptor)
 """.strip()
+_PREPARE_CODEX_PROJECT_SOURCE = r"""
+import pathlib, subprocess, sys
+
+root = pathlib.Path("/workspace")
+initialized = subprocess.run(
+    ["git", "init", "--quiet", str(root)],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+    timeout=float(sys.argv[1]),
+)
+if initialized.returncode != 0 or initialized.stdout or initialized.stderr:
+    raise SystemExit(70)
+resolved = subprocess.run(
+    ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+    timeout=float(sys.argv[1]),
+)
+if (
+    resolved.returncode != 0
+    or resolved.stdout != b"/workspace\n"
+    or resolved.stderr
+):
+    raise SystemExit(71)
+sys.stdout.write("codex-project-proven\n")
+""".strip()
+_PRESEED_CODEX_HOOK_TRUST_SOURCE = r"""
+import hashlib, json, os, pathlib, re, select, subprocess, sys, time
+
+deadline = time.monotonic() + float(sys.argv[1])
+expected_sha256 = sys.argv[2]
+source_path = pathlib.Path("/workspace/.codex/hooks.json")
+content = source_path.read_bytes()
+if hashlib.sha256(content).hexdigest() != expected_sha256:
+    raise SystemExit(64)
+declared = json.loads(content)
+if type(declared) is not dict or set(declared) != {"hooks"}:
+    raise SystemExit(65)
+expected_events = {
+    "postToolUse",
+    "sessionStart",
+    "stop",
+    "userPromptSubmit",
+}
+process = subprocess.Popen(
+    ["codex", "app-server", "--listen", "stdio://"],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    env=os.environ.copy(),
+)
+if process.stdin is None or process.stdout is None or process.stderr is None:
+    raise SystemExit(66)
+
+def send(value):
+    payload = json.dumps(
+        value,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8") + b"\n"
+    process.stdin.write(payload)
+    process.stdin.flush()
+
+def response(request_id):
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        readable, _, _ = select.select([process.stdout], [], [], remaining)
+        if not readable:
+            raise TimeoutError
+        line = process.stdout.readline(1024 * 1024 + 1)
+        if not line or len(line) > 1024 * 1024 or not line.endswith(b"\n"):
+            raise ValueError
+        value = json.loads(line)
+        if type(value) is not dict:
+            raise ValueError
+        if value.get("id") != request_id:
+            continue
+        if "error" in value or "result" not in value:
+            raise ValueError
+        return value["result"]
+
+def hook_entries(request_id):
+    send(
+        {
+            "id": request_id,
+            "method": "hooks/list",
+            "params": {"cwds": ["/workspace"]},
+        }
+    )
+    result = response(request_id)
+    if type(result) is not dict or set(result) != {"data"}:
+        raise ValueError
+    data = result["data"]
+    if type(data) is not list or len(data) != 1 or type(data[0]) is not dict:
+        raise ValueError
+    hooks = data[0].get("hooks")
+    if type(hooks) is not list or len(hooks) != 4:
+        raise ValueError
+    projected = {}
+    for hook in hooks:
+        if (
+            type(hook) is not dict
+            or hook.get("sourcePath") != str(source_path)
+            or hook.get("source") != "project"
+            or hook.get("isManaged") is not False
+            or hook.get("enabled") is not True
+            or type(hook.get("key")) is not str
+            or type(hook.get("eventName")) is not str
+            or type(hook.get("currentHash")) is not str
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", hook["currentHash"]) is None
+        ):
+            raise ValueError
+        projected[hook["eventName"]] = (
+            hook["key"],
+            hook["currentHash"],
+            hook.get("trustStatus"),
+        )
+    if set(projected) != expected_events:
+        raise ValueError
+    return projected
+
+try:
+    send(
+        {
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "capabilities": {
+                    "experimentalApi": False,
+                    "optOutNotificationMethods": [
+                        "account/updated",
+                        "account/rateLimits/updated",
+                        "app/list/updated",
+                        "configWarning",
+                        "remoteControl/status/changed",
+                        "skills/changed",
+                    ],
+                },
+                "clientInfo": {
+                    "name": "agent-memory-lab-h2-hook-trust",
+                    "title": "Agent Memory Lab H2 Hook Trust",
+                    "version": "1",
+                },
+            },
+        }
+    )
+    initialized = response(1)
+    if type(initialized) is not dict:
+        raise ValueError
+    send({"method": "initialized"})
+    send(
+        {
+            "id": 2,
+            "method": "config/batchWrite",
+            "params": {
+                "edits": [
+                    {
+                        "keyPath": "projects",
+                        "mergeStrategy": "upsert",
+                        "value": {
+                            "/workspace": {
+                                "trust_level": "trusted",
+                            }
+                        },
+                    }
+                ],
+                "reloadUserConfig": True,
+            },
+        }
+    )
+    if type(response(2)) is not dict:
+        raise ValueError
+    before = hook_entries(3)
+    state = {
+        key: {"enabled": True, "trusted_hash": current_hash}
+        for key, current_hash, _trust_status in before.values()
+    }
+    send(
+        {
+            "id": 4,
+            "method": "config/batchWrite",
+            "params": {
+                "edits": [
+                    {
+                        "keyPath": "hooks.state",
+                        "mergeStrategy": "upsert",
+                        "value": state,
+                    }
+                ],
+                "reloadUserConfig": True,
+            },
+        }
+    )
+    if type(response(4)) is not dict:
+        raise ValueError
+    after = hook_entries(5)
+    if (
+        {
+            event: (key, current_hash)
+            for event, (key, current_hash, _status) in before.items()
+        }
+        != {
+            event: (key, current_hash)
+            for event, (key, current_hash, _status) in after.items()
+        }
+        or any(status != "trusted" for _key, _hash, status in after.values())
+    ):
+        raise ValueError
+finally:
+    try:
+        process.stdin.close()
+    except OSError:
+        pass
+    if process.poll() is None:
+        process.kill()
+    remaining = max(0.1, deadline - time.monotonic())
+    process.wait(timeout=remaining)
+    stdout_tail = bytearray(process.stdout.read(1024 * 1024 + 1))
+    stderr = bytearray(process.stderr.read(1024 * 1024 + 1))
+    if len(stdout_tail) > 1024 * 1024 or len(stderr) > 1024 * 1024:
+        raise SystemExit(72)
+    stdout_tail[:] = b"\x00" * len(stdout_tail)
+    stderr[:] = b"\x00" * len(stderr)
+    stdout_tail.clear()
+    stderr.clear()
+sys.stdout.write("codex-hook-trust-proven\n")
+""".strip()
 
 
 class ProductionHookProviderProcessCommandPort(Protocol):
@@ -333,6 +598,11 @@ class ProductionHookProviderProcessCommandPort(Protocol):
         self,
         arguments: tuple[str, ...],
     ) -> CodexAppServerSessionPort: ...
+
+    def open_claude_stream_session(
+        self,
+        arguments: tuple[str, ...],
+    ) -> ClaudeStreamJsonSessionPort: ...
 
     def stop_provider_processes(self, *, timeout_seconds: float) -> int: ...
 
@@ -385,6 +655,17 @@ class DockerProductionHookProviderProcessCommandPort:
         arguments: tuple[str, ...],
     ) -> CodexAppServerProcessSession:
         return CodexAppServerProcessSession(
+            arguments=(self._docker.executable, *arguments),
+            environment=self._docker.subprocess_environment(),
+            output_limit_bytes=_MAXIMUM_PROVIDER_OUTPUT_BYTES,
+            input_limit_bytes=_MAXIMUM_PROVIDER_INPUT_BYTES,
+        )
+
+    def open_claude_stream_session(
+        self,
+        arguments: tuple[str, ...],
+    ) -> ClaudeStreamJsonProcessSession:
+        return ClaudeStreamJsonProcessSession(
             arguments=(self._docker.executable, *arguments),
             environment=self._docker.subprocess_environment(),
             output_limit_bytes=_MAXIMUM_PROVIDER_OUTPUT_BYTES,
@@ -453,6 +734,10 @@ class ProductionHookProviderProcessTransport:
             getattr(command_port, "open_codex_app_server", None)
         ):
             raise TypeError("Codex provider process command port is incomplete")
+        if provider is HookLiveProvider.CLAUDE and not callable(
+            getattr(command_port, "open_claude_stream_session", None)
+        ):
+            raise TypeError("Claude provider process command port is incomplete")
         if not callable(monotonic_clock):
             raise TypeError("monotonic_clock must be callable")
         self._provider = provider
@@ -461,6 +746,7 @@ class ProductionHookProviderProcessTransport:
         self._output_evidence = []
         self._execution_attempted = False
         self._execution_lifecycle_unproven = False
+        self._claude_stream_session: ClaudeStreamJsonSessionPort | None = None
         self._codex_app_server: CodexAppServerSessionPort | None = None
 
     def execute(
@@ -492,14 +778,27 @@ class ProductionHookProviderProcessTransport:
 
     def stop_provider_processes(self, remaining_seconds: float) -> int:
         remaining = _require_remaining_seconds(remaining_seconds)
+        claude_stream_stopped = (
+            0
+            if self._claude_stream_session is None
+            else self._claude_stream_session.stop(remaining)
+        )
         app_server_stopped = (
             0 if self._codex_app_server is None else self._codex_app_server.stop(remaining)
         )
         container_stopped = self._port.stop_provider_processes(timeout_seconds=remaining)
-        return app_server_stopped + container_stopped
+        return claude_stream_stopped + app_server_stopped + container_stopped
 
     def drain_provider_streams(self, remaining_seconds: float) -> bool:
         remaining = _require_remaining_seconds(remaining_seconds)
+        claude_stream_drained = True
+        if self._claude_stream_session is not None:
+            claude_stream_drained = self._claude_stream_session.drain(remaining)
+            evidence = self._claude_stream_session.output_evidence
+            if evidence is None:
+                self._execution_lifecycle_unproven = True
+            else:
+                self._output_evidence.append(evidence)
         app_server_drained = True
         if self._codex_app_server is not None:
             app_server_drained = self._codex_app_server.drain(remaining)
@@ -510,6 +809,7 @@ class ProductionHookProviderProcessTransport:
                 self._output_evidence.append(evidence)
         return (
             self._execution_lifecycle_unproven is False
+            and claude_stream_drained
             and app_server_drained
             and all(evidence.lifecycle_proven for evidence in self._output_evidence)
         )
@@ -560,29 +860,31 @@ class ProductionHookProviderProcessTransport:
     ) -> ProductionHookRawCapture:
         if len(plan.docker_exec_argument_sets) != 1:
             raise RuntimeError("Claude long-lived process requires one command")
-        input_bytes = b"".join(
-            json.dumps(
-                {
-                    "message": {
-                        "content": [{"text": prompt, "type": "text"}],
-                        "role": "user",
-                    },
-                    "type": "user",
-                },
-                allow_nan=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-            + b"\n"
-            for prompt in plan.prompts
-        )
-        result = self._execute_one(
-            plan.docker_exec_argument_sets[0],
+        try:
+            session = self._port.open_claude_stream_session(
+                plan.docker_exec_argument_sets[0]
+            )
+        except BaseException:
+            self._execution_lifecycle_unproven = True
+            raise
+        if any(
+            not callable(getattr(session, method_name, None))
+            for method_name in ("run_two_turns", "stop", "drain")
+        ):
+            self._execution_lifecycle_unproven = True
+            raise RuntimeError("Claude stream-json process session is invalid")
+        self._claude_stream_session = session
+        result = session.run_two_turns(
+            plan.prompts,
             timeout_seconds=self._remaining_execution(deadline),
-            input_bytes=input_bytes,
         )
+        if type(result) is not ClaudeStreamJsonTurnResult:
+            raise RuntimeError("Claude stream-json canonical projection is invalid")
         return ProductionHookRawCapture(
-            turn_outputs=_split_claude_long_lived_turns(result.stdout),
+            turn_outputs=tuple(
+                bytearray(value.encode("utf-8"))
+                for value in result.canonical_turn_outputs
+            ),
             stderr=bytearray(),
         )
 
@@ -653,7 +955,6 @@ class ProductionHookProviderProcessTransport:
         self._output_evidence.append(result.output_evidence)
         if (
             result.returncode != 0
-            or result.stderr
             or not result.stdout
             or result.output_evidence.lifecycle_proven is not True
         ):
@@ -1183,6 +1484,7 @@ class ProductionProjectOAuthSourceBootstrap:
         self._attempt_rotations: dict[str, ProjectOAuthAttemptCredentialRotation] = {}
         self._release: ProjectOAuthReleaseReceipt | None = None
         self._attempted = False
+        self._failure_phase: ProjectOAuthInitialMaterializationPhase | None = None
 
     @property
     def record(self) -> ProductionProjectOAuthSourceRecord | None:
@@ -1191,6 +1493,12 @@ class ProductionProjectOAuthSourceBootstrap:
     @property
     def release(self) -> ProjectOAuthReleaseReceipt | None:
         return self._release
+
+    @property
+    def failure_phase(self) -> ProjectOAuthInitialMaterializationPhase | None:
+        """Return only the closed initial-materialization phase after failure."""
+
+        return self._failure_phase
 
     def attempt_rotation(
         self,
@@ -1261,6 +1569,8 @@ class ProductionProjectOAuthSourceBootstrap:
                 )
             )
         except BaseException:
+            if controller is not None:
+                self._failure_phase = controller.initial_materialization_phase
             if controller is not None:
                 controller.abandon()
             raise
@@ -1640,6 +1950,7 @@ class CredentialFreeProductionHookProviderRuntime:
         self._volumes: list[str] = []
         self._runtime_names: ProductionHookRuntimeNames | None = None
         self._request: ProviderHookLiveRequest | None = None
+        self._probe_assets: ProviderHookProbeAssets | None = None
         self._active_strategy: HookImplementationStrategy | None = None
         self._active_attempt_id: str | None = None
         self._active_grant_id: str | None = None
@@ -1658,11 +1969,16 @@ class CredentialFreeProductionHookProviderRuntime:
         ] = {}
         self._sanitized_capture_by_strategy: dict[HookImplementationStrategy, bytes] = {}
         self._provider_execution_deadline: float | None = None
+        self._activation_failure_stage: str | None = None
         self._declared_routes_proven = False
         self._isolated_oauth_bootstrap_proven = False
         self._project_oauth_source_evidence: CredentialBootstrapEvidence | None = None
         self._opened = False
         self._closed = False
+
+    @property
+    def activation_failure_stage(self) -> str | None:
+        return self._activation_failure_stage
 
     def open(
         self,
@@ -1683,6 +1999,7 @@ class CredentialFreeProductionHookProviderRuntime:
             raise RuntimeError("production hook topology is single-use")
         self._opened = True
         self._request = request
+        self._probe_assets = probe_assets
         self._provider_execution_deadline = self._clock() + request.hard_timeout_seconds
         validate_provider_hook_probe_assets(probe_assets)
         lock = _load_production_image_lock()
@@ -1705,7 +2022,7 @@ class CredentialFreeProductionHookProviderRuntime:
         oauth_alias = _official_oauth_gateway_network_alias()
         identity = CodingTaskGatewayIdentity(
             identity_id=f"h2-gateway-{self._provider.value}-{self._scope}",
-            coding_task_id=f"h2-task-{self._provider.value}-{self._scope}",
+            coding_task_id=f"h2-{self._provider.value}-hook-probe",
             provider=_agent_provider(self._provider),
         )
         bundle = build_declared_gateway_bundle(
@@ -1828,7 +2145,8 @@ class CredentialFreeProductionHookProviderRuntime:
         self._docker.run("start", self._sidecar_container_id)
         self._docker.run("start", self._agent_container_id)
         self._wait_for_hook_socket()
-        self._write_agent_configuration(probe_assets)
+        if self._provider is HookLiveProvider.CLAUDE:
+            self._write_agent_configuration(probe_assets)
         names = ProductionHookRuntimeNames(
             agent_container_name=self._agent_container_name,
             model_gateway_name=model_alias,
@@ -1935,10 +2253,31 @@ class CredentialFreeProductionHookProviderRuntime:
                 ):
                     return False
                 self._project_oauth_source_evidence = record.credential
+            if (
+                proven
+                and self._provider is HookLiveProvider.CODEX
+                and type(bootstrap) is not ProductionProjectOAuthEnrollmentBootstrap
+            ):
+                probe_assets = self._probe_assets
+                if type(probe_assets) is not ProviderHookProbeAssets:
+                    return False
+                self._prepare_codex_project()
+                self._write_agent_configuration(probe_assets)
+                proven = self._preseed_codex_hook_trust()
             self._isolated_oauth_bootstrap_proven = proven
             return proven
         except BaseException:
             return False
+
+    @property
+    def bootstrap_failure_stage(self) -> str | None:
+        bootstrap = self._oauth_bootstrap
+        if type(bootstrap) is not ProductionProjectOAuthSourceBootstrap:
+            return None
+        phase = bootstrap.failure_phase
+        if type(phase) is not ProjectOAuthInitialMaterializationPhase:
+            return None
+        return phase.value
 
     def supports_long_lived_command_contract(self) -> bool:
         return True
@@ -1949,6 +2288,7 @@ class CredentialFreeProductionHookProviderRuntime:
         *,
         hard_timeout_seconds: int,
     ) -> bool:
+        self._activation_failure_stage = None
         gateway = self._gateway_runtime
         if (
             type(strategy) is not HookImplementationStrategy
@@ -1960,10 +2300,12 @@ class CredentialFreeProductionHookProviderRuntime:
             or self._agent_container_id is None
             or self._active_strategy is not None
         ):
+            self._activation_failure_stage = "precondition"
             return False
         if self._provider_execution_deadline is None:
             self._provider_execution_deadline = self._clock() + hard_timeout_seconds
         if self._clock() >= self._provider_execution_deadline:
+            self._activation_failure_stage = "deadline"
             return False
         if (
             self._sidecar_container_id is not None
@@ -1973,6 +2315,7 @@ class CredentialFreeProductionHookProviderRuntime:
             )
             is not True
         ):
+            self._activation_failure_stage = "dispatch_prefix"
             return False
         try:
             transport = self._process_transport_factory(
@@ -1982,6 +2325,7 @@ class CredentialFreeProductionHookProviderRuntime:
                 self._clock,
             )
             if type(transport) is not ProductionHookProviderProcessTransport:
+                self._activation_failure_stage = "process_transport"
                 return False
             attempt_id = f"h2-{self._provider.value}-{strategy.value}-attempt"
             grant_id = f"h2-{self._provider.value}-{strategy.value}-grant"
@@ -2007,6 +2351,7 @@ class CredentialFreeProductionHookProviderRuntime:
                 control_timeout_seconds=_TOPOLOGY_OPERATION_TIMEOUT_SECONDS,
             )
         except BaseException:
+            self._activation_failure_stage = "gateway_activation"
             return False
         self._active_strategy = strategy
         self._active_attempt_id = attempt_id
@@ -2231,6 +2576,35 @@ class CredentialFreeProductionHookProviderRuntime:
     ]:
         if self._sidecar_container_id is None or self._request is None:
             raise RuntimeError("hook dispatch sidecar evidence is unavailable")
+        deadline = time.monotonic() + min(
+            _TOPOLOGY_OPERATION_TIMEOUT_SECONDS,
+            _require_remaining_seconds(timeout_seconds),
+        )
+        barrier_timeout = deadline - time.monotonic()
+        if barrier_timeout <= 0:
+            raise RuntimeError("hook dispatch sidecar FIFO barrier failed")
+        barrier = self._docker.run(
+            "exec",
+            "--user",
+            "0:0",
+            self._sidecar_container_name,
+            "python3",
+            "-c",
+            _HOOK_DISPATCH_FIFO_BARRIER_SOURCE,
+            _HOOK_DISPATCH_SOCKET_PATH,
+            str(barrier_timeout),
+            check=False,
+            timeout_seconds=barrier_timeout,
+        )
+        if (
+            barrier.returncode != 0
+            or barrier.stdout != "barrier-proven\n"
+            or barrier.stderr
+        ):
+            raise RuntimeError("hook dispatch sidecar FIFO barrier failed")
+        export_timeout = deadline - time.monotonic()
+        if export_timeout <= 0:
+            raise RuntimeError("hook dispatch sidecar evidence export failed")
         arguments = [
             "exec",
             "--user",
@@ -2245,10 +2619,7 @@ class CredentialFreeProductionHookProviderRuntime:
         completed = self._docker.run(
             *arguments,
             check=False,
-            timeout_seconds=min(
-                _TOPOLOGY_OPERATION_TIMEOUT_SECONDS,
-                _require_remaining_seconds(timeout_seconds),
-            ),
+            timeout_seconds=export_timeout,
         )
         serialized = completed.stdout.encode("utf-8")
         if (
@@ -2315,7 +2686,7 @@ class CredentialFreeProductionHookProviderRuntime:
             raise ProviderHookLiveGateFailed(
                 provider=self._provider,
                 strategy=strategy,
-                kind="provider_event_contract_mismatch",
+                kind="sanitized_capture_state_unproven",
             )
         nonce_plan = PrivateContextNoncePlan(request.context_nonce)
         if (
@@ -2483,11 +2854,11 @@ class CredentialFreeProductionHookProviderRuntime:
                 expected_context_nonce_sha256=request.context_nonce_sha256,
                 expected_context_marker_sha256_by_event=(request.context_marker_sha256_by_event),
             )
-        except ValueError:
+        except ValueError as error:
             raise ProviderHookLiveGateFailed(
                 provider=self._provider,
                 strategy=strategy,
-                kind="provider_event_contract_mismatch",
+                kind=sanitized_capture_failure_kind(error),
             ) from None
         self._sanitized_capture_by_strategy[strategy] = serialized
         return serialized
@@ -2793,6 +3164,49 @@ class CredentialFreeProductionHookProviderRuntime:
         if completed.returncode != 0 or completed.stdout or completed.stderr:
             raise RuntimeError("provider hook configuration materialization failed")
 
+    def _prepare_codex_project(self) -> None:
+        completed = self._docker.run(
+            "exec",
+            "--user",
+            "10001:10001",
+            self._agent_container_name,
+            "python3",
+            "-c",
+            _PREPARE_CODEX_PROJECT_SOURCE,
+            str(_TOPOLOGY_OPERATION_TIMEOUT_SECONDS),
+            check=False,
+            timeout_seconds=_TOPOLOGY_OPERATION_TIMEOUT_SECONDS,
+        )
+        if (
+            completed.returncode != 0
+            or completed.stdout != "codex-project-proven\n"
+            or completed.stderr
+        ):
+            raise RuntimeError("Codex project root preparation failed")
+
+    def _preseed_codex_hook_trust(self) -> bool:
+        request = self._request
+        if request is None or self._provider is not HookLiveProvider.CODEX:
+            return False
+        completed = self._docker.run(
+            "exec",
+            "--user",
+            "10001:10001",
+            self._agent_container_name,
+            "python3",
+            "-c",
+            _PRESEED_CODEX_HOOK_TRUST_SOURCE,
+            str(_TOPOLOGY_OPERATION_TIMEOUT_SECONDS),
+            request.expected_probe_configuration_sha256,
+            check=False,
+            timeout_seconds=_TOPOLOGY_OPERATION_TIMEOUT_SECONDS,
+        )
+        return (
+            completed.returncode == 0
+            and completed.stdout == "codex-hook-trust-proven\n"
+            and not completed.stderr
+        )
+
     def _remove_volume(self, name: str) -> bool:
         try:
             inspection = self._docker.run(
@@ -3072,28 +3486,6 @@ def _require_monotonic_deadline(value: float) -> float:
     ):
         raise ValueError("provider execution deadline must be positive")
     return float(value)
-
-
-def _split_claude_long_lived_turns(output: str) -> tuple[bytearray, ...]:
-    if type(output) is not str or not output:
-        raise RuntimeError("Claude long-lived output is unavailable")
-    current = bytearray()
-    turns: list[bytearray] = []
-    try:
-        for line in output.splitlines(keepends=True):
-            encoded = line.encode("utf-8")
-            current.extend(encoded)
-            event = json.loads(line)
-            if type(event) is not dict or type(event.get("type")) is not str:
-                raise ValueError
-            if event["type"] == "result":
-                turns.append(current)
-                current = bytearray()
-    except (UnicodeError, TypeError, ValueError, json.JSONDecodeError):
-        raise RuntimeError("Claude long-lived output framing is invalid") from None
-    if current or len(turns) != 2 or any(not turn for turn in turns):
-        raise RuntimeError("Claude long-lived output requires exactly two results")
-    return tuple(turns)
 
 
 def _load_production_image_lock() -> ProductionImageLock:

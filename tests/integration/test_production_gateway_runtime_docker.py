@@ -545,12 +545,13 @@ const control = http.createServer((request, response) => {
         binding,
         model_runtime: modelRuntime,
         model_runtime_observation: {
-          schema_version: 'agent-memory-lab.gateway-model-runtime-observation/v2',
+          schema_version: 'agent-memory-lab.gateway-model-runtime-observation/v3',
           provider: 'codex',
           model_runtime: modelRuntime,
           inference_request_count: currentSegment.modelProviderRequestCount,
           request_envelope_observed_count: currentSegment.modelProviderRequestCount,
           response_model_observed_count: 0,
+          claude_stream_error_response_count: 0,
           resolution_source: currentSegment.modelProviderRequestCount === 0
             ? 'not_observed'
             : 'request_model_identity',

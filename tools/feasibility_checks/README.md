@@ -93,13 +93,16 @@ PYTHONDONTWRITEBYTECODE=1 UV_CACHE_DIR=/tmp/uv-cache uv run python \
   --project-oauth-lock-root /absolute/path/to/project-oauth-locks
 ```
 
-The implementation and free topology contracts are complete, but no successful
-current H2 v12 sanitized live result has been sealed. One-time enrollment and
-no-UI reuse are documented in `project_oauth_enrollment/README.md`. Current
-retained OAuth evidence is Claude v5 and Codex v3. Claude v4 and Codex v2 are
+The implementation and free topology contracts are complete. D71 Claude v5 and
+Codex v3 READY reuse envelopes and one complete H2 v12 sanitized live result were
+sealed; the resulting runtime lock and exact formal manifest were then used by the
+authorized Step 10 execution. D72 changed the host gateway-program commitment to
+close a stream-error ambiguity, and D73 made that exact digest part of the H2 v10
+canonical preimage. The READY/H2/runtime-lock gates therefore require fresh no-UI
+evidence before another formal execution. One-time enrollment and no-UI reuse are
+documented in `project_oauth_enrollment/README.md`. Claude v4 and Codex v2 are
 historical-only formats rejected by the current runtime lock; the pre-D51
-live-login entrypoints are retired and cannot satisfy a current gate. OAuth
-refresh and H2 live evidence therefore remain `OPEN`.
+live-login entrypoints are retired and cannot satisfy a current gate.
 
 Claude v5 failure output keeps four fixed outer materialization phases. Only an
 `initial_generation` failure followed by a proven bootstrap abort can include the
@@ -128,12 +131,12 @@ unobservability still fails closed.
 Production OAuth adapters must execute their host-side control loop through this
 boundary; the tracer alone does not claim that an adapter has been integrated.
 
-## Remaining feasibility gates
+## Resolved feasibility evidence
 
 - Claude and Codex READY-source materialization, forced refresh, second-turn
-  continuation, and terminal secret scanning must complete successfully through
-  the combined declared model/OAuth gateways. No host credential source is an
-  allowed substitute.
+  continuation, and terminal secret scanning completed successfully through the
+  combined declared model/OAuth gateways. No host credential source was used as
+  a substitute.
 - Claude v5 retains the corrected confinement model introduced by historical
   v4 and separates it into three independently checked facts: exact
   noncredential-root equality only around the same-action,
@@ -149,9 +152,10 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
   `SessionEnd` remains an explicit hash-bound capability finding; observed Codex
   process/session close is lifecycle evidence, not native hook cadence. The
   current contract SHA-256 is
-  `b38815da80a10f903dcd47ab781d9c4aaf85113c8dfb2c3a746d63ec67575435`;
+  `07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`;
   sanitized capture/live result/provider evidence/project OAuth lifecycle/model
-  observation schemas are v8/v9/v8/v1/v2.
+  observation schemas are v8/v10/v8/v1/v3. The contract and live result both bind
+  the exact production gateway sidecar source SHA-256.
 - Each retained project OAuth lifecycle binds the exact source-runtime profile,
   H2 CodingTask, and two strategy Attempt ids; it proves READY preflight,
   immediate initial writeback, per-Attempt writeback after process stop and
@@ -159,13 +163,13 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
   enters the provider cadence/effect digest and is cross-checked against the
   runtime-lock project source.
 - Provider cadence/repeated-delivery effect, real `Stop` blocking, and
-  provider-delivered payload/context visibility still require the acknowledged
+  provider-delivered payload/context visibility are supplied by the acknowledged
   live H2 result. The v12 request-bound parser verifies four marker digests
   against its current private nonce; the installed parser verifies strict
   schema/pins/canonical integrity without pretending it can re-derive markers
   after nonce destruction. The v2 offline hook contract proves only the harness
   fallback and deliberately makes no provider-level exactly-once claim.
-- Codex project trust and exact hook-hash trust remain part of that live gate.
+- Codex project trust and exact hook-hash trust are part of the sealed live result.
   The credential-free init-only check proves Claude `SessionStart` dispatch,
   immutable assets, timeout/failure mechanics, and the local execution substrate,
   but cannot substitute for authorized provider turns.
@@ -180,6 +184,25 @@ and that parent's exact provenance
 and the evaluator image is
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
 Image admission plus topology inspection prove the exact relay/tool surfaces
-and provider-aware Codex workspace-write seccomp boundary locally. None of that
-is evidence that the combined provider OAuth declared-gateways topology or H2
-live contract has completed.
+and provider-aware Codex workspace-write seccomp boundary locally. Retained D71
+evidence additionally proved completion of the combined provider OAuth
+declared-gateways topology and H2 live contract. Its Claude v5, Codex v3, H2,
+runtime-lock, exact-manifest, and score/report JSON SHA-256 values are respectively
+`3f9933394f9b690b04a4f86969af3af0ea6fa538d88154422cd4f354301c70af`,
+`da182ffd2853812b4d818aa49f19b8c18c15990c2c90cacf6251ce2be0daf77b`,
+`63617d1fd1bdd441071209d5cd885a91546a6ab0cce2cdc28becc724b25cf36d`,
+`d0379b6fba4bf7218dc92dd9f5c8238ee69051cfb28c950bc51da4e87c39f537`,
+`5c2a849c5109071bef2091f59d6fd6e05810bdfa995d28c762e7213bf7d34723`,
+and `23184c223f79435dcddccc63f0bac514422da92a29c38a6fa6de0ada66ea9d50`.
+The D71/D72 H2, runtime-lock, and manifest values remain immutable historical evidence
+but cannot bind D73's current gateway program SHA-256
+`165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675`.
+Fresh D74 READY/H2 evidence produced two byte-identical current runtime locks with
+SHA-256 `09461098f41b0dafd70019022b008ef0812df85c201bc54a1d9b424c75c79978`;
+two production-bound manifests were likewise byte-identical with SHA-256
+`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`.
+After exact authorization, Step 10 sealed the first scheduled Codex run and then
+stopped at the second run's reached task-position-4 `RunAbort`: the Agent close safe
+prefix reached `before_usage_seal_completed`, `usage_sealed` failed closed, emergency
+cleanup was safe, and the remaining four runs did not start. The experiment correctly
+produced no audit, summary, score, or report and left no `aml-*` Docker resource.

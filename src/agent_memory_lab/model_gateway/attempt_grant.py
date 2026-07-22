@@ -22,7 +22,7 @@ from agent_memory_lab.models.experiment import ModelRequestParameter
 from agent_memory_lab.models.memory import validate_stable_identifier
 
 GATEWAY_MODEL_RUNTIME_OBSERVATION_SCHEMA_VERSION = (
-    "agent-memory-lab.gateway-model-runtime-observation/v2"
+    "agent-memory-lab.gateway-model-runtime-observation/v3"
 )
 _MAX_MODEL_RUNTIME_OBSERVATION_CANONICAL_BYTES = 64 * 1024
 
@@ -201,6 +201,7 @@ class GatewayModelRuntimeObservationEvidence:
     raw_request_bodies_persisted: bool
     local_catalog_fallback_request_count: int = 0
     local_catalog_fallback_request_counts_before_inference_request: tuple[int, ...] = ()
+    claude_stream_error_response_count: int = 0
 
     def __post_init__(self) -> None:
         if type(self.provider) is not AgentProvider:
@@ -212,6 +213,7 @@ class GatewayModelRuntimeObservationEvidence:
             "request_envelope_observed_count",
             "response_model_observed_count",
             "local_catalog_fallback_request_count",
+            "claude_stream_error_response_count",
         ):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
@@ -249,14 +251,24 @@ class GatewayModelRuntimeObservationEvidence:
         ):
             raise ValueError("local catalog fallback evidence is Codex-only")
         if (
+            self.provider is not AgentProvider.CLAUDE_CODE
+            and self.claude_stream_error_response_count != 0
+        ):
+            raise ValueError("stream-error response evidence is Claude-only")
+        if (
             self.request_envelope_observed_count > self.inference_request_count
             or self.response_model_observed_count > self.inference_request_count
+            or self.claude_stream_error_response_count > self.inference_request_count
+            or self.response_model_observed_count
+            + self.claude_stream_error_response_count
+            > self.inference_request_count
         ):
             raise ValueError("observed envelope counts cannot exceed inference requests")
         if self.inference_request_count == 0:
             if (
                 self.request_envelope_observed_count != 0
                 or self.response_model_observed_count != 0
+                or self.claude_stream_error_response_count != 0
                 or self.resolution_source is not ModelResolutionObservationSource.NOT_OBSERVED
                 or self.requested_model_observed_at_gateway is not False
                 or self.resolved_model_observed_at_gateway is not False
@@ -268,23 +280,30 @@ class GatewayModelRuntimeObservationEvidence:
             raise ValueError("every inference request envelope must be observed")
         if (
             self.requested_model_observed_at_gateway is not True
-            or self.resolved_model_observed_at_gateway is not True
             or self.inference_parameter_capture_complete is not True
         ):
-            raise ValueError("nonzero inference evidence requires complete model observation")
+            raise ValueError("nonzero inference evidence requires complete request observation")
         if self.provider is AgentProvider.CODEX:
             if (
                 self.resolution_source
                 is not ModelResolutionObservationSource.REQUEST_MODEL_IDENTITY
+                or self.resolved_model_observed_at_gateway is not True
                 or self.model_runtime.requested_model_id != self.model_runtime.resolved_model_id
             ):
                 raise ValueError("Codex resolves the exact outbound request model identity")
             return
+        if self.response_model_observed_count == 0:
+            if (
+                self.resolution_source is not ModelResolutionObservationSource.NOT_OBSERVED
+                or self.resolved_model_observed_at_gateway is not False
+            ):
+                raise ValueError("Claude without a response model must remain not observed")
+            return
         if (
             self.resolution_source is not ModelResolutionObservationSource.RESPONSE_ENVELOPE
-            or self.response_model_observed_count != self.inference_request_count
+            or self.resolved_model_observed_at_gateway is not True
         ):
-            raise ValueError("Claude resolved model identity must be observed in every response")
+            raise ValueError("Claude resolved model identity must use response evidence")
 
     @property
     def canonical_bytes(self) -> bytes:
@@ -322,6 +341,9 @@ def gateway_model_runtime_observation_payload(
         "inference_request_count": evidence.inference_request_count,
         "request_envelope_observed_count": (evidence.request_envelope_observed_count),
         "response_model_observed_count": evidence.response_model_observed_count,
+        "claude_stream_error_response_count": (
+            evidence.claude_stream_error_response_count
+        ),
         "resolution_source": evidence.resolution_source.value,
         "requested_model_observed_at_gateway": (evidence.requested_model_observed_at_gateway),
         "resolved_model_observed_at_gateway": (evidence.resolved_model_observed_at_gateway),
@@ -346,6 +368,7 @@ def parse_gateway_model_runtime_observation_payload(
         "inference_request_count",
         "request_envelope_observed_count",
         "response_model_observed_count",
+        "claude_stream_error_response_count",
         "resolution_source",
         "requested_model_observed_at_gateway",
         "resolved_model_observed_at_gateway",
@@ -367,6 +390,9 @@ def parse_gateway_model_runtime_observation_payload(
             inference_request_count=value["inference_request_count"],
             request_envelope_observed_count=value["request_envelope_observed_count"],
             response_model_observed_count=value["response_model_observed_count"],
+            claude_stream_error_response_count=value[
+                "claude_stream_error_response_count"
+            ],
             resolution_source=ModelResolutionObservationSource(value["resolution_source"]),
             requested_model_observed_at_gateway=value["requested_model_observed_at_gateway"],
             resolved_model_observed_at_gateway=value["resolved_model_observed_at_gateway"],
@@ -674,6 +700,21 @@ class GatewayUsageSealEvidence:
             raise ValueError(
                 "model runtime catalog fallback observation must match " "gateway policy denials"
             )
+        if self.model_runtime_observation.provider is AgentProvider.CLAUDE_CODE:
+            successful_provider_response_count = sum(
+                status.count
+                for status in policy_evidence.model.status_counts
+                if 200 <= status.status_code < 300
+            )
+            if (
+                self.model_runtime_observation.response_model_observed_count
+                + self.model_runtime_observation.claude_stream_error_response_count
+                != successful_provider_response_count
+            ):
+                raise ValueError(
+                    "Claude response model or stream-error observations must match "
+                    "successful provider responses"
+                )
         if (
             self.model_runtime_observation.inference_request_count
             != self.model_provider_request_count

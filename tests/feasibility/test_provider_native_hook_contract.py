@@ -16,6 +16,7 @@ from agent_memory_lab.implementations.authentication.project_oauth_materializati
 from agent_memory_lab.implementations.authentication.project_oauth_source_runtime import (
     PROJECT_OAUTH_SOURCE_RUNTIME_CONTRACT_ID,
 )
+from agent_memory_lab.model_gateway import PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
 from tools.feasibility_checks.container_execution_hook_init_only import (
     live_runner_contract,
     offline_contract,
@@ -271,6 +272,9 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
         "provider_process_control_invocation_sha256": (
             "c873ac29b734d8f4d76e1e799b2779981886ce9ef4f0eb4167bed5f7f6d96afb"
         ),
+        "production_gateway_sidecar_source_sha256": (
+            PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+        ),
     }
     assert contract["safety"]["network_mode"] == "declared_provider_gateways_only"
     assert contract["safety"]["ambient_provider_credential_source_read"] is False
@@ -466,16 +470,17 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
             "Stop",
             "SessionEnd",
         ],
-        "codex": [
-            "SessionStart",
-            "UserPromptSubmit",
-            "PostToolUse",
-            "Stop",
-            "Stop",
-            "UserPromptSubmit",
-            "PostToolUse",
-            "Stop",
-        ],
+            "codex": [
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+                "Stop",
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+            ],
     }
     assert contract["scenarios"]["long_lived_process_cadence"][
         "exact_event_order_by_provider"
@@ -530,6 +535,34 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
     assert contract["provider_contracts"]["codex"]["session_end_capability_gate"] == (
         "codex_session_end_native_event_unavailable"
     )
+    assert contract["provider_contracts"]["codex"]["app_server_terminal_turn_identity"] == {
+        "authoritative_turn_id_path": "params.turn.id",
+        "outer_thread_id_required": True,
+        "redundant_outer_turn_id_optional": True,
+        "redundant_outer_turn_id_must_match_when_present": True,
+    }
+    assert contract["provider_contracts"]["codex"]["app_server_stderr_close_policy"] == {
+        "bounded_by_process_output_limit": True,
+        "content_schema_required": False,
+        "cleared_before_return": True,
+        "persisted_in_provider_result": False,
+    }
+    assert contract["provider_contracts"]["codex"][
+        "cli_resume_second_process_native_hook_status"
+    ] == "native_hook_delivery_observed"
+    assert contract["scenarios"]["cli_resume_cadence"]["exact_event_order_by_provider"][
+        "codex"
+    ] == [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PostToolUse",
+        "Stop",
+        "Stop",
+        "SessionStart",
+        "UserPromptSubmit",
+        "PostToolUse",
+        "Stop",
+    ]
     assert contract["provider_contracts"]["claude"]["model_runtime"] == {
         "requested_model_id": "claude-sonnet-4-5",
         "resolved_model_id": "claude-sonnet-4-5-20250929",
@@ -563,7 +596,7 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
     assert contract["acceptance"]["supported_provider_contract_result_only"] is True
     assert contract["acceptance"]["unsupported_event_capability_finding_is_not_delivery"] is True
     assert contract["gateway_model_runtime_observation"] == {
-        "schema_version": ("agent-memory-lab.gateway-model-runtime-observation/v2"),
+        "schema_version": ("agent-memory-lab.gateway-model-runtime-observation/v3"),
         "closed_inference_parameter_vocabulary": [
             "max_output_tokens",
             "max_tokens",
@@ -666,15 +699,15 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
                 },
                 "claude.long_lived_process": {
                     "total": 0,
-                    "before_inference_request": [0],
+                    "before_inference_request": [0, 0, 0, 0, 0],
                 },
                 "codex.cli_resume": {
                     "total": 5,
-                    "before_inference_request": [2, 3],
+                    "before_inference_request": [2, 0, 0, 3, 0],
                 },
                 "codex.long_lived_process": {
                     "total": 3,
-                    "before_inference_request": [2, 1],
+                    "before_inference_request": [2, 0, 0, 1, 0],
                 },
             },
         },
@@ -697,20 +730,20 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
                 "denial_categories": {},
             },
             "claude.long_lived_process": {
-                "received": 2,
-                "provider": 1,
-                "denied": 1,
-                "denial_categories": {"route_not_declared": 1},
+                "received": 5,
+                "provider": 5,
+                "denied": 0,
+                "denial_categories": {},
             },
             "codex.cli_resume": {
-                "received": 7,
-                "provider": 2,
+                "received": 10,
+                "provider": 5,
                 "denied": 5,
                 "denial_categories": {"local_catalog_fallback": 5},
             },
             "codex.long_lived_process": {
-                "received": 5,
-                "provider": 2,
+                "received": 8,
+                "provider": 5,
                 "denied": 3,
                 "denial_categories": {"local_catalog_fallback": 3},
             },
@@ -732,7 +765,7 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
 
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(canonical).hexdigest() == (
-        "8b61e47af7d468a22b9e96a867a4690043de1dd065c2a4aa640e299b3dde34e4"
+        "07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a"
     )
 
     mutated = live_runner_contract.build_contract()

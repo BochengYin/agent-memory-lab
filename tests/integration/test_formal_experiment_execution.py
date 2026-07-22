@@ -25,6 +25,9 @@ from agent_memory_lab.execution.container_image_admission import (
     _inspect_and_admit_container_image,
 )
 from agent_memory_lab.execution.environment_cleanup import EnvironmentCleanupCommand
+from agent_memory_lab.experiment_orchestrator.execute_experiment import (
+    FormalExperimentReachedAbort,
+)
 from agent_memory_lab.experiment_orchestrator.execute_run import (
     FormalRunAborted,
     FormalRunExecutionError,
@@ -72,6 +75,9 @@ from agent_memory_lab.run_records.recorder import RunRecordSecretFilteringError
 from agent_memory_lab.run_records.summary import load_benchmark_run_summary
 from tests.integration.test_diagnostic_run_multi_attempt import (
     GuardDivergenceThenCloseFailureEnvironment,
+)
+from tests.integration.test_diagnostic_run_incident import (
+    PartialAgentCloseEnvironment,
 )
 from tests.support.credential_free_trace import CredentialFreeTraceEnvironment
 from tests.support.formal_environment_runtime import (
@@ -736,6 +742,62 @@ def test_formal_batch_stops_after_raw_seal_when_environment_isolation_is_unprove
         isinstance(envelope.payload, EmergencyEnvironmentCleanupEvidence)
         and not envelope.payload.batch_continuation_safe
         for envelope in isolated.run.recorder.envelopes
+    )
+
+
+def test_reached_excluded_abort_with_safe_cleanup_stops_before_audit_and_summary(
+    tmp_path: Path,
+) -> None:
+    _, admission = _admit(tmp_path)
+    scheduled_runs = admission.planned_experiment.schedule.runs
+    attempted_run_ids: list[str] = []
+
+    def create_environment(request):
+        attempted_run_ids.append(request.scheduled_run.run_id)
+        request.register_environment_cleanup(
+            _cleanup_command(
+                "formal-environment",
+                "absent",
+                tmp_path / "reached-abort-cleanup.txt",
+                "formal-environment",
+            )
+        )
+        return PartialAgentCloseEnvironment()
+
+    artifact_root = tmp_path / "reached-abort-artifacts"
+    with pytest.raises(FormalExperimentReachedAbort) as raised:
+        build_application(
+            admission=admission,
+            artifact_root=artifact_root,
+            execution_environment_factory=create_environment,
+            recorder_clock=_OrderedUtcClock(),
+        ).execute()
+
+    assert attempted_run_ids == [scheduled_runs[0].run_id]
+    assert raised.value.remaining_run_ids == tuple(
+        run.run_id for run in scheduled_runs[1:]
+    )
+    reached_abort = raised.value.run
+    assert reached_abort.raw_execution is None
+    assert any(
+        envelope.payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+        for envelope in reached_abort.recorder.envelopes
+    )
+    aborts = tuple(
+        envelope.payload
+        for envelope in reached_abort.recorder.envelopes
+        if isinstance(envelope.payload, RunAbort)
+    )
+    assert len(aborts) == 1
+    assert aborts[0].reached_task_position == 1
+    assert not any(
+        isinstance(envelope.payload, MemoryAuditVerdict)
+        for envelope in reached_abort.recorder.envelopes
+    )
+    assert not (reached_abort.run_root / "summary.json").exists()
+    assert not any(
+        (artifact_root / "runs" / run.run_id).exists()
+        for run in scheduled_runs[1:]
     )
 
 

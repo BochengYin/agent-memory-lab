@@ -32,7 +32,9 @@ from agent_memory_lab.models.execution import (
     FinalizationEvidence,
 )
 from agent_memory_lab.models.feedback import PublicFeedback
-from agent_memory_lab.models.immutability import is_canonical_run_record_graph
+from agent_memory_lab.models.run_record_canonical import (
+    is_canonical_persisted_record_graph,
+)
 from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
@@ -554,7 +556,7 @@ class RunRecordEnvelope:
             raise ValueError("task_position must be a positive integer or None")
         if type(self.payload) not in _RUN_RECORD_PAYLOAD_TYPES:
             raise ValueError("payload must be a canonical RunRecordPayload value")
-        if not is_canonical_run_record_graph(self.payload):
+        if not is_canonical_persisted_record_graph(self.payload):
             raise ValueError("RunRecordPayload must be deeply immutable and canonical")
 
     @property

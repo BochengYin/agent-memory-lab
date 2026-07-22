@@ -120,6 +120,10 @@ def _codex_turn(
 class _FakeProductionRuntime:
     provider: live_runner.HookLiveProvider
     long_lived_contract_proven: bool = True
+    fail_bootstrap: bool = False
+    bootstrap_failure_stage: str | None = None
+    fail_activate: bool = False
+    activation_failure_stage: str | None = None
     fail_execute: bool = False
     fail_barrier_action: str | None = None
     split_context_markers: bool = False
@@ -127,6 +131,7 @@ class _FakeProductionRuntime:
     invalid_stage_proof: bool = False
     invalid_destroy_proof: bool = False
     export_gate_kind: str | None = None
+    fail_export: bool = False
 
     def __post_init__(self) -> None:
         self.events: list[str] = []
@@ -151,7 +156,7 @@ class _FakeProductionRuntime:
 
     def bootstrap_official_user_assisted(self) -> bool:
         self.events.append("oauth")
-        return True
+        return not self.fail_bootstrap
 
     def supports_long_lived_command_contract(self) -> bool:
         self.events.append("long-lived-contract")
@@ -160,7 +165,7 @@ class _FakeProductionRuntime:
     def activate_strategy(self, strategy, *, hard_timeout_seconds: int) -> bool:
         assert hard_timeout_seconds == 300
         self.events.append(f"activate:{strategy.value}")
-        return True
+        return not self.fail_activate
 
     def stage_private_hook_probe_state(self, strategy, *, plan):
         self.events.append(f"nonce-stage:{strategy.value}")
@@ -278,6 +283,8 @@ class _FakeProductionRuntime:
                 strategy=strategy,
                 kind=self.export_gate_kind,
             )
+        if self.fail_export:
+            raise RuntimeError("raw-provider-secret")
         self.events.append(f"export:{strategy.value}")
         return f"sanitized:{strategy.value}".encode()
 
@@ -510,6 +517,31 @@ def test_official_user_assisted_oauth_seams_accept_only_sanitized_success_eviden
         (live_runner.HookLiveProvider.CODEX, CodexProductionHookAdapter),
     ),
 )
+def test_concrete_adapter_proxies_closed_oauth_bootstrap_failure_stage(
+    provider: live_runner.HookLiveProvider,
+    adapter_type,
+) -> None:
+    runtime = _FakeProductionRuntime(
+        provider,
+        fail_bootstrap=True,
+        bootstrap_failure_stage="credential_scan",
+    )
+    adapter = adapter_type(runtime=runtime)
+    request = live_runner.build_provider_live_request(provider)
+    adapter.open(request, build_provider_hook_probe_assets(provider.value))
+
+    assert adapter.bootstrap_isolated(docker=adapter, request=request) is False
+    assert adapter.bootstrap_failure_stage == "credential_scan"
+    assert adapter.close() is True
+
+
+@pytest.mark.parametrize(
+    ("provider", "adapter_type"),
+    (
+        (live_runner.HookLiveProvider.CLAUDE, ClaudeProductionHookAdapter),
+        (live_runner.HookLiveProvider.CODEX, CodexProductionHookAdapter),
+    ),
+)
 def test_concrete_adapter_runs_both_exact_strategy_plans_and_closes_each_barrier(
     provider: live_runner.HookLiveProvider,
     adapter_type,
@@ -619,7 +651,7 @@ def test_adapter_aggregates_complementary_turns_but_requires_every_event_marker(
             live_runner.HookImplementationStrategy.CLI_RESUME,
         )
 
-    assert raised.value.kind == "provider_event_contract_mismatch"
+    assert raised.value.kind == "provider_turn_observation_unproven"
     assert all(buffer == bytearray() for buffer in missing_runtime.raw_buffers)
     assert "export:cli_resume" not in missing_runtime.events
     assert missing_adapter.close() is True
@@ -700,6 +732,25 @@ def test_execution_failure_still_revokes_stops_drains_and_seals_before_close(
     assert runtime.events[-1] == "close"
 
 
+def test_activation_failure_is_retained_as_the_cleanup_precondition() -> None:
+    provider = live_runner.HookLiveProvider.CLAUDE
+    runtime = _FakeProductionRuntime(
+        provider,
+        fail_activate=True,
+        activation_failure_stage="dispatch_prefix",
+    )
+    adapter = ClaudeProductionHookAdapter(runtime=runtime)
+    request = live_runner.build_provider_live_request(provider)
+    adapter.open(request, build_provider_hook_probe_assets(provider.value))
+
+    with pytest.raises(live_runner.ProviderHookLiveGateFailed) as raised:
+        adapter.run_strategy(request, live_runner.HookImplementationStrategy.CLI_RESUME)
+
+    assert raised.value.kind == "live_execution_failed"
+    assert adapter.close() is True
+    assert adapter.cleanup_failure_operation == "strategy_activation_dispatch_prefix"
+
+
 @pytest.mark.parametrize("failed_action", ("revoke", "stop", "drain"))
 def test_incomplete_barrier_prefix_never_seals_or_claims_revoked(failed_action: str) -> None:
     provider = live_runner.HookLiveProvider.CLAUDE
@@ -717,6 +768,7 @@ def test_incomplete_barrier_prefix_never_seals_or_claims_revoked(failed_action: 
     assert ("drain:cli_resume" in runtime.events) is (failed_action == "drain")
     assert "seal:cli_resume" not in runtime.events
     assert adapter.close() is False
+    assert adapter.cleanup_failure_operation == "strategy_close"
     assert runtime.events[-1] == "close"
     assert "seal:cli_resume" not in runtime.events
 
@@ -775,6 +827,24 @@ def test_missing_gateway_model_telemetry_is_preserved_as_one_typed_live_gate() -
     assert adapter.close() is True
     assert adapter.close() is False
     assert runtime.events[-1] == "close"
+
+
+def test_unexpected_capture_export_failure_is_typed_without_raw_details() -> None:
+    provider = live_runner.HookLiveProvider.CODEX
+    runtime = _FakeProductionRuntime(provider, fail_export=True)
+    adapter = CodexProductionHookAdapter(runtime=runtime)
+    request = live_runner.build_provider_live_request(provider)
+    adapter.open(request, build_provider_hook_probe_assets(provider.value))
+
+    with pytest.raises(live_runner.ProviderHookLiveGateFailed) as raised:
+        adapter.run_strategy(
+            request,
+            live_runner.HookImplementationStrategy.CLI_RESUME,
+        )
+
+    assert raised.value.kind == "sanitized_capture_export_unproven"
+    assert "raw-provider-secret" not in str(raised.value)
+    assert adapter.close() is True
 
 
 @pytest.mark.parametrize(

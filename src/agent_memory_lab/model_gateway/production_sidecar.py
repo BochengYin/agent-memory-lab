@@ -27,7 +27,7 @@ const SCHEMA = 'agent-memory-lab.declared-gateway-control/v1';
 const POLICY_SCHEMA = 'agent-memory-lab.attempt-gateway-policy/v1';
 const EVIDENCE_SCHEMA = 'agent-memory-lab.attempt-gateway-evidence/v1';
 const MODEL_OBSERVATION_SCHEMA =
-  'agent-memory-lab.gateway-model-runtime-observation/v2';
+  'agent-memory-lab.gateway-model-runtime-observation/v3';
 const BOOTSTRAP_POLICY_SCHEMA = 'agent-memory-lab.oauth-bootstrap-policy/v1';
 const MAX_CONTROL_BYTES = 64 * 1024;
 const MAX_USAGE_LINE_BYTES = 64 * 1024;
@@ -402,6 +402,7 @@ function openAttemptSegment(binding, runtime, policy) {
     requestEnvelopeObservedCount: 0,
     requestedModelObservedCount: 0,
     responseModelObservedCount: 0,
+    claudeStreamErrorResponseCount: 0,
     inferenceParameterCompleteCount: 0,
     localCatalogFallbackRequestCount: 0,
     nextModelInferenceRequestArrivalSequence: 0,
@@ -750,7 +751,6 @@ function validateModelRequestEnvelope(payload, runtime) {
 }
 
 function rejectModelRequestEnvelope(record, response, route, status) {
-  record.segment.modelObservationPoisoned = true;
   recordDenial(
     record.ledger,
     route,
@@ -790,6 +790,7 @@ function forwardValidatedModelRequest(record, request, response, route) {
     record.providerResponse = providerResponse;
     const status = safeNonNegativeInteger(providerResponse.statusCode, 599)
       ? providerResponse.statusCode : 502;
+    record.responseModelRequired = status >= 200 && status < 300;
     const headers = responseHeadersForAgent(providerResponse.headers);
     if (!response.destroyed) response.writeHead(status, headers);
     providerResponse.on('data', chunk => consumeModelResponseChunk(record, chunk));
@@ -797,7 +798,9 @@ function forwardValidatedModelRequest(record, request, response, route) {
       consumeModelResponseChunk(record, Buffer.from('\n\n'));
       if (
         modelObservationProvider === 'claude_code' &&
-        !record.responseModelObserved
+        record.responseModelRequired &&
+        !record.responseModelObserved &&
+        !record.claudeStreamErrorObserved
       ) record.segment.modelObservationPoisoned = true;
       if (!response.destroyed && !response.writableEnded) response.end();
       finishActiveRequest(record, status, status);
@@ -864,7 +867,8 @@ function forwardModelRequest(
     requestObservationBuffer: Buffer.alloc(MAX_MODEL_REQUEST_OBSERVATION_BYTES),
     requestObservationLength: 0, requestObservationOversize: false,
     forwardingBuffer: null, usageBuffer: '', usageSnapshot: emptyUsage(),
-    responseModelObserved: false,
+    responseModelObserved: false, responseModelRequired: false,
+    claudeStreamErrorObserved: false,
     arrivalSequence,
     catalogFallbackRequestCountAtArrival,
   };
@@ -1002,6 +1006,27 @@ function recordUsageSnapshot(record, snapshot) {
 
 function observeResponseModel(record, payload) {
   if (modelObservationProvider === 'claude_code') {
+    if (!record.responseModelRequired) return;
+    if (record.claudeStreamErrorObserved) {
+      record.segment.modelObservationPoisoned = true;
+      return;
+    }
+    if (payload.type === 'error') {
+      if (
+        payload.error === null ||
+        typeof payload.error !== 'object' ||
+        Array.isArray(payload.error) ||
+        typeof payload.error.type !== 'string' ||
+        payload.error.type.length === 0 ||
+        record.responseModelObserved
+      ) {
+        record.segment.modelObservationPoisoned = true;
+        return;
+      }
+      record.claudeStreamErrorObserved = true;
+      record.segment.claudeStreamErrorResponseCount += 1;
+      return;
+    }
     if (payload.type !== 'message_start') return;
     if (
       record.responseModelObserved ||
@@ -1043,6 +1068,10 @@ function consumeModelResponseChunk(record, chunk) {
     usageAttributionPoisoned = true;
     return;
   }
+  if (
+    modelObservationProvider === 'claude_code' &&
+    !record.responseModelRequired
+  ) return;
   record.usageBuffer += chunk.toString('utf8');
   if (
     Buffer.byteLength(record.usageBuffer, 'utf8') >
@@ -1392,6 +1421,7 @@ function modelRuntimeObservationIsExact(segment) {
     return segment.requestEnvelopeObservedCount === 0 &&
       segment.requestedModelObservedCount === 0 &&
       segment.responseModelObservedCount === 0 &&
+      segment.claudeStreamErrorResponseCount === 0 &&
       segment.inferenceParameterCompleteCount === 0;
   }
   if (
@@ -1400,16 +1430,29 @@ function modelRuntimeObservationIsExact(segment) {
     segment.inferenceParameterCompleteCount !== inferenceCount
   ) return false;
   if (modelObservationProvider === 'claude_code') {
-    return segment.responseModelObservedCount === inferenceCount;
+    return segment.responseModelObservedCount +
+      segment.claudeStreamErrorResponseCount ===
+      successfulProviderResponseCount(segment);
   }
   return segment.modelRuntime.requested_model_id ===
     segment.modelRuntime.resolved_model_id &&
     segment.responseModelObservedCount <= inferenceCount;
 }
 
+function successfulProviderResponseCount(segment) {
+  let count = 0;
+  for (const [status, statusCount] of segment.model.statuses.entries()) {
+    if (status >= 200 && status < 300) count += statusCount;
+  }
+  return count;
+}
+
 function modelRuntimeObservation(segment) {
   const inferenceCount = segment.model.providerRequestCount;
   const observed = inferenceCount > 0;
+  const resolvedObserved = modelObservationProvider === 'claude_code'
+    ? segment.responseModelObservedCount > 0
+    : observed;
   const catalogCounts =
     localCatalogFallbackCountsBeforeInferenceRequest(segment);
   return {
@@ -1419,11 +1462,13 @@ function modelRuntimeObservation(segment) {
     inference_request_count: inferenceCount,
     request_envelope_observed_count: segment.requestEnvelopeObservedCount,
     response_model_observed_count: segment.responseModelObservedCount,
-    resolution_source: !observed ? 'not_observed' :
+    claude_stream_error_response_count:
+      segment.claudeStreamErrorResponseCount,
+    resolution_source: !resolvedObserved ? 'not_observed' :
       (modelObservationProvider === 'claude_code'
         ? 'response_envelope' : 'request_model_identity'),
     requested_model_observed_at_gateway: observed,
-    resolved_model_observed_at_gateway: observed,
+    resolved_model_observed_at_gateway: resolvedObserved,
     inference_parameter_capture_complete: observed,
     raw_request_bodies_persisted: false,
     local_catalog_fallback_request_count:
@@ -1819,7 +1864,7 @@ controlServer.listen(controlPort, controlBindHost);
 """
 
 PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256 = (
-    "cdd866827ad088c03e7a548462fc3d726d4d55e47de4064753f29f2951358321"
+    "165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675"
 )
 if hashlib.sha256(PRODUCTION_GATEWAY_SIDECAR_SOURCE.encode("utf-8")).hexdigest() != (
     PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256

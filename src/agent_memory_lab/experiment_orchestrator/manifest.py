@@ -965,7 +965,11 @@ def _decode_runtime_image(value: Any) -> RuntimeContainerImageDeclaration:
         content_id=_string(raw["content_id"], "runtime image content_id"),
         platform=_string(raw["platform"], "runtime image platform"),
         python_version=_string(raw["python_version"], "python_version"),
-        node_version=_string(raw["node_version"], "node_version"),
+        node_version=(
+            None
+            if raw["node_version"] is None
+            else _string(raw["node_version"], "node_version")
+        ),
         cli_versions=cli_versions,
         dependency_versions=dependency_versions,
         tools=tools,

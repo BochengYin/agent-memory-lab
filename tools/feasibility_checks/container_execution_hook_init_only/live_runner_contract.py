@@ -38,6 +38,9 @@ from agent_memory_lab.implementations.authentication.project_oauth_source_runtim
 from agent_memory_lab.model_gateway import (
     GATEWAY_MODEL_RUNTIME_OBSERVATION_SCHEMA_VERSION,
 )
+from agent_memory_lab.model_gateway.production_sidecar import (
+    PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
+)
 from tools.feasibility_checks.container_execution_hook_init_only.context_nonce_contract import (
     CONTEXT_EFFECT_EVENTS,
     PRIVATE_CONTEXT_NONCE_PATH,
@@ -101,6 +104,9 @@ _CONTRACT: dict[str, Any] = {
             PROVIDER_PROCESS_CONTROL_INVOCATION_CONTRACT_ID
         ),
         "provider_process_control_invocation_sha256": (PROVIDER_PROCESS_CONTROL_INVOCATION_SHA256),
+        "production_gateway_sidecar_source_sha256": (
+            PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+        ),
     },
     "offline_contract_inputs": {
         "configuration_sha256": {
@@ -298,15 +304,15 @@ _CONTRACT: dict[str, Any] = {
                 },
                 "claude.long_lived_process": {
                     "total": 0,
-                    "before_inference_request": [0],
+                    "before_inference_request": [0, 0, 0, 0, 0],
                 },
                 "codex.cli_resume": {
                     "total": 5,
-                    "before_inference_request": [2, 3],
+                    "before_inference_request": [2, 0, 0, 3, 0],
                 },
                 "codex.long_lived_process": {
                     "total": 3,
-                    "before_inference_request": [2, 1],
+                    "before_inference_request": [2, 0, 0, 1, 0],
                 },
             },
         },
@@ -329,20 +335,20 @@ _CONTRACT: dict[str, Any] = {
                 "denial_categories": {},
             },
             "claude.long_lived_process": {
-                "received": 2,
-                "provider": 1,
-                "denied": 1,
-                "denial_categories": {"route_not_declared": 1},
+                "received": 5,
+                "provider": 5,
+                "denied": 0,
+                "denial_categories": {},
             },
             "codex.cli_resume": {
-                "received": 7,
-                "provider": 2,
+                "received": 10,
+                "provider": 5,
                 "denied": 5,
                 "denial_categories": {"local_catalog_fallback": 5},
             },
             "codex.long_lived_process": {
-                "received": 5,
-                "provider": 2,
+                "received": 8,
+                "provider": 5,
                 "denied": 3,
                 "denial_categories": {"local_catalog_fallback": 3},
             },
@@ -474,15 +480,63 @@ _CONTRACT: dict[str, Any] = {
                 "exec",
                 "resume",
                 "--json",
-                "--ignore-user-config",
                 "--skip-git-repo-check",
                 "--model",
                 CODEX_DECLARED_GATEWAY_MODEL_ID,
             ],
+            "project_hook_trust": {
+                "applies_to": "ready_source_materialization_only",
+                "explicit_enrollment_destroyed_agent_touched_after_close": False,
+                "sequence_after_oauth_materialization": [
+                    "project_root_preparation",
+                    "hook_configuration_materialization",
+                    "exact_current_hash_trust",
+                ],
+                "project_or_hook_configuration_visible_during_oauth": False,
+                "project_root": "/workspace",
+                "project_root_created_with_git_init": True,
+                "project_root_verified_with_git_rev_parse": True,
+                "isolated_codex_home_config_loaded": True,
+                "official_app_server_methods": [
+                    "config/batchWrite",
+                    "hooks/list",
+                ],
+                "project_trust_level": "trusted",
+                "expected_app_server_event_names": [
+                    "postToolUse",
+                    "sessionStart",
+                    "stop",
+                    "userPromptSubmit",
+                ],
+                "exact_project_unmanaged_hook_count": 4,
+                "source_path": "/workspace/.codex/hooks.json",
+                "current_hash_format": "sha256:<lowercase_sha256>",
+                "trusted_hash_source": "hooks/list.currentHash",
+                "trust_status_after_reload": "trusted",
+                "raw_hook_commands_persisted_in_evidence": False,
+                "bounded_app_server_stream_bytes": 1024 * 1024,
+                "app_server_stream_buffers_zeroed": True,
+            },
             "supported_events": ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"],
             "registered_probe_events": list(CONTEXT_EFFECT_EVENTS),
             "session_end_native_hook_status": "native_event_unavailable",
             "session_end_capability_gate": "codex_session_end_native_event_unavailable",
+            "app_server_terminal_turn_identity": {
+                "authoritative_turn_id_path": "params.turn.id",
+                "outer_thread_id_required": True,
+                "redundant_outer_turn_id_optional": True,
+                "redundant_outer_turn_id_must_match_when_present": True,
+            },
+            "app_server_stderr_close_policy": {
+                "bounded_by_process_output_limit": True,
+                "content_schema_required": False,
+                "cleared_before_return": True,
+                "persisted_in_provider_result": False,
+            },
+            "cli_resume_second_process_native_hook_status": (
+                "native_hook_delivery_observed"
+            ),
+            "cli_resume_second_process_provider_thread_continuity_required": True,
             "provider_lifecycle_end_evidence": "required_but_not_native_hook_cadence",
             "feature": "features.hooks",
             "shell_matcher": "Bash",

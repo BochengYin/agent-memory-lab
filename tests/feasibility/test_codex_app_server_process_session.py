@@ -281,6 +281,8 @@ def _fixture_source(variant: str) -> str:
                 completed_params.pop("threadId")
             if VARIANT == "terminal_missing_turn_id" and index == 1:
                 completed_params.pop("turnId")
+            if VARIANT == "terminal_turn_id_mismatch" and index == 1:
+                completed_params["turnId"] = TURN_IDS[1]
             terminal = {{"method": "turn/completed", "params": completed_params}}
 
             if index == 2 and VARIANT == "duplicate_terminal":
@@ -551,12 +553,26 @@ def test_initialize_user_agent_is_exact_for_the_pinned_image_and_client() -> Non
         _cleanup(session)
 
 
-@pytest.mark.parametrize(
-    "variant",
-    ["terminal_missing_thread_id", "terminal_missing_turn_id"],
-)
-def test_turn_completion_requires_both_outer_identities(variant: str) -> None:
-    session = _session(variant)
+def test_turn_completion_requires_outer_thread_identity() -> None:
+    session = _session("terminal_missing_thread_id")
+    try:
+        with pytest.raises(CodexAppServerProtocolError, match="identity"):
+            session.run_two_turns(("first", "second"), timeout_seconds=2.0)
+    finally:
+        _cleanup(session)
+
+
+def test_turn_completion_allows_redundant_outer_turn_id_to_be_absent() -> None:
+    session = _session("terminal_missing_turn_id")
+    try:
+        result = session.run_two_turns(("first", "second"), timeout_seconds=2.0)
+        assert result.turn_ids == _TURN_IDS
+    finally:
+        _cleanup(session)
+
+
+def test_turn_completion_rejects_mismatched_outer_turn_id_when_present() -> None:
+    session = _session("terminal_turn_id_mismatch")
     try:
         with pytest.raises(CodexAppServerProtocolError, match="identity"):
             session.run_two_turns(("first", "second"), timeout_seconds=2.0)
@@ -601,10 +617,10 @@ def test_duplicate_item_completion_is_not_a_second_protocol_event() -> None:
         ("duplicate_terminal", False),
         ("late_completed_item", False),
         ("stderr_valid_log", True),
-        ("stderr_invalid_log", False),
+        ("stderr_invalid_log", True),
     ],
 )
-def test_close_drain_rejects_late_protocol_frames_and_noncanonical_stderr(
+def test_close_drain_rejects_late_protocol_frames_and_discards_bounded_stderr(
     variant: str,
     drain_succeeds: bool,
 ) -> None:

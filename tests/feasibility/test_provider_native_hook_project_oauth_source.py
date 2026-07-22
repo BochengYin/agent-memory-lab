@@ -12,6 +12,9 @@ from agent_memory_lab.authentication.project_oauth_keychain_store import (
 from agent_memory_lab.implementations.authentication.project_oauth_coding_task_credentials import (
     ProjectOAuthCodingTaskCredentialState,
 )
+from agent_memory_lab.implementations.authentication.project_oauth_initial_materialization import (
+    ProjectOAuthInitialMaterializationPhase,
+)
 from agent_memory_lab.implementations.authentication.project_oauth_source_runtime import (
     build_project_oauth_source_runtime_configuration,
 )
@@ -291,6 +294,42 @@ def test_h2_project_source_gateway_close_failure_abandons_to_uncertain(
         match=r"\Acredential_state_uncertain\Z",
     ):
         store.require_ready(AgentProvider.CLAUDE_CODE)
+
+
+def test_h2_project_source_retains_fixed_initial_materialization_failure_phase(
+    tmp_path,
+) -> None:
+    initial_refresh = b"synthetic-h2-materialization-failure-refresh-token"
+    _backend, store = _enrolled_store(
+        AgentProvider.CLAUDE_CODE,
+        initial_refresh,
+    )
+    source = ProductionProjectOAuthSourceBootstrap(
+        project_store=store,
+        source_runtime_configuration=_source_runtime(tmp_path),
+        transport_factory=lambda _docker: SubprocessDockerReusableOAuthTransport(
+            docker_executable=DOCKER,
+            process_runner=_QueuedReusableOAuthRunner(
+                scanner_batches=(),
+                exported_payloads=(),
+            ),
+            monotonic_clock=lambda: 100.0,
+        ),
+    )
+
+    with pytest.raises(BaseException):
+        source.bootstrap_official_user_assisted(
+            provider=HookLiveProvider.CLAUDE,
+            agent_container_id="c" * 64,
+            agent_container_name="agent",
+            gateway_runtime=_BootstrapGateway(AgentProvider.CLAUDE_CODE, []),  # type: ignore[arg-type]
+            docker=IsolatedDockerClient(tmp_path / "docker"),
+        )
+
+    assert (
+        source.failure_phase
+        is ProjectOAuthInitialMaterializationPhase.CREDENTIAL_SCAN
+    )
 
 
 def test_h2_project_source_mismatched_close_abandons_to_uncertain(

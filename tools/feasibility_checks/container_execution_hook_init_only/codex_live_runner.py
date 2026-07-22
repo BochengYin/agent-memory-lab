@@ -35,7 +35,9 @@ from tools.feasibility_checks.container_execution_hook_init_only.live_runner imp
     ProviderHookLiveGateFailed,
     ProviderHookLiveRequest,
     ProviderHookStrategyEvidence,
+    isolated_credential_bootstrap_failure_kind,
     parse_provider_hook_sanitized_capture,
+    sanitized_capture_failure_kind,
 )
 from tools.feasibility_checks.container_execution_hook_init_only.probe_asset_contract import (
     HookProbeAssetContractError,
@@ -195,7 +197,9 @@ class CodexProductionHookLiveSurface:
             raise ProviderHookLiveGateFailed(
                 provider=request.provider,
                 strategy=None,
-                kind="isolated_credential_bootstrap_unproven",
+                kind=isolated_credential_bootstrap_failure_kind(
+                    getattr(self._oauth, "bootstrap_failure_stage", None)
+                ),
             )
         captures: list[bytes] = []
         for strategy in HookImplementationStrategy:
@@ -204,7 +208,7 @@ class CodexProductionHookLiveSurface:
                 raise ProviderHookLiveGateFailed(
                     provider=request.provider,
                     strategy=strategy,
-                    kind="provider_event_contract_mismatch",
+                    kind="sanitized_capture_state_unproven",
                 )
             if (
                 self._model_gateway.validate_strategy_capture(
@@ -228,6 +232,10 @@ class CodexProductionHookLiveSurface:
             return False
         self._closed = True
         return self._docker.close() is True
+
+    @property
+    def cleanup_failure_operation(self) -> str | None:
+        return getattr(self._docker, "cleanup_failure_operation", None)
 
     def project_oauth_source_lifecycle_evidence(
         self,
@@ -275,7 +283,6 @@ def build_codex_hook_cli_resume_arguments(
             "exec",
             *resume,
             "--json",
-            "--ignore-user-config",
             "--skip-git-repo-check",
             "--model",
             CODEX_DECLARED_GATEWAY_MODEL_ID,
@@ -521,7 +528,7 @@ class CodexProviderNativeHookLiveDriver:
             raise ProviderHookLiveGateFailed(
                 provider=self.provider,
                 strategy=None,
-                kind="provider_event_contract_mismatch",
+                kind="sanitized_capture_state_unproven",
             )
         try:
             return tuple(
@@ -540,11 +547,11 @@ class CodexProviderNativeHookLiveDriver:
                     strict=True,
                 )
             )
-        except ValueError:
+        except ValueError as error:
             raise ProviderHookLiveGateFailed(
                 provider=self.provider,
                 strategy=None,
-                kind="provider_event_contract_mismatch",
+                kind=sanitized_capture_failure_kind(error),
             ) from None
 
     def close(self) -> bool:
@@ -554,6 +561,12 @@ class CodexProviderNativeHookLiveDriver:
         if self._surface is None:
             return True
         return self._surface.close() is True
+
+    @property
+    def cleanup_failure_operation(self) -> str | None:
+        if self._surface is None:
+            return None
+        return getattr(self._surface, "cleanup_failure_operation", None)
 
     def project_oauth_source_lifecycle_evidence(
         self,

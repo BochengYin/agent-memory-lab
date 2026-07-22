@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import fields, is_dataclass
+from dataclasses import is_dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import PurePath
 from typing import Any
 
+from agent_memory_lab.models.run_record_canonical import persisted_dataclass_fields
 from agent_memory_lab.models.run_records import RunRecordEnvelope
 
 
@@ -46,7 +47,10 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, PurePath):
         return str(value)
     if is_dataclass(value):
-        return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)}
+        return {
+            field.name: _json_value(getattr(value, field.name))
+            for field in persisted_dataclass_fields(value)
+        }
     if isinstance(value, tuple):
         return [_json_value(item) for item in value]
     if isinstance(value, frozenset):

@@ -165,6 +165,24 @@ class FormalRunIsolationUnproven(FormalRunExecutionError):
         super().__init__("formal run environment isolation was not proven")
 
 
+class FormalRunReachedAbort(FormalRunExecutionError):
+    """A reached RunAbort sealed safely, but no later environment may execute."""
+
+    def __init__(self, *, run: RawFormalRunExecution) -> None:
+        if type(run) is not RawFormalRunExecution or run.raw_execution is not None:
+            raise TypeError("FormalRunReachedAbort requires a raw-outcome-less formal run")
+        if (
+            run.emergency_cleanup is None
+            or not run.emergency_cleanup.resource_cleanup_safe
+            or run.emergency_cleanup.batch_continuation_safe
+        ):
+            raise TypeError(
+                "FormalRunReachedAbort requires safe cleanup without continuation authority"
+            )
+        self.run = run
+        super().__init__("formal reached RunAbort prevents later environment execution")
+
+
 class _EnvironmentCleanupRegistry:
     """Own supervised LIFO cleanup across a fallible factory boundary."""
 
@@ -401,6 +419,24 @@ def execute_run(
                 ),
                 continuation_safe=cleanup_evidence.batch_continuation_safe,
             ) from None
+        if _has_sealed_reached_abort(recorder):
+            reached_run = RawFormalRunExecution(
+                scheduled_run=scheduled_run,
+                scenario=scenario,
+                runtime=runtime,
+                mechanism_id=variant.mechanism_id,
+                run_root=run_root,
+                recorder=recorder,
+                raw_execution=None,
+                emergency_cleanup=cleanup_evidence,
+            )
+            if cleanup_evidence is not None and cleanup_evidence.resource_cleanup_safe:
+                raise FormalRunReachedAbort(run=reached_run) from None
+            raise FormalRunAborted(
+                f"formal {failure_boundary} failed after reaching a CodingTask",
+                run=reached_run,
+                continuation_safe=False,
+            ) from None
         raise failure
     if raw_execution is None or environment is None or mechanism is None:
         raise FormalRunExecutionError("formal run did not produce raw execution evidence")
@@ -507,6 +543,26 @@ def _has_sealed_unreached_abort(recorder: RunRecorder) -> bool:
         len(aborts) == 1
         and aborts[0].reached_task_position is None
         and not recorder.reached_positions
+        and len(dispositions) == 1
+        and dispositions[0] is not BenchmarkRunDisposition.SCORED
+    )
+
+
+def _has_sealed_reached_abort(recorder: RunRecorder) -> bool:
+    aborts = tuple(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, RunAbort)
+    )
+    dispositions = tuple(
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, BenchmarkRunDisposition)
+    )
+    return (
+        len(aborts) == 1
+        and aborts[0].reached_task_position is not None
+        and bool(recorder.reached_positions)
         and len(dispositions) == 1
         and dispositions[0] is not BenchmarkRunDisposition.SCORED
     )

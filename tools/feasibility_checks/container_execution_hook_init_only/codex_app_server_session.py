@@ -529,10 +529,16 @@ class CodexAppServerProcessSession:
                 )
             params = _required_object(frame, "params")
             if method == "turn/completed":
-                if params.get("threadId") != thread_id or params.get("turnId") != turn_id:
+                if params.get("threadId") != thread_id:
                     raise CodexAppServerProtocolError(
                         "Codex app-server terminal turn identity changed"
                     )
+                _require_matching_optional_identity(
+                    params,
+                    "turnId",
+                    turn_id,
+                    label="terminal turn",
+                )
             else:
                 _require_matching_optional_identity(
                     params,
@@ -721,13 +727,10 @@ class CodexAppServerProcessSession:
         return turn_id
 
     def _validate_terminal_tail(self) -> bool:
-        if self._stdout_pending or self._stdout_lines or self._pending_notifications:
-            return False
-        stderr = bytes(self._stderr_capture.retained)
-        return not stderr or all(
-            _is_log_line(line)
-            for line in stderr.decode("utf-8", errors="strict").splitlines()
-            if line
+        return not (
+            self._stdout_pending
+            or self._stdout_lines
+            or self._pending_notifications
         )
 
     def _consume_available_tail_lines(self) -> bool:
@@ -904,18 +907,6 @@ def _is_structured_log(value: dict[str, object]) -> bool:
         and bool(value["target"])
         and type(value.get("fields")) is dict
     )
-
-
-def _is_log_line(value: str) -> bool:
-    try:
-        parsed = json.loads(
-            value,
-            object_pairs_hook=_unique_object,
-            parse_constant=lambda _constant: (_ for _ in ()).throw(ValueError()),
-        )
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return False
-    return type(parsed) is dict and _is_structured_log(parsed)
 
 
 def _is_uuidv7(value: str) -> bool:

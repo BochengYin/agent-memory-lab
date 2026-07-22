@@ -114,34 +114,69 @@ def test_production_loader_reports_the_missing_repo_owned_runtime_lock_as_a_type
     assert raised.value.missing_evidence_ids == (str(missing_lock),)
 
 
-def test_bundled_runtime_lock_reports_every_unresolved_exact_input_before_composition() -> None:
-    with pytest.raises(ProductionRuntimeGateError) as raised:
-        load_production_formal_runtime(_planned_experiment())
+def _admit_bundled_locked_image(
+    request: ContainerImageAdmissionRequest,
+    *,
+    docker_client_root: Path,
+):
+    lock = json.loads(DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH.read_text(encoding="utf-8"))
+    runtime = lock["runtime"]
+    locked_images = [
+        *(agent["image"] for agent in runtime["agents"]),
+        runtime["evaluator"]["image"],
+    ]
+    locked_image = next(
+        image for image in locked_images if image["reference"] == request.image_reference
+    )
+    return _inspect_and_admit_container_image(
+        request,
+        docker_client_root=docker_client_root,
+        command_runner=_AdmissionRunner(request, locked_image["content_id"]),
+        container_identity_factory=lambda: (
+            "composition-bundled-lock-probe",
+            "composition-bundled-lock-owner",
+        ),
+    )
+
+
+def test_bundled_complete_runtime_lock_reaches_local_image_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "agent_memory_lab.cli.production_runtime.inspect_and_admit_container_image",
+        _admit_bundled_locked_image,
+    )
+
+    bindings = load_production_formal_runtime(_planned_experiment())
 
     assert DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH.is_file()
-    assert raised.value.gate is ProductionRuntimeGate.FEASIBILITY_EVIDENCE_INCOMPLETE
-    assert raised.value.missing_evidence_ids == (
-        "claude-declared-gateways-oauth-refresh",
-        "claude-model-configuration",
-        "claude-provider-native-hook-cadence-effect",
-        "codex-declared-gateways-oauth-refresh",
-        "codex-model-configuration",
-        "codex-provider-native-hook-cadence-effect",
-        "production-agent-image",
-        "production-credential-materializer-evidence",
-        "production-declared-gateway-image",
-        "production-declared-gateway-profile",
-        "production-evaluator-image",
-        "production-execution-environment",
-        "production-project-oauth-source",
+    assert tuple(agent.coding_agent_id for agent in bindings.agents) == (
+        "claude-code",
+        "codex",
+    )
+    assert tuple(
+        mechanism.mechanism_id for mechanism in bindings.memory_mechanisms
+    ) == (
+        "none",
+        "ai_wiki_no_router@b6607b0-default-v1",
+        "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
+    )
+    assert (
+        bindings.execution_environment_runtime.implementation_id
+        == "docker-pinned-production"
     )
     assert "SystemOfficialOAuthUserInteraction" not in vars(production_runtime)
 
 
 def test_installed_cli_uses_the_repo_owned_loader_without_test_injection(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    output_manifest = tmp_path / "must-not-exist.json"
+    monkeypatch.setattr(
+        "agent_memory_lab.cli.production_runtime.inspect_and_admit_container_image",
+        _admit_bundled_locked_image,
+    )
+    output_manifest = tmp_path / "bound-experiment.json"
     stdout = io.StringIO()
     stderr = io.StringIO()
 
@@ -162,11 +197,12 @@ def test_installed_cli_uses_the_repo_owned_loader_without_test_injection(
         stderr=stderr,
     )
 
-    assert result == 2
-    assert stdout.getvalue() == ""
-    assert "production runtime gate feasibility_evidence_incomplete" in stderr.getvalue()
-    assert "claude-model-configuration" in stderr.getvalue()
-    assert not output_manifest.exists()
+    assert result == 0
+    assert "Formal runtime binding: bound" in stdout.getvalue()
+    assert stderr.getvalue() == ""
+    manifest = json.loads(output_manifest.read_text(encoding="utf-8"))
+    assert manifest["runtime"] is not None
+    assert len(manifest["schedule"]["runs"]) == 6
     assert "SystemOfficialOAuthUserInteraction" not in vars(production_runtime)
 
 

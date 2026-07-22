@@ -33,6 +33,7 @@ from agent_memory_lab.implementations.authentication.project_oauth_source_runtim
     parse_project_oauth_source_runtime_configuration,
     project_oauth_source_runtime_configuration_payload,
 )
+from agent_memory_lab.model_gateway import PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
 from agent_memory_lab.models.experiment import RuntimeContractPin
 from tests.feasibility import test_claude_oauth_execution as claude_fixtures
 from tests.feasibility.test_claude_ready_reuse_live_evidence import (
@@ -316,6 +317,38 @@ def test_runtime_lock_rejects_rehashed_hook_lifecycle_for_another_source_profile
 
     assert raised.value.gate is ProductionRuntimeLockGate.EVIDENCE_INCONSISTENT
     assert "provider-native-hook-live-result" in raised.value.evidence_ids
+
+
+@pytest.mark.parametrize(
+    "mutated_digest",
+    (
+        None,
+        "899dca84d594d67b1a7e6146a6d0c3eac765d74be0b34ec6558244010a20a4be",
+        "0" * 64,
+    ),
+)
+def test_runtime_lock_rejects_hook_evidence_for_missing_or_stale_gateway_program(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutated_digest: str | None,
+) -> None:
+    _allow_stale_image_lock_for_contract_test(monkeypatch)
+    inputs = _complete_inputs(tmp_path)
+    payload = json.loads(inputs.provider_hook_live_result.read_bytes())
+    assert payload["production_gateway_sidecar_source_sha256"] == (
+        PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+    )
+    if mutated_digest is None:
+        del payload["production_gateway_sidecar_source_sha256"]
+    else:
+        payload["production_gateway_sidecar_source_sha256"] = mutated_digest
+    inputs.provider_hook_live_result.write_bytes(_canonical_line(payload))
+
+    with pytest.raises(ProductionRuntimeLockBuildError) as raised:
+        build_core_v1_batch_1_runtime_lock(inputs)
+
+    assert raised.value.gate is ProductionRuntimeLockGate.EVIDENCE_INVALID
+    assert raised.value.evidence_ids == ("provider-native-hook-live-result",)
 
 
 @pytest.mark.parametrize(

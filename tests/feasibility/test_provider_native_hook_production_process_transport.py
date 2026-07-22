@@ -21,6 +21,9 @@ from agent_memory_lab.models.execution import (
     AgentProcessStreamCaptureEvidence,
 )
 from tools.feasibility_checks._support.isolated_docker_client import IsolatedDockerClient
+from tools.feasibility_checks.container_execution_hook_init_only.claude_stream_json_session import (
+    ClaudeStreamJsonTurnResult,
+)
 from tools.feasibility_checks.container_execution_hook_init_only.codex_app_server_session import (
     CodexAppServerTurnResult,
 )
@@ -145,11 +148,17 @@ class _FixtureProcessPort:
         self.calls: list[tuple[tuple[str, ...], bytes | None, float]] = []
         self.events: list[str] = []
         self.app_server_session = None
+        self.claude_stream_session = None
 
     def open_codex_app_server(self, arguments: tuple[str, ...]):
         self.events.append("open-app-server")
         assert self.app_server_session is not None
         return self.app_server_session
+
+    def open_claude_stream_session(self, arguments: tuple[str, ...]):
+        self.events.append("open-claude-stream")
+        assert self.claude_stream_session is not None
+        return self.claude_stream_session
 
     def execute_bounded(
         self,
@@ -213,6 +222,47 @@ def test_codex_cli_resume_uses_strict_first_turn_identity_and_bounded_lifecycle(
     assert transport.drain_provider_streams(1.0) is True
     assert transport.observe_provider_process_count(1.0) == 0
     assert transport.stop_provider_processes(1.0) == 0
+
+
+def test_codex_cli_resume_accepts_bounded_stderr_when_both_turns_succeed() -> None:
+    port = _FixtureProcessPort(
+        [
+            _result(
+                _codex_turn("thread-123", "message-1"),
+                stderr="bounded official CLI diagnostic",
+            ),
+            _result(_codex_turn("thread-123", "message-2")),
+        ]
+    )
+    transport = ProductionHookProviderProcessTransport(
+        provider=HookLiveProvider.CODEX,
+        command_port=port,
+    )
+    plan = ProductionHookStrategyPlan(
+        provider=HookLiveProvider.CODEX,
+        strategy=HookImplementationStrategy.CLI_RESUME,
+        docker_exec_argument_sets=(("exec", "agent", "codex", "first"),),
+        prompts=("first", "second"),
+        context_nonce="AML-HOOK-CONTEXT-" + "f" * 32,
+        hard_timeout_seconds=300,
+        maximum_model_turns=5,
+        resume_requires_first_turn_identity=True,
+        deferred_resume_builder=lambda thread_id: (
+            "exec",
+            "agent",
+            "codex",
+            "resume",
+            thread_id,
+        ),
+    )
+
+    capture = transport.execute(plan)
+
+    assert tuple(bytes(value) for value in capture.turn_outputs) == (
+        _codex_turn("thread-123", "message-1").encode(),
+        _codex_turn("thread-123", "message-2").encode(),
+    )
+    assert transport.drain_provider_streams(1.0) is True
 
 
 def test_codex_cli_resume_rejects_a_changed_provider_thread() -> None:
@@ -325,7 +375,7 @@ def test_provider_absolute_deadline_rejects_unbounded_values(deadline: float) ->
     assert port.calls == []
 
 
-def test_claude_long_lived_process_frames_two_prompts_and_splits_two_results() -> None:
+def test_claude_long_lived_process_sends_two_prompts_sequentially_in_one_session() -> None:
     first = (
         "\n".join(
             (
@@ -351,7 +401,39 @@ def test_claude_long_lived_process_frames_two_prompts_and_splits_two_results() -
         )
         + "\n"
     )
-    port = _FixtureProcessPort([_result(first + second)])
+    lifecycle = _result("").output_evidence
+
+    class ClaudeStreamSession:
+        output_evidence = None
+
+        def run_two_turns(self, prompts, *, timeout_seconds):
+            assert prompts == ("first prompt", "second prompt")
+            assert 0 < timeout_seconds <= 300
+            return ClaudeStreamJsonTurnResult(
+                canonical_turn_outputs=(first, second),
+                session_id="session-1",
+                operations=(
+                    "process/start",
+                    "turn/completed:1",
+                    "turn/completed:2",
+                    "stdin/closed",
+                    "process/exited",
+                ),
+            )
+
+        def stop(self, timeout_seconds):
+            assert timeout_seconds > 0
+            port.events.append("claude-stream-stop")
+            return 0
+
+        def drain(self, timeout_seconds):
+            assert timeout_seconds > 0
+            port.events.append("claude-stream-drain")
+            self.output_evidence = lifecycle
+            return True
+
+    port = _FixtureProcessPort([])
+    port.claude_stream_session = ClaudeStreamSession()
     transport = ProductionHookProviderProcessTransport(
         provider=HookLiveProvider.CLAUDE,
         command_port=port,
@@ -372,14 +454,15 @@ def test_claude_long_lived_process_frames_two_prompts_and_splits_two_results() -
         first.encode(),
         second.encode(),
     )
-    assert len(port.calls) == 1
-    assert port.calls[0][1] == (
-        b'{"message":{"content":[{"text":"first prompt","type":"text"}],'
-        b'"role":"user"},"type":"user"}\n'
-        b'{"message":{"content":[{"text":"second prompt","type":"text"}],'
-        b'"role":"user"},"type":"user"}\n'
-    )
+    assert port.events == ["open-claude-stream"]
+    assert transport.stop_provider_processes(1.0) == 0
     assert transport.drain_provider_streams(1.0) is True
+    assert port.events == [
+        "open-claude-stream",
+        "claude-stream-stop",
+        "stop",
+        "claude-stream-drain",
+    ]
 
 
 def test_codex_long_lived_uses_one_interactive_session_for_two_turns_until_close() -> None:
@@ -572,7 +655,36 @@ def test_both_runtime_strategies_share_one_provider_absolute_deadline() -> None:
         '{"type":"result","session_id":"session-1","result":"first"}\n'
         '{"type":"result","session_id":"session-1","result":"second"}\n'
     )
-    second_port = _FixtureProcessPort([_result(long_lived_output)])
+    second_port = _FixtureProcessPort([])
+    observed_long_lived_timeouts: list[float] = []
+    lifecycle = _result("").output_evidence
+
+    class ClaudeStreamSession:
+        output_evidence = None
+
+        def run_two_turns(self, _prompts, *, timeout_seconds):
+            observed_long_lived_timeouts.append(timeout_seconds)
+            first, second = long_lived_output.splitlines(keepends=True)
+            return ClaudeStreamJsonTurnResult(
+                canonical_turn_outputs=(first, second),
+                session_id="session-1",
+                operations=(
+                    "process/start",
+                    "turn/completed:1",
+                    "turn/completed:2",
+                    "stdin/closed",
+                    "process/exited",
+                ),
+            )
+
+        def stop(self, _timeout_seconds):
+            return 0
+
+        def drain(self, _timeout_seconds):
+            self.output_evidence = lifecycle
+            return True
+
+    second_port.claude_stream_session = ClaudeStreamSession()
     ports = [first_port, second_port]
     transports: list[ProductionHookProviderProcessTransport] = []
 
@@ -674,8 +786,7 @@ def test_both_runtime_strategies_share_one_provider_absolute_deadline() -> None:
 
     runtime.execute_strategy(plan)
 
-    assert len(second_port.calls) == 1
-    assert second_port.calls[0][2] == 225.0
+    assert observed_long_lived_timeouts == [225.0]
     runtime.close_strategy(
         HookImplementationStrategy.LONG_LIVED_PROCESS,
         before_usage_seal=lambda _remaining: True,

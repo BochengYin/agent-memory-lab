@@ -200,10 +200,18 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(500)
                 return
         if self.headers.get("x-aml-synthetic-status") == "429":
+            error_body = (
+                b"data: temporarily overloaded\n\n"
+                if self.headers.get("x-aml-synthetic-error-body") == "malformed-sse"
+                else b""
+            )
             self.send_response(429)
-            self.send_header("content-length", "0")
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(error_body)))
             self.send_header("x-synthetic-provider", "rate-limited")
             self.end_headers()
+            if error_body:
+                self.wfile.write(error_body)
             return
         if self.path == "/v1/oauth/token":
             valid_credential_free_probe = (
@@ -216,33 +224,59 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         if self.path.startswith("/v1/messages"):
-            start = _canonical_json(
-                {
-                    "type": "message_start",
-                    "message": {
-                        "model": state.claude_response_model,
-                        "usage": {
-                            "input_tokens": 7,
-                            "output_tokens": 0,
-                            "cache_read_input_tokens": 2,
-                            "cache_creation_input_tokens": 1,
+            synthetic_stream_error = self.headers.get("x-aml-synthetic-stream-error")
+            if synthetic_stream_error in {"overloaded", "overloaded-then-message-start"}:
+                error = _canonical_json(
+                    {
+                        "type": "error",
+                        "error": {"type": "overloaded_error"},
+                    }
+                ).encode("utf-8")
+                body = b"event: error\n" + b"data: " + error + b"\n\n"
+                if synthetic_stream_error == "overloaded-then-message-start":
+                    conflicting_start = _canonical_json(
+                        {
+                            "type": "message_start",
+                            "message": {
+                                "model": state.claude_response_model,
+                                "usage": {"input_tokens": 1, "output_tokens": 0},
+                            },
+                        }
+                    ).encode("utf-8")
+                    body += (
+                        b"event: message_start\n"
+                        + b"data: "
+                        + conflicting_start
+                        + b"\n\n"
+                    )
+            else:
+                start = _canonical_json(
+                    {
+                        "type": "message_start",
+                        "message": {
+                            "model": state.claude_response_model,
+                            "usage": {
+                                "input_tokens": 7,
+                                "output_tokens": 0,
+                                "cache_read_input_tokens": 2,
+                                "cache_creation_input_tokens": 1,
+                            },
                         },
-                    },
-                }
-            ).encode("utf-8")
-            delta = _canonical_json(
-                {"type": "message_delta", "usage": {"output_tokens": 4}}
-            ).encode("utf-8")
-            body = (
-                b"event: message_start\n"
-                + b"data: "
-                + start
-                + b"\n\n"
-                + b"event: message_delta\n"
-                + b"data: "
-                + delta
-                + b"\n\n"
-            )
+                    }
+                ).encode("utf-8")
+                delta = _canonical_json(
+                    {"type": "message_delta", "usage": {"output_tokens": 4}}
+                ).encode("utf-8")
+                body = (
+                    b"event: message_start\n"
+                    + b"data: "
+                    + start
+                    + b"\n\n"
+                    + b"event: message_delta\n"
+                    + b"data: "
+                    + delta
+                    + b"\n\n"
+                )
         else:
             data = _canonical_json(
                 {
@@ -663,6 +697,33 @@ def _close(runtime: ProductionDeclaredGatewayRuntime, grant_id: str, *, late: bo
         observe_agent_process_count=lambda _remaining: 0,
         before_usage_seal=lambda _remaining: True,
     )
+
+
+def _assert_exact_model_runtime_mismatch_denial(
+    runtime: ProductionDeclaredGatewayRuntime,
+    grant_id: str,
+    *,
+    expected_status: int,
+) -> None:
+    closed = _close(runtime, grant_id, late=False)
+    evidence = closed.grant_evidence
+    seal = evidence.gateway_usage_seal
+    model_policy = seal.attempt_gateway_policy_evidence.model
+
+    assert runtime.poisoned is False
+    assert evidence.model_request_count == 0
+    assert seal.model_provider_request_count == 0
+    assert model_policy.received_request_count == 1
+    assert model_policy.provider_request_count == 0
+    assert model_policy.denied_request_count == 1
+    assert {
+        (item.category.value, item.response_status_code): item.count
+        for item in model_policy.denials
+    } == {("model_runtime_mismatch", expected_status): 1}
+    assert seal.attempt_gateway_policy_evidence.policy_compliant is True
+    assert seal.model_runtime_observation.inference_request_count == 0
+    assert seal.model_runtime_observation.request_envelope_observed_count == 0
+    assert seal.model_usage_event_count == 0
 
 
 def test_real_sidecar_revoke_denies_late_request_and_keeps_two_attempts_isolated() -> None:
@@ -1087,7 +1148,7 @@ def test_codex_catalog_fallback_is_rejected_after_revoke_begins() -> None:
         ),
     ),
 )
-def test_model_envelope_mismatch_is_denied_before_any_provider_write_and_poisons_seal(
+def test_model_envelope_mismatch_is_denied_before_provider_write_and_seals_exact_usage(
     tmp_path: Path,
     request_body: bytes,
     expected_status: int,
@@ -1110,12 +1171,11 @@ def test_model_envelope_mismatch_is_denied_before_any_provider_write_and_poisons
 
         assert status == expected_status
         assert upstream.requests == []
-        with pytest.raises(
-            AgentPhaseCloseOperationFailed,
-            match="usage_sealed",
-        ):
-            _close(runtime, "grant-envelope-mismatch", late=False)
-        assert runtime.poisoned is True
+        _assert_exact_model_runtime_mismatch_denial(
+            runtime,
+            "grant-envelope-mismatch",
+            expected_status=expected_status,
+        )
 
 
 @pytest.mark.parametrize(
@@ -1207,9 +1267,11 @@ def test_undeclared_known_inference_knobs_fail_before_provider_forward(
 
         assert status == 400
         assert upstream.requests == []
-        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed"):
-            _close(runtime, "grant-undeclared-runtime-knob", late=False)
-        assert runtime.poisoned is True
+        _assert_exact_model_runtime_mismatch_denial(
+            runtime,
+            "grant-undeclared-runtime-knob",
+            expected_status=400,
+        )
 
 
 @pytest.mark.parametrize(
@@ -1422,8 +1484,11 @@ def test_claude_thinking_budget_requires_the_enabled_companion(
 
         assert status == 400
         assert upstream.requests == []
-        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed"):
-            _close(runtime, "grant-thinking-type", late=False)
+        _assert_exact_model_runtime_mismatch_denial(
+            runtime,
+            "grant-thinking-type",
+            expected_status=400,
+        )
 
 
 @pytest.mark.parametrize(
@@ -1472,6 +1537,138 @@ def test_wrong_provider_response_model_poisons_the_terminal_usage_seal(
             match="usage_sealed",
         ):
             _close(runtime, "grant-response-model-drift", late=False)
+        assert runtime.poisoned is True
+
+
+def test_claude_provider_error_without_response_model_still_seals_exact_usage(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-provider-error",
+            grant_id="grant-claude-provider-error",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-provider-error",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+            extra_headers={
+                "x-aml-synthetic-status": "429",
+                "x-aml-synthetic-error-body": "malformed-sse",
+            },
+        )
+
+        assert status == 429
+        assert body == b"data: temporarily overloaded\n\n"
+        assert len(upstream.requests) == 1
+        closed = _close(runtime, "grant-claude-provider-error", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        observation = seal.model_runtime_observation
+        assert seal.model_provider_request_count == 1
+        assert observation.inference_request_count == 1
+        assert observation.request_envelope_observed_count == 1
+        assert observation.response_model_observed_count == 0
+        assert observation.resolution_source.value == "not_observed"
+        assert observation.requested_model_observed_at_gateway is True
+        assert observation.resolved_model_observed_at_gateway is False
+        assert observation.inference_parameter_capture_complete is True
+        assert seal.attempt_gateway_policy_evidence.model.status_counts[0].status_code == 429
+
+
+def test_claude_2xx_stream_error_without_message_start_still_seals_exact_usage(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-stream-error",
+            grant_id="grant-claude-stream-error",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-stream-error",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+            extra_headers={"x-aml-synthetic-stream-error": "overloaded"},
+        )
+
+        assert status == 200
+        assert b'"type":"error"' in body
+        assert len(upstream.requests) == 1
+        closed = _close(runtime, "grant-claude-stream-error", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        observation = seal.model_runtime_observation
+        assert seal.model_provider_request_count == 1
+        assert observation.inference_request_count == 1
+        assert observation.request_envelope_observed_count == 1
+        assert observation.response_model_observed_count == 0
+        assert observation.resolution_source.value == "not_observed"
+        assert observation.requested_model_observed_at_gateway is True
+        assert observation.resolved_model_observed_at_gateway is False
+        assert observation.inference_parameter_capture_complete is True
+        assert seal.attempt_gateway_policy_evidence.model.status_counts[0].status_code == 200
+
+
+def test_claude_2xx_stream_error_followed_by_message_start_poisons_usage_seal(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-conflicting-stream-error",
+            grant_id="grant-claude-conflicting-stream-error",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-conflicting-stream-error",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+            extra_headers={
+                "x-aml-synthetic-stream-error": "overloaded-then-message-start"
+            },
+        )
+
+        assert status == 200
+        assert b'"type":"error"' in body
+        assert b'"type":"message_start"' in body
+        assert len(upstream.requests) == 1
+        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed"):
+            _close(runtime, "grant-claude-conflicting-stream-error", late=False)
         assert runtime.poisoned is True
 
 

@@ -38,6 +38,7 @@ from agent_memory_lab.model_gateway import (
     GatewayModelRuntimeObservationEvidence,
     ModelResolutionObservationSource,
     ModelRuntimeDeclaration,
+    PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
 )
 from agent_memory_lab.models.experiment import ModelRequestParameter
 from agent_memory_lab.models.memory import DeterministicFile
@@ -351,14 +352,28 @@ def _evidence(
         )
     else:
         events = (
-            "SessionStart",
-            "UserPromptSubmit",
-            "PostToolUse",
-            "Stop",
-            "Stop",
-            "UserPromptSubmit",
-            "PostToolUse",
-            "Stop",
+            (
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+                "Stop",
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+            )
+            if strategy is live_runner.HookImplementationStrategy.CLI_RESUME
+            else (
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+                "Stop",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+            )
         )
         cli_version = "0.144.1"
         configuration_sha256 = "02d971fbbb39e4ca3b2a9097bd5d4e24b88d08f018b718c9b6b0b5290a7558cb"
@@ -386,13 +401,13 @@ def _evidence(
     is_codex = provider is live_runner.HookLiveProvider.CODEX
     if is_codex:
         if strategy is live_runner.HookImplementationStrategy.CLI_RESUME:
-            model_gateway_counts = (7, 2, 5)
+            model_gateway_counts = (10, 5, 5)
             catalog_fallback_count = 5
-            catalog_fallback_sequence = (2, 3)
+            catalog_fallback_sequence = (2, 0, 0, 3, 0)
         else:
-            model_gateway_counts = (5, 2, 3)
+            model_gateway_counts = (8, 5, 3)
             catalog_fallback_count = 3
-            catalog_fallback_sequence = (2, 1)
+            catalog_fallback_sequence = (2, 0, 0, 1, 0)
         model_denial_category_counts = (("local_catalog_fallback", model_gateway_counts[2]),)
     else:
         catalog_fallback_count = 0
@@ -401,9 +416,9 @@ def _evidence(
             catalog_fallback_sequence = (0, 0, 0, 0, 0)
             model_denial_category_counts = ()
         else:
-            model_gateway_counts = (2, 1, 1)
-            catalog_fallback_sequence = (0,)
-            model_denial_category_counts = (("route_not_declared", 1),)
+            model_gateway_counts = (5, 5, 0)
+            catalog_fallback_sequence = (0, 0, 0, 0, 0)
+            model_denial_category_counts = ()
     model_runtime_observation = GatewayModelRuntimeObservationEvidence(
         provider=(AgentProvider.CODEX if is_codex else AgentProvider.CLAUDE_CODE),
         model_runtime=declared_model_runtime,
@@ -710,30 +725,30 @@ def test_acknowledged_runner_uses_exact_budgets_and_emits_only_sanitized_fields(
                     {},
                     0,
                     [0, 0, 0, 0, 0],
-                ),
+            ),
             ("claude", "long_lived_process"): (
-                2,
-                1,
-                1,
-                {"route_not_declared": 1},
+                5,
+                5,
                 0,
-                [0],
+                {},
+                0,
+                [0, 0, 0, 0, 0],
             ),
             ("codex", "cli_resume"): (
-                7,
-                2,
+                10,
+                5,
                 5,
                 {"local_catalog_fallback": 5},
                 5,
-                [2, 3],
+                [2, 0, 0, 3, 0],
             ),
             ("codex", "long_lived_process"): (
+                8,
                 5,
-                2,
                 3,
                 {"local_catalog_fallback": 3},
                 3,
-                [2, 1],
+                [2, 0, 0, 1, 0],
             ),
         }[(item["provider"], item["implementation_strategy"])]
         assert (
@@ -774,7 +789,7 @@ def test_installable_live_result_parser_returns_model_and_cadence_runtime_locks(
     payload, exit_code = live_runner.run_acknowledged(drivers)
 
     assert exit_code == 0
-    assert payload["schema_version"] == ("agent-memory-lab.provider-native-hook-live-result/v9")
+    assert payload["schema_version"] == ("agent-memory-lab.provider-native-hook-live-result/v10")
     assert live_runner.LIVE_RESULT_SCHEMA_VERSION == (PROVIDER_HOOK_LIVE_RESULT_SCHEMA_VERSION)
     assert live_runner.SANITIZED_CAPTURE_SCHEMA_VERSION == (
         "agent-memory-lab.provider-native-hook-sanitized-capture/v8"
@@ -783,11 +798,17 @@ def test_installable_live_result_parser_returns_model_and_cadence_runtime_locks(
         "agent-memory-lab.provider-native-hook-provider-evidence/v8"
     )
     assert payload["contract_sha256"] == PROVIDER_HOOK_LIVE_CONTRACT_SHA256
+    assert payload["production_gateway_sidecar_source_sha256"] == (
+        PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+    )
     parsed = parse_provider_hook_live_result(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     )
 
     assert tuple(item.provider for item in parsed.providers) == ("claude", "codex")
+    assert parsed.production_gateway_sidecar_source_sha256 == (
+        PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+    )
     assert all(
         isinstance(
             item.dispatch_audit_evidence,
@@ -863,6 +884,30 @@ def test_installable_live_result_parser_rejects_the_superseded_contract_hash() -
     payload, exit_code = live_runner.run_acknowledged(_drivers())
     assert exit_code == 0
     payload["contract_sha256"] = "74259b7694ab1fe3ce36e33cfa1af1b544db8731c07c40616e8ea8039ec71dbf"
+
+    with pytest.raises(ValueError, match="provider hook live result"):
+        parse_provider_hook_live_result(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        )
+
+
+@pytest.mark.parametrize(
+    "mutated_digest",
+    (
+        None,
+        "899dca84d594d67b1a7e6146a6d0c3eac765d74be0b34ec6558244010a20a4be",
+        "0" * 64,
+    ),
+)
+def test_installable_live_result_parser_rejects_missing_or_stale_gateway_program(
+    mutated_digest: str | None,
+) -> None:
+    payload, exit_code = live_runner.run_acknowledged(_drivers())
+    assert exit_code == 0
+    if mutated_digest is None:
+        del payload["production_gateway_sidecar_source_sha256"]
+    else:
+        payload["production_gateway_sidecar_source_sha256"] = mutated_digest
 
     with pytest.raises(ValueError, match="provider hook live result"):
         parse_provider_hook_live_result(
@@ -1381,6 +1426,61 @@ def test_strategy_failure_is_typed_sanitized_and_still_cleans_up(
     assert codex.close_count == 0
 
 
+def test_model_policy_failure_retains_only_bounded_count_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    claude, codex = _drivers()
+    codex.failure = live_runner.ProviderHookLiveGateFailed(
+        provider=live_runner.HookLiveProvider.CODEX,
+        strategy=live_runner.HookImplementationStrategy.CLI_RESUME,
+        kind="model_gateway_policy_evidence_mismatch",
+        diagnostic=live_runner.ModelGatewayPolicyFailureDiagnostic(
+            implementation_strategy=live_runner.HookImplementationStrategy.CLI_RESUME,
+            model_received_request_count=16,
+            model_provider_request_count=5,
+            model_denied_request_count=11,
+            model_denial_category_counts=(("local_catalog_fallback", 11),),
+            local_catalog_fallback_request_count=11,
+            local_catalog_fallback_request_counts_before_inference_request=(3, 2, 2, 3, 1),
+        ),
+    )
+    monkeypatch.setattr(
+        live_runner,
+        "build_provider_live_drivers",
+        lambda _source: (claude, codex),
+    )
+
+    assert live_runner.main(_live_arguments()) == 1
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "cleanup_proven": True,
+        "diagnostic": {
+            "implementation_strategy": "cli_resume",
+            "local_catalog_fallback_request_count": 11,
+            "local_catalog_fallback_request_counts_before_inference_request": [
+                3,
+                2,
+                2,
+                3,
+                1,
+            ],
+            "model_denial_category_counts": {"local_catalog_fallback": 11},
+            "model_denied_request_count": 11,
+            "model_provider_request_count": 5,
+            "model_received_request_count": 16,
+        },
+        "gate": "codex_model_gateway_policy_evidence_mismatch",
+        "provider": "codex",
+        "schema_version": live_runner.LIVE_RESULT_SCHEMA_VERSION,
+        "status": "failed",
+    }
+    assert "raw-provider-secret" not in json.dumps(payload)
+    assert claude.close_count == 1
+    assert codex.close_count == 1
+
+
 def test_cleanup_failure_overrides_provider_failure_without_leaking_details(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1409,6 +1509,35 @@ def test_cleanup_failure_overrides_provider_failure_without_leaking_details(
         "status": "failed",
     }
     assert "provider_event_contract_mismatch" not in json.dumps(payload)
+
+
+def test_cleanup_failure_retains_only_one_closed_operation_name(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    claude, codex = _drivers()
+    claude.failure = live_runner.ProviderHookLiveGateFailed(
+        provider=live_runner.HookLiveProvider.CLAUDE,
+        strategy=live_runner.HookImplementationStrategy.LONG_LIVED_PROCESS,
+        kind="live_execution_failed",
+    )
+    claude.cleanup_proven = False
+    claude.cleanup_failure_operation = "before_usage_seal_completed"
+    monkeypatch.setattr(
+        live_runner,
+        "build_provider_live_drivers",
+        lambda _source: (claude, codex),
+    )
+
+    assert live_runner.main(_live_arguments()) == 1
+
+    assert json.loads(capsys.readouterr().out) == {
+        "cleanup_proven": False,
+        "gate": "claude_cleanup_unproven_before_usage_seal_completed",
+        "provider": "claude",
+        "schema_version": live_runner.LIVE_RESULT_SCHEMA_VERSION,
+        "status": "failed",
+    }
 
 
 def test_cross_strategy_model_runtime_mismatch_is_a_typed_provider_gate() -> None:
@@ -1879,7 +2008,7 @@ def test_provider_local_driver_rejects_nonserialized_or_raw_capture_wire(
     with pytest.raises(live_runner.ProviderHookLiveGateFailed) as raised:
         driver.run(live_runner.build_provider_live_request(provider))
 
-    assert raised.value.kind == "provider_event_contract_mismatch"
+    assert raised.value.kind == "sanitized_capture_envelope_unproven"
     assert "raw-provider-secret" not in str(raised.value)
     assert driver.close() is True
 
@@ -1989,6 +2118,50 @@ def test_production_composition_sequences_fake_docker_oauth_and_model_gateway(
     ]
     assert surface.close() is True
     assert events[-1] == "docker:close"
+
+
+@pytest.mark.parametrize(
+    ("surface_type", "provider"),
+    (
+        (ClaudeProductionHookLiveSurface, live_runner.HookLiveProvider.CLAUDE),
+        (CodexProductionHookLiveSurface, live_runner.HookLiveProvider.CODEX),
+    ),
+)
+def test_production_composition_retains_closed_oauth_bootstrap_failure_phase(
+    surface_type: type[ClaudeProductionHookLiveSurface] | type[CodexProductionHookLiveSurface],
+    provider: live_runner.HookLiveProvider,
+) -> None:
+    class _Docker:
+        def open(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        def close(self) -> bool:
+            return True
+
+    class _OAuth:
+        bootstrap_failure_stage = "provider_refresh_process"
+
+        def bootstrap_isolated(self, **_kwargs: object) -> bool:
+            return False
+
+    class _ModelGateway:
+        def prove_declared_routes(self, **_kwargs: object) -> bool:
+            return True
+
+    surface = surface_type(
+        docker=_Docker(),
+        oauth=_OAuth(),
+        model_gateway=_ModelGateway(),
+    )
+
+    with pytest.raises(live_runner.ProviderHookLiveGateFailed) as raised:
+        surface.run(live_runner.build_provider_live_request(provider))
+
+    assert (
+        raised.value.kind
+        == "isolated_credential_bootstrap_unproven_provider_refresh_process"
+    )
+    assert surface.close() is True
 
 
 @pytest.mark.parametrize(
@@ -2122,7 +2295,7 @@ def test_strict_sanitized_capture_parser_reconstructs_only_typed_evidence() -> N
 
     assert observed == expected
 
-    with pytest.raises(ValueError, match="sanitized capture"):
+    with pytest.raises(ValueError, match="sanitized capture") as raised:
         live_runner.parse_provider_hook_sanitized_capture(
             _capture_wire(expected),
             expected_provider=expected.provider,
@@ -2130,6 +2303,7 @@ def test_strict_sanitized_capture_parser_reconstructs_only_typed_evidence() -> N
             expected_context_nonce_sha256="0" * 64,
             expected_context_marker_sha256_by_event=expected.context_marker_sha256_by_event,
         )
+    assert raised.value.stage == "request_binding"
 
     mutated = json.loads(_capture_wire(expected))
     mutated["context_marker_sha256_by_event"]["PostToolUse"] = "0" * 64
@@ -2198,6 +2372,28 @@ def test_sanitized_capture_rejects_superseded_ambiguous_credential_truth_fields(
             expected_provider=expected.provider,
             expected_strategy=expected.implementation_strategy,
         )
+
+
+def test_sanitized_capture_preserves_one_typed_policy_gate_without_details() -> None:
+    expected = _evidence(
+        live_runner.HookLiveProvider.CODEX,
+        live_runner.HookImplementationStrategy.CLI_RESUME,
+    )
+    payload = json.loads(_capture_wire(expected))
+    safety = payload["safety"]
+    assert isinstance(safety, dict)
+    safety["declared_gateway_only"] = False
+    _recompute_strategy_hash(payload)
+
+    with pytest.raises(live_runner.ProviderHookLiveGateFailed) as raised:
+        live_runner.parse_provider_hook_sanitized_capture(
+            json.dumps(payload).encode(),
+            expected_provider=expected.provider,
+            expected_strategy=expected.implementation_strategy,
+        )
+
+    assert raised.value.kind == "declared_gateway_route_unproven"
+    assert str(raised.value) == "declared_gateway_route_unproven"
 
 
 def test_sanitized_capture_rejects_duplicate_keys_and_oversize_input() -> None:
@@ -2435,8 +2631,9 @@ def test_codex_cli_resume_builder_keeps_hooks_config_and_declared_gateways_exact
     assert "resume" not in first
     assert second[-3:] == ("thread-123", "--", "second prompt")
     assert "resume" in second
-    assert "--ignore-user-config" in first
+    assert "--ignore-user-config" not in first
     assert "--dangerously-bypass-approvals-and-sandbox" not in first
+    assert "--dangerously-bypass-hook-trust" not in first
     assert "--mount" not in first
 
 

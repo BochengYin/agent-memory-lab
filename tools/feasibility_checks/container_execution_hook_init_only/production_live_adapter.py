@@ -57,6 +57,25 @@ _INSPECTED_CREDENTIAL_STORE_ROOT_CAPABILITIES = tuple(
 _RAW_TOOL_MASK_MOUNT_OPTIONS = (
     f"type=tmpfs,destination={RAW_TOOL_ROOT},tmpfs-mode=0700,tmpfs-size=64k"
 )
+_CLOSE_BARRIER_OPERATIONS = frozenset(
+    {
+        "grant_revoke_started",
+        "agent_processes_stopped",
+        "inflight_requests_cancelled",
+        "streams_drained",
+        "quiescence_observed",
+        "before_usage_seal_completed",
+        "usage_sealed",
+        "grant_revoked",
+        "private_state_stage",
+        "strategy_activation",
+        "strategy_activation_precondition",
+        "strategy_activation_deadline",
+        "strategy_activation_dispatch_prefix",
+        "strategy_activation_process_transport",
+        "strategy_activation_gateway_activation",
+    }
+)
 _RAW_TOOL_AGENT_BOUNDARY_SCRIPT = r"""
 import os
 import stat
@@ -1110,6 +1129,10 @@ class PrivateStateBoundProductionHookRuntime:
         self._require_open()
         return self._provider_runtime.bootstrap_official_user_assisted() is True
 
+    @property
+    def bootstrap_failure_stage(self) -> str | None:
+        return getattr(self._provider_runtime, "bootstrap_failure_stage", None)
+
     def supports_long_lived_command_contract(self) -> bool:
         self._require_open()
         return self._provider_runtime.supports_long_lived_command_contract() is True
@@ -1128,6 +1151,10 @@ class PrivateStateBoundProductionHookRuntime:
             )
             is True
         )
+
+    @property
+    def activation_failure_stage(self) -> str | None:
+        return getattr(self._provider_runtime, "activation_failure_stage", None)
 
     def execute_strategy(self, plan: ProductionHookStrategyPlan) -> ProductionHookRawCapture:
         self._require_open()
@@ -1264,6 +1291,13 @@ class ProductionHookAdapter:
         self._active_strategy: HookImplementationStrategy | None = None
         self._active_nonce_plan: PrivateContextNoncePlan | None = None
         self._captures: dict[HookImplementationStrategy, bytes] = {}
+        self._cleanup_failure_operation: str | None = None
+
+    @property
+    def cleanup_failure_operation(self) -> str | None:
+        """Return one fixed, secret-free close stage after failed cleanup."""
+
+        return self._cleanup_failure_operation
 
     def open(
         self,
@@ -1314,6 +1348,10 @@ class ProductionHookAdapter:
         self._require_bound_call(docker=docker, request=request)
         return self._runtime.bootstrap_official_user_assisted() is True
 
+    @property
+    def bootstrap_failure_stage(self) -> str | None:
+        return getattr(self._runtime, "bootstrap_failure_stage", None)
+
     def run_strategy(
         self,
         request: ProviderHookLiveRequest,
@@ -1355,16 +1393,37 @@ class ProductionHookAdapter:
                 strategy,
                 plan=nonce_plan,
             )
-            if (
-                type(stage_evidence) is not PrivateHookProbeStateStageEvidence
-                or stage_evidence.proves(nonce_plan) is not True
-            ) or (
+            stage_proven = (
+                type(stage_evidence) is PrivateHookProbeStateStageEvidence
+                and stage_evidence.proves(nonce_plan) is True
+            )
+            if not stage_proven:
+                self._cleanup_failure_operation = "private_state_stage"
+                execution_failed = True
+            elif (
                 self._runtime.activate_strategy(
                     strategy,
                     hard_timeout_seconds=request.hard_timeout_seconds,
                 )
                 is not True
             ):
+                activation_stage = getattr(
+                    self._runtime,
+                    "activation_failure_stage",
+                    None,
+                )
+                self._cleanup_failure_operation = (
+                    f"strategy_activation_{activation_stage}"
+                    if activation_stage
+                    in {
+                        "precondition",
+                        "deadline",
+                        "dispatch_prefix",
+                        "process_transport",
+                        "gateway_activation",
+                    }
+                    else "strategy_activation"
+                )
                 execution_failed = True
             else:
                 raw_capture = self._runtime.execute_strategy(plan)
@@ -1423,6 +1482,7 @@ class ProductionHookAdapter:
 
         capture: bytes | None = None
         capture_gate_failure: ProviderHookLiveGateFailed | None = None
+        capture_failure_kind = "sanitized_capture_state_unproven"
         if (
             observations is not None
             and stage_evidence is not None
@@ -1441,11 +1501,13 @@ class ProductionHookAdapter:
                 )
                 if type(capture) is not bytes or not capture:
                     capture = None
+                    capture_failure_kind = "sanitized_capture_export_unproven"
             except ProviderHookLiveGateFailed as error:
                 capture_gate_failure = error
                 capture = None
             except BaseException:
                 capture = None
+                capture_failure_kind = "sanitized_capture_export_unproven"
         if close_evidence is None:
             raise ProviderHookLiveGateFailed(
                 provider=self._provider,
@@ -1458,7 +1520,11 @@ class ProductionHookAdapter:
             raise ProviderHookLiveGateFailed(
                 provider=self._provider,
                 strategy=strategy,
-                kind="provider_event_contract_mismatch",
+                kind=(
+                    "provider_turn_observation_unproven"
+                    if observations is None
+                    else capture_failure_kind
+                ),
             )
         self._captures[strategy] = capture
         return capture
@@ -1492,6 +1558,8 @@ class ProductionHookAdapter:
             resources_closed = self._runtime.close_resources() is True
         except BaseException:
             resources_closed = False
+        if not resources_closed and self._cleanup_failure_operation is None:
+            self._cleanup_failure_operation = "resource_cleanup"
         return barrier_proven and resources_closed
 
     def project_oauth_source_lifecycle_evidence(
@@ -1524,7 +1592,16 @@ class ProductionHookAdapter:
             return None
         try:
             evidence = self._runtime.close_strategy(strategy, plan=plan)
-        except BaseException:
+        except BaseException as error:
+            partial = getattr(error, "partial_evidence", None)
+            failed_operation = getattr(partial, "failed_operation", None)
+            if self._cleanup_failure_operation is None:
+                self._cleanup_failure_operation = (
+                    failed_operation
+                    if type(failed_operation) is str
+                    and failed_operation in _CLOSE_BARRIER_OPERATIONS
+                    else "strategy_close"
+                )
             return None
         if (
             type(evidence) is not ProductionHookStrategyCloseEvidence

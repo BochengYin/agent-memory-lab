@@ -25,12 +25,15 @@ from agent_memory_lab.model_gateway.attempt_grant import (
     parse_gateway_model_runtime_observation_payload,
 )
 from agent_memory_lab.model_gateway.policy import GatewayDenialCategory
+from agent_memory_lab.model_gateway.production_sidecar import (
+    PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
+)
 from agent_memory_lab.models.experiment import ModelRequestParameter
 from agent_memory_lab.models.memory import validate_stable_identifier
 
-PROVIDER_HOOK_LIVE_RESULT_SCHEMA_VERSION = "agent-memory-lab.provider-native-hook-live-result/v9"
+PROVIDER_HOOK_LIVE_RESULT_SCHEMA_VERSION = "agent-memory-lab.provider-native-hook-live-result/v10"
 PROVIDER_HOOK_LIVE_CONTRACT_SHA256 = (
-    "8b61e47af7d468a22b9e96a867a4690043de1dd065c2a4aa640e299b3dde34e4"
+    "07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a"
 )
 PROVIDER_HOOK_PROVIDER_EVIDENCE_SCHEMA_VERSION = (
     "agent-memory-lab.provider-native-hook-provider-evidence/v8"
@@ -156,6 +159,7 @@ _EXPECTED_EVENT_ORDER = {
         "PostToolUse",
         "Stop",
         "Stop",
+        "SessionStart",
         "UserPromptSubmit",
         "PostToolUse",
         "Stop",
@@ -245,25 +249,25 @@ _EXPECTED_MODEL_GATEWAY_POLICY = {
         (0, 0, 0, 0, 0),
     ),
     ("claude", "long_lived_process"): (
-        2,
-        1,
-        1,
-        (("route_not_declared", 1),),
-        (0,),
+        5,
+        5,
+        0,
+        (),
+        (0, 0, 0, 0, 0),
     ),
     ("codex", "cli_resume"): (
-        7,
-        2,
+        10,
+        5,
         5,
         (("local_catalog_fallback", 5),),
-        (2, 3),
+        (2, 0, 0, 3, 0),
     ),
     ("codex", "long_lived_process"): (
+        8,
         5,
-        2,
         3,
         (("local_catalog_fallback", 3),),
-        (2, 1),
+        (2, 0, 0, 1, 0),
     ),
 }
 
@@ -734,6 +738,7 @@ class ProviderHookLiveEvidenceSet:
     """A complete validated Claude-and-Codex live-evidence set."""
 
     contract_sha256: str
+    production_gateway_sidecar_source_sha256: str
     strategies: tuple[ProviderHookStrategyLiveEvidence, ...]
     project_oauth_sources: tuple[ProjectOAuthProviderLifecycleEvidence, ...]
     providers: tuple[ProviderHookProviderEvidence, ...]
@@ -779,6 +784,7 @@ def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEviden
             "contract_sha256",
             "gate",
             "provider_evidence",
+            "production_gateway_sidecar_source_sha256",
             "project_oauth_source_evidence",
             "schema_version",
             "status",
@@ -790,6 +796,8 @@ def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEviden
             or value["gate"] != "none"
             or value["cleanup_proven"] is not True
             or value["contract_sha256"] != PROVIDER_HOOK_LIVE_CONTRACT_SHA256
+            or value["production_gateway_sidecar_source_sha256"]
+            != PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
         ):
             raise ValueError
         raw_strategies = value["provider_evidence"]
@@ -833,6 +841,9 @@ def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEviden
         raise ValueError("provider hook live result is invalid") from None
     return ProviderHookLiveEvidenceSet(
         contract_sha256=PROVIDER_HOOK_LIVE_CONTRACT_SHA256,
+        production_gateway_sidecar_source_sha256=(
+            PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+        ),
         strategies=strategies,
         project_oauth_sources=project_oauth_sources,
         providers=providers,

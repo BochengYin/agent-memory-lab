@@ -1098,12 +1098,13 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
             if command == "seal_usage":
                 is_codex = provider is AgentProvider.CODEX
                 response["model_runtime_observation"] = {
-                    "schema_version": ("agent-memory-lab.gateway-model-runtime-observation/v2"),
+                    "schema_version": ("agent-memory-lab.gateway-model-runtime-observation/v3"),
                     "provider": provider.value,
                     "model_runtime": request["model_runtime"],
                     "inference_request_count": 1,
                     "request_envelope_observed_count": 1,
                     "response_model_observed_count": (0 if is_codex else 1),
+                    "claude_stream_error_response_count": 0,
                     "resolution_source": (
                         "request_model_identity" if is_codex else "response_envelope"
                     ),

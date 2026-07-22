@@ -152,6 +152,28 @@ def test_claude_model_runtime_observation_uses_every_response_model_identity() -
     assert evidence.response_model_observed_count == 2
 
 
+def test_claude_provider_error_can_have_no_response_model_identity() -> None:
+    evidence = GatewayModelRuntimeObservationEvidence(
+        provider=AgentProvider.CLAUDE_CODE,
+        model_runtime=ModelRuntimeDeclaration(
+            requested_model_id="claude-sonnet-4-5",
+            resolved_model_id="claude-sonnet-4-5-20250929",
+            model_request_parameters=(ModelRequestParameter("max_tokens", 4096),),
+        ),
+        inference_request_count=1,
+        request_envelope_observed_count=1,
+        response_model_observed_count=0,
+        resolution_source=ModelResolutionObservationSource.NOT_OBSERVED,
+        requested_model_observed_at_gateway=True,
+        resolved_model_observed_at_gateway=False,
+        inference_parameter_capture_complete=True,
+        raw_request_bodies_persisted=False,
+        local_catalog_fallback_request_counts_before_inference_request=(0,),
+    )
+
+    assert evidence.resolved_model_observed_at_gateway is False
+
+
 def test_model_runtime_observation_rejects_impossible_catalog_order_claims() -> None:
     valid = GatewayModelRuntimeObservationEvidence(
         provider=AgentProvider.CODEX,
@@ -248,7 +270,7 @@ def test_model_runtime_observation_rejects_incomplete_or_persisted_claims() -> N
             replace(valid, **changes)
 
 
-def test_claude_model_runtime_observation_rejects_non_response_resolution() -> None:
+def test_claude_model_runtime_observation_requires_matching_resolution_source() -> None:
     declared = ModelRuntimeDeclaration(
         requested_model_id="claude-sonnet-4-5",
         resolved_model_id="claude-sonnet-4-5-20250929",
@@ -274,11 +296,13 @@ def test_claude_model_runtime_observation_rejects_non_response_resolution() -> N
     for changes in (
         {"resolution_source": (ModelResolutionObservationSource.REQUEST_MODEL_IDENTITY)},
         {"resolution_source": ModelResolutionObservationSource.NOT_OBSERVED},
-        {"response_model_observed_count": 1},
         {"response_model_observed_count": 0},
     ):
         with pytest.raises(ValueError):
             replace(valid, **changes)
+
+    partial = replace(valid, response_model_observed_count=1)
+    assert partial.resolution_source is ModelResolutionObservationSource.RESPONSE_ENVELOPE
 
 
 @pytest.mark.parametrize(
@@ -414,6 +438,7 @@ def test_model_runtime_observation_is_canonical_and_round_trippable() -> None:
         "inference_request_count": 1,
         "request_envelope_observed_count": 1,
         "response_model_observed_count": 1,
+        "claude_stream_error_response_count": 0,
         "resolution_source": "response_envelope",
         "requested_model_observed_at_gateway": True,
         "resolved_model_observed_at_gateway": True,
@@ -468,8 +493,8 @@ def test_model_runtime_observation_parser_rejects_noncanonical_or_extra_input() 
             json.dumps(payload).encode("utf-8")
         )
     duplicate_provider = evidence.canonical_bytes.replace(
-        b'{"inference_parameter_capture_complete":',
-        b'{"provider":"codex","inference_parameter_capture_complete":',
+        b'{"claude_stream_error_response_count":',
+        b'{"provider":"codex","claude_stream_error_response_count":',
         1,
     )
     with pytest.raises(ValueError):
@@ -629,6 +654,38 @@ def usage_seal_for(
         raw_request_or_response_bodies_persisted=False,
         raw_authorization_material_persisted=False,
     )
+
+
+def test_usage_seal_rejects_missing_claude_model_for_successful_response() -> None:
+    registry = build_registry()
+    grant = activate_grant(
+        registry,
+        attempt_id="attempt-claude-success-mismatch",
+        grant_id="grant-claude-success-mismatch",
+    )
+    valid = usage_seal_for(grant, model_request_count=1)
+    claude_without_response_model = GatewayModelRuntimeObservationEvidence(
+        provider=AgentProvider.CLAUDE_CODE,
+        model_runtime=valid.model_runtime,
+        inference_request_count=1,
+        request_envelope_observed_count=1,
+        response_model_observed_count=0,
+        resolution_source=ModelResolutionObservationSource.NOT_OBSERVED,
+        requested_model_observed_at_gateway=True,
+        resolved_model_observed_at_gateway=False,
+        inference_parameter_capture_complete=True,
+        raw_request_bodies_persisted=False,
+        local_catalog_fallback_request_counts_before_inference_request=(0,),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Claude response model or stream-error observations must match "
+            "successful provider responses"
+        ),
+    ):
+        replace(valid, model_runtime_observation=claude_without_response_model)
 
 
 def _surface_policy_evidence(
