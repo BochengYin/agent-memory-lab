@@ -264,7 +264,7 @@ _CONTRACT: dict[str, Any] = {
             "type_or_budget_without_declaration_allowed": False,
         },
         "request_observation_bound_bytes": 1024 * 1024,
-        "response_event_observation_bound_bytes": 64 * 1024,
+        "response_event_observation_bound_bytes": 1024 * 1024,
         "request_envelope_observed_before_provider_write": True,
         "provider_forwarding_body": {
             "source": "json_stringify_of_validated_parsed_envelope",

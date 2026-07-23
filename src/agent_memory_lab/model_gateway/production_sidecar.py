@@ -30,9 +30,9 @@ const MODEL_OBSERVATION_SCHEMA =
   'agent-memory-lab.gateway-model-runtime-observation/v3';
 const BOOTSTRAP_POLICY_SCHEMA = 'agent-memory-lab.oauth-bootstrap-policy/v1';
 const MAX_CONTROL_BYTES = 64 * 1024;
-const MAX_USAGE_LINE_BYTES = 64 * 1024;
+const MAX_USAGE_LINE_BYTES = 1024 * 1024;
 const MAX_MODEL_REQUEST_OBSERVATION_BYTES = 1024 * 1024;
-const MAX_MODEL_RESPONSE_EVENT_BYTES = 64 * 1024;
+const MAX_MODEL_RESPONSE_EVENT_BYTES = 1024 * 1024;
 const MAX_STREAMED_REQUEST_BYTES = 32 * 1024 * 1024;
 const CODEX_LOCAL_CATALOG_TARGET =
   '/backend-api/codex/models?client_version=0.144.1';
@@ -1864,7 +1864,7 @@ controlServer.listen(controlPort, controlBindHost);
 """
 
 PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256 = (
-    "165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675"
+    "79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc"
 )
 if hashlib.sha256(PRODUCTION_GATEWAY_SIDECAR_SOURCE.encode("utf-8")).hexdigest() != (
     PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256

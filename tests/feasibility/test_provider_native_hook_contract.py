@@ -659,7 +659,7 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
             "type_or_budget_without_declaration_allowed": False,
         },
         "request_observation_bound_bytes": 1024 * 1024,
-        "response_event_observation_bound_bytes": 64 * 1024,
+        "response_event_observation_bound_bytes": 1024 * 1024,
         "request_envelope_observed_before_provider_write": True,
         "provider_forwarding_body": {
             "source": "json_stringify_of_validated_parsed_envelope",
@@ -765,7 +765,7 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
 
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(canonical).hexdigest() == (
-        "07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a"
+        "e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd"
     )
 
     mutated = live_runner_contract.build_contract()

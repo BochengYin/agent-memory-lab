@@ -87,7 +87,8 @@ def test_response_model_observation_is_bounded_and_poisoned_on_drift() -> None:
     assert "request_envelope_observed_count" in source
     assert "resolution_source" in source
     assert "message.model" in source
-    assert "MAX_MODEL_RESPONSE_EVENT_BYTES = 64 * 1024" in source
+    assert "MAX_USAGE_LINE_BYTES = 1024 * 1024" in source
+    assert "MAX_MODEL_RESPONSE_EVENT_BYTES = 1024 * 1024" in source
     assert "model_runtime_observation" in source
 
 

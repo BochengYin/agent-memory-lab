@@ -6,8 +6,10 @@ order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
 The working tree implements Steps 1 through 10 as credential-free/local vertical
-slices plus retained evidence from one completed and one safely aborted,
-exactly authorized formal execution:
+slices plus retained evidence from two completed and one safely aborted,
+exactly authorized formal execution. The D76 abort root cause is repaired, the fresh
+D77/D78 production gates are closed, and the resulting D79 exact-manifest Step 10
+execution completed all six scheduled BenchmarkRuns:
 
 - Disposable container and process feasibility checks that do not inspect host
   credentials.
@@ -25,14 +27,17 @@ exactly authorized formal execution:
   efficiency metrics, JSON and Markdown reports, and the `memorylab` CLI.
 
 Steps 1 through 9 have passed repository-wide credential-free/local verification. The
-Step 10 exact-manifest gate has also completed once: all six formal BenchmarkRuns were
-sealed, audited, and scored without an infrastructure-invalid, benchmark-invalid, or
-experiment-contaminated disposition. This single repetition is execution evidence, not
-a statistically sufficient mechanism comparison. A post-run fail-closed review then
-advanced the host gateway program, so that completed execution is retained D71 evidence
-rather than authorization or runtime evidence for a D73 rerun. A later current-runtime
-D76 execution stopped safely at a reached `RunAbort`; it produced no experiment-level
-summary or score and does not add a second mechanism-comparison result.
+current Step 10 exact-manifest gate has also completed: all six D79 formal
+BenchmarkRuns were sealed, audited, and scored without an infrastructure-invalid,
+benchmark-invalid, or experiment-contaminated disposition. This single repetition is
+execution evidence, not a statistically sufficient mechanism comparison. The older D71
+completed execution remains immutable historical evidence. The intervening D76
+current-runtime execution stopped safely at a reached `RunAbort`; it produced no
+experiment-level summary or score and does not add a mechanism-comparison result.
+The D77 fix raises both bounded Codex response-event observation limits from 64 KiB
+to 1 MiB so a legitimate large `response.completed` event can retain exact model and
+usage evidence; events above 1 MiB still poison terminal observation and fail closed.
+The complete repository suite passes with 3284 tests and 13 expected skips.
 
 Useful free local commands include:
 
@@ -104,8 +109,8 @@ and evaluator image
 local verification combines exact image admission with topology inspection of the
 relay, tool surface, isolation, and provider-aware Codex workspace-write seccomp
 contract. The current project-owned Claude/Codex OAuth sources are `READY`.
-Fresh D74 READY-reuse envelopes passed through the declared gateways, and the
-D74 H2 v12 provider-native hook live result passed with cleanup proven and the
+Fresh D78 READY-reuse envelopes passed through the declared gateways, and the
+D78 H2 v12 provider-native hook live result passed with cleanup proven and the
 exact gateway-program commitment in its canonical preimage.
 Enrollment is the only path allowed to display provider OAuth UI; later H2 and formal
 runs can only reuse pre-existing READY project Keychain items. Current retained OAuth
@@ -115,32 +120,52 @@ Codex v2 envelopes are historical evidence only and are rejected by the current
 runtime lock. The pre-D51 live-login entrypoints are retired as current gates; only
 the explicit project enrollment command may start provider login or OAuth UI.
 The current H2 v12 contract SHA-256 is
-`07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`;
+`e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`;
 its sanitized capture/live result/provider evidence/project OAuth lifecycle/model
 observation schemas are v8/v10/v8/v1/v3. The live result and contract both bind the
 exact production gateway sidecar source SHA-256, so a pre-D73 H2 artifact is rejected.
 The current production gateway sidecar
 program SHA-256 is
-`165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675`.
-The D74 runtime lock was regenerated twice from the fresh live evidence with
+`79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`.
+The D78 runtime lock was regenerated twice from the fresh live evidence with
 byte-identical output; its SHA-256 is
-`09461098f41b0dafd70019022b008ef0812df85c201bc54a1d9b424c75c79978`.
+`6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`.
 Two independently resolved, production-bound manifests were also byte-identical;
-the D75 Step 10 manifest SHA-256 is
-`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`.
-After exact authorization, its formal execution safely sealed the first Codex
-Self Improvement Loop run, then stopped at a reached `RunAbort` in task position 4
-of the Codex AI Wiki No Router run. The close barrier completed through
-`before_usage_seal_completed` but `usage_sealed` failed closed; the run was classified
-`InfrastructureInvalid`, emergency cleanup was proven safe, the remaining four runs
-did not start, and no experiment audit, summary, score, or report was produced. This
-was not an OAuth failure, and no `aml-*` Docker resource remained.
+the exact D79 Step 10 manifest SHA-256 is
+`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`.
+It was exactly authorized and completed all six scheduled runs. Every disposition is
+`Scored`, every audit is `clean`, every terminal summary commitment re-scores from its
+sealed record source, and the counts for `InfrastructureInvalid`, `BenchmarkInvalid`,
+and `ExperimentContaminated` are all zero. Codex completed 4/4 positions on Self
+Improvement Loop, AI Wiki No Router, and none calibration, with every position green on
+Attempt 1. Claude completed prefix 2 for all three variants: positions 1 and 2 went
+green on Attempts 1/2, 1/8, and 1/1 respectively; position 3 exhausted the canonical
+10-Attempt policy and position 4 was not reached. The canonical score/report JSON
+SHA-256 is `e89d547a5fd4e5b82242a99c27441787b80561ff0cb98a8b9b0a77bd4a78b97c`;
+the Markdown report SHA-256 is
+`4b86f3e4954a9cb30d78a7958a4bfced8735482ac2e60686399c10dd28f4e307`.
+Codex model-turn/tool-action/token totals are `4/41/923498`,
+`4/126/2132298`, and `4/39/727297` in that variant order. Claude totals are
+`unavailable/unavailable/60815`, `339/314/104526`, and `251/239/79771`.
+All six runs have complete regression coverage and zero persistent visible or hidden
+regressions. Five are regression-free; Claude Self Improvement Loop recovered from one
+regression-introducing Attempt (`1/13`) and therefore has regression-free-run rate
+`0/1`, while Claude AI Wiki and none are `0/19` and `0/12` introducing Attempts and
+Codex is `0/4` for each variant. Latency and monetary cost were unobserved for all six
+runs, so the report does not invent either metric.
+The historical D75 manifest `cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
+was also exactly authorized, but its D76 formal execution safely stopped at a reached
+`RunAbort` in task position 4 of the Codex AI Wiki No Router run. That close barrier
+completed through `before_usage_seal_completed` but `usage_sealed` failed closed; the
+run was classified `InfrastructureInvalid`, emergency cleanup was proven safe, the
+remaining four runs did not start, and no experiment audit, summary, score, or report
+was produced. This was not an OAuth failure, and no `aml-*` Docker resource remained.
 
-The retained D74 Claude v5 and Codex v3 READY envelopes have SHA-256
-`98fef648adfbe4ea30481c1910cafad3e2d0e9797a81f003c2863e66178ef4b3`
-and `d5b507ee224e90dc87ba91a68970f8db02507398c4ffd31c4895e0f01c8b4874`.
-The D74 passing H2 result has SHA-256
-`f0099ff9737e1b059c2af6a55c9a985db36c4322119ae482ed71994f433e8351`.
+The retained D78 Claude v5 and Codex v3 READY envelopes have SHA-256
+`4832ff92c7c6873412286ec732ed97cbeb2ac52ad3fbf6b5a6335d6de674093b`
+and `52c8a3278bb42fdd5dde29026b7ce65d3aad74dc1710fc69d5ec592536a1315b`.
+The D78 passing H2 result has SHA-256
+`a28585aae5cd2463f668f6dbb5a6eb3700f0f4dbd267834f16ac07deff20c6ac`.
 The historical D71 authorized formal manifest has SHA-256
 `5c2a849c5109071bef2091f59d6fd6e05810bdfa995d28c762e7213bf7d34723`,
 and its canonical score/report JSON has SHA-256
@@ -149,8 +174,9 @@ Codex completed all four positions for all three mechanism variants. Claude reac
 completed prefixes of three, three, and two positions for Self Improvement Loop,
 AI Wiki No Router, and the none calibration respectively; each later failure was a
 clean benchmark outcome rather than an evidence or infrastructure failure.
-These D71/D72 hashes remain immutable historical evidence, but their old or absent
-gateway-program binding cannot close the current D73 READY/H2/runtime-lock gates.
+These D71/D72 hashes remain immutable historical evidence. Their old or absent
+gateway-program binding could not close the then-current D73 gates and cannot bind the
+current D77/D78 gateway/runtime evidence.
 
 The separate credential-free D53 proof runs the current production image with
 `--cap-drop ALL` and adds exactly `CHOWN`, `DAC_READ_SEARCH`, `KILL`, `SETGID`,

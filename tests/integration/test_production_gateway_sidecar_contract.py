@@ -171,6 +171,7 @@ class _SyntheticProviderState:
         self.release_delayed_request = threading.Event()
         self.claude_response_model = "claude-sonnet-4-5-20250929"
         self.codex_response_model = "gpt-5"
+        self.codex_response_padding_bytes = 0
         self.compress_model_response_when_accepted = False
 
 
@@ -278,19 +279,19 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
                     + b"\n\n"
                 )
         else:
+            response: dict[str, object] = {
+                "model": state.codex_response_model,
+                "status": "completed",
+                "usage": {
+                    "input_tokens": 11,
+                    "output_tokens": 3,
+                    "input_tokens_details": {"cached_tokens": 2},
+                },
+            }
+            if state.codex_response_padding_bytes:
+                response["output"] = "x" * state.codex_response_padding_bytes
             data = _canonical_json(
-                {
-                    "type": "response.completed",
-                    "response": {
-                        "model": state.codex_response_model,
-                        "status": "completed",
-                        "usage": {
-                            "input_tokens": 11,
-                            "output_tokens": 3,
-                            "input_tokens_details": {"cached_tokens": 2},
-                        },
-                    },
-                }
+                {"type": "response.completed", "response": response}
             ).encode("utf-8")
             body = b"event: response.completed\n" + b"data: " + data + b"\n\n"
         response_is_gzip_encoded = (
@@ -1712,6 +1713,61 @@ def test_response_model_observation_forces_identity_encoding_upstream(
             closed.grant_evidence.model_runtime_observation.response_model_observed_count
             == 1
         )
+
+
+def test_codex_large_completed_event_still_seals_exact_usage(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_padding_bytes = 128 * 1024
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-large-completed-event",
+            grant_id="grant-large-completed-event",
+            policy=_attempt_policy(),
+        )
+
+        status, _body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        closed = _close(runtime, "grant-large-completed-event", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert seal.model_usage.input_tokens == 11
+        assert seal.model_usage.output_tokens == 3
+        assert seal.model_usage.cache_read_input_tokens == 2
+
+
+def test_codex_completed_event_over_bound_fails_terminal_usage_seal(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_padding_bytes = 1024 * 1024
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-completed-event-over-bound",
+            grant_id="grant-completed-event-over-bound",
+            policy=_attempt_policy(),
+        )
+
+        status, _body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed"):
+            _close(runtime, "grant-completed-event-over-bound", late=False)
+        assert runtime.poisoned is True
 
 
 def test_revoking_cancels_a_request_still_buffering_before_provider_forward(

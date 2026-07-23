@@ -82,16 +82,18 @@ byte-validates exactly one executable and these pins:
 Both probe hashes and the SessionEnd capability/lifecycle fields are covered by
 each strategy's canonical evidence hash and transitively by the provider
 cadence/effect digest. The v12 canonical live contract SHA-256 is
-`07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`.
+`e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`.
 The production gateway sidecar program SHA-256 is
-`165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675`.
+`79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`.
 The strict transport schemas are sanitized capture v8, live result v10,
 provider evidence v8, project OAuth provider lifecycle v1, and gateway model
 runtime observation v3. A request rejected locally for an exact model-runtime
 envelope mismatch records `model_runtime_mismatch`, performs no provider write,
 and seals exact zero usage without poisoning provider model observation. A
 provider response or response-body ambiguity still poisons that observation and
-fails closed.
+fails closed. Model response-event and usage-line observation share one 1 MiB
+bound: a valid 128 KiB Codex completed event retains exact model/usage evidence,
+while an event above the bound still poisons the terminal seal.
 
 The explicit Codex enrollment relay keeps provider RPC and raw process streams
 inside the disposable Agent container. Its dedicated fixed envelope carries
@@ -222,10 +224,11 @@ SelfImprovementLoop handlers explicitly declare
 `context_only_read_only`. A future MemoryState- or workspace-mutating handler
 without a provider native event id fails during rendering.
 
-The current retained D74 Claude v5 and Codex v3 READY-reuse envelopes pass, and the
-D74 H2 v12 result supplies the pinned cadence and repeated-dispatch-effect evidence
+The current retained D78 Claude v5 and Codex v3 READY-reuse envelopes pass, and the
+D78 H2 v12 result supplies the pinned cadence and repeated-dispatch-effect evidence
 required for both provider CLI contracts. It binds D72's fail-closed stream-error
-hardening through the exact gateway program commitment and has closed the current
+hardening and D77's large-event observation bounds through the exact gateway program
+commitment and has closed the current
 runtime-lock input gate. The production image
 and runtime composition now install the exact relay profile at
 `/opt/agent-memory-lab/bin/hook-dispatch-relay`, prove its private ledger is not
@@ -238,14 +241,24 @@ and whose parent provenance is
 and evaluator image
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
 The current H2 semantic contract SHA-256 is
-`07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`;
-the current D74 passing H2 live result SHA-256 is
-`f0099ff9737e1b059c2af6a55c9a985db36c4322119ae482ed71994f433e8351`.
-The two current D74 runtime-lock builds were byte-identical with SHA-256
-`09461098f41b0dafd70019022b008ef0812df85c201bc54a1d9b424c75c79978`;
+`e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`;
+the current D78 passing H2 live result SHA-256 is
+`a28585aae5cd2463f668f6dbb5a6eb3700f0f4dbd267834f16ac07deff20c6ac`.
+The two current D78 runtime-lock builds were byte-identical with SHA-256
+`6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`;
 the two resulting production-bound manifests were byte-identical with SHA-256
-`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`.
-The exact digest was authorized and Step 10 safely stopped after the second scheduled
+`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`.
+That digest was exactly authorized for D79 Step 10, which completed all six scheduled
+runs with sealed source commitments, `Scored` dispositions, `clean` audits, and no
+infrastructure-invalid, benchmark-invalid, or contaminated outcome. Codex completed
+4/4 positions on all three variants; Claude completed prefix 2 on all three and then
+exhausted position 3's 10-Attempt policy. The canonical score/report JSON SHA-256 is
+`e89d547a5fd4e5b82242a99c27441787b80561ff0cb98a8b9b0a77bd4a78b97c`,
+the Markdown report SHA-256 is
+`4b86f3e4954a9cb30d78a7958a4bfced8735482ac2e60686399c10dd28f4e307`,
+and post-run checks found no `aml-*` container, network, or volume. The historical D75
+digest `cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
+was authorized and Step 10 safely stopped after the second scheduled
 run reached a task-position-4 `RunAbort`: its close prefix completed through
 `before_usage_seal_completed`, but `usage_sealed` failed closed. The first run's
 sealed journal SHA-256 is

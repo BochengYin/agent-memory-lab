@@ -152,7 +152,7 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
   `SessionEnd` remains an explicit hash-bound capability finding; observed Codex
   process/session close is lifecycle evidence, not native hook cadence. The
   current contract SHA-256 is
-  `07ca2f1b9cc1b31d932cb5c98913f67390d50dc5e8343bb8fb9eae06774a421a`;
+  `e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`;
   sanitized capture/live result/provider evidence/project OAuth lifecycle/model
   observation schemas are v8/v10/v8/v1/v3. The contract and live result both bind
   the exact production gateway sidecar source SHA-256.
@@ -194,14 +194,24 @@ runtime-lock, exact-manifest, and score/report JSON SHA-256 values are respectiv
 `d0379b6fba4bf7218dc92dd9f5c8238ee69051cfb28c950bc51da4e87c39f537`,
 `5c2a849c5109071bef2091f59d6fd6e05810bdfa995d28c762e7213bf7d34723`,
 and `23184c223f79435dcddccc63f0bac514422da92a29c38a6fa6de0ada66ea9d50`.
-The D71/D72 H2, runtime-lock, and manifest values remain immutable historical evidence
-but cannot bind D73's current gateway program SHA-256
-`165a44003fd6f082bb8138ea2545714c5de08a4d12b9668cc558192d6f87f675`.
-Fresh D74 READY/H2 evidence produced two byte-identical current runtime locks with
-SHA-256 `09461098f41b0dafd70019022b008ef0812df85c201bc54a1d9b424c75c79978`;
+The D71–D76 H2, runtime-lock, manifest, and run values remain immutable historical
+evidence but cannot bind D77's current gateway program SHA-256
+`79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`.
+Fresh D78 READY/H2 evidence produced two byte-identical current runtime locks with
+SHA-256 `6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`;
 two production-bound manifests were likewise byte-identical with SHA-256
-`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`.
-After exact authorization, Step 10 sealed the first scheduled Codex run and then
+`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`,
+which was exactly authorized for D79 Step 10. The canonical command completed all six
+scheduled runs with `Scored` dispositions, `clean` audits, sealed source commitments,
+and zero infrastructure-invalid, benchmark-invalid, or contaminated outcomes. Codex
+completed prefix 4 for all three variants; Claude completed prefix 2 for all three and
+then exhausted position 3's canonical 10-Attempt policy. The canonical score/report JSON
+SHA-256 is `e89d547a5fd4e5b82242a99c27441787b80561ff0cb98a8b9b0a77bd4a78b97c`,
+and the Markdown report SHA-256 is
+`4b86f3e4954a9cb30d78a7958a4bfced8735482ac2e60686399c10dd28f4e307`.
+Post-run identity checks found no `aml-*` container, network, or volume. The historical D75 manifest
+`cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
+was authorized; Step 10 sealed the first scheduled Codex run and then
 stopped at the second run's reached task-position-4 `RunAbort`: the Agent close safe
 prefix reached `before_usage_seal_completed`, `usage_sealed` failed closed, emergency
 cleanup was safe, and the remaining four runs did not start. The experiment correctly
