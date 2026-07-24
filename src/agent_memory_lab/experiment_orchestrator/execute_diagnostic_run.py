@@ -2975,6 +2975,7 @@ def _evaluate_snapshot(
         policy_resolution_id=f"{request.benchmark_run_id}:policy-resolution",
         policies=request.policies,
         candidate_python_path=request.scenario.candidate_python_path,
+        repository_source=materialized.coding_task.repository_source,
     )
     try:
         execution = request.execution_environment.run_evaluation_phase(phase_request)

@@ -14,6 +14,7 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 
 from agent_memory_lab._filesystem_safety import (
+    copy_verified_regular_file as _copy_verified_regular_file,
     hash_regular_file as _hash_regular_file,
     is_provisional_readonly_mode as _is_provisional_readonly_mode,
 )
@@ -1433,7 +1434,7 @@ def _materialize_coding_task(
         raise CodingTaskMaterializationError(f"unknown CodingTask position: {task_position}")
 
     repository_source = scenario.bundle_root / scenario.repository_source_path
-    if os.path.lexists(repository_source / ".git"):
+    if coding_task.repository_source is None and os.path.lexists(repository_source / ".git"):
         raise CodingTaskMaterializationError(
             "the scenario repository cannot provide harness-owned Git metadata"
         )
@@ -1443,16 +1444,17 @@ def _materialize_coding_task(
         if candidate_seed_source is None
         else WorkspaceProtocolDivergence
     )
-    if seed_source.is_symlink() or not seed_source.is_dir():
-        raise seed_error("candidate seed must be a real directory")
-    if candidate_seed_source is not None:
-        _require_real_git_directory(seed_source, error_type=WorkspaceProtocolDivergence)
-    for path in seed_source.rglob("*"):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
-            raise seed_error(
-                "candidate seed cannot contain symlinks or special files: "
-                f"{path.relative_to(seed_source)}"
-            )
+    if coding_task.repository_source is None or candidate_seed_source is not None:
+        if seed_source.is_symlink() or not seed_source.is_dir():
+            raise seed_error("candidate seed must be a real directory")
+        if candidate_seed_source is not None:
+            _require_real_git_directory(seed_source, error_type=WorkspaceProtocolDivergence)
+        for path in seed_source.rglob("*"):
+            if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                raise seed_error(
+                    "candidate seed cannot contain symlinks or special files: "
+                    f"{path.relative_to(seed_source)}"
+                )
 
     visible_guards = []
     for guard in scenario.guards_for_task(task_position):
@@ -1479,7 +1481,14 @@ def _materialize_coding_task(
         raise WorkspaceControlPlaneError(f"destination already exists: {destination}") from error
     _fsync_directory(root.parent)
     candidate_source = root / "candidate"
-    shutil.copytree(seed_source, candidate_source)
+    if coding_task.repository_source is not None and candidate_seed_source is None:
+        _materialize_repository_bundle(
+            scenario=scenario,
+            task=coding_task,
+            candidate_source=candidate_source,
+        )
+    else:
+        shutil.copytree(seed_source, candidate_source)
     _make_candidate_writable(candidate_source)
     if candidate_seed_source is None:
         _initialize_canonical_git_repository(candidate_source)
@@ -1510,6 +1519,130 @@ def _materialize_coding_task(
         visible_guard_files=tuple(visible_guard_files),
         visible_guard_root=(visible_guard_root if visible_guard_root.exists() else None),
     )
+
+
+def _materialize_repository_bundle(*, scenario, task, candidate_source: Path) -> None:
+    source = task.repository_source
+    if source is None:
+        raise CodingTaskMaterializationError("task repository source is unavailable")
+    lexical_bundle = scenario.bundle_root / Path(*source.bundle_path.parts)
+    bundle = lexical_bundle.resolve()
+    if bundle != lexical_bundle or not bundle.is_relative_to(scenario.bundle_root):
+        raise CodingTaskMaterializationError("repository bundle escaped the scenario")
+    git_executable = shutil.which("git", path=os.defpath)
+    if git_executable is None:
+        raise CodingTaskMaterializationError("Git is required to materialize a repository bundle")
+    control_home = candidate_source.parent / "bundle-git-control-home"
+    control_home.mkdir(mode=0o700)
+    environment = {
+        "PATH": os.defpath,
+        "HOME": str(control_home),
+        "XDG_CONFIG_HOME": str(control_home / "xdg"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+    }
+    verified_bundle = control_home / "verified-repository.bundle"
+    try:
+        _copy_verified_regular_file(
+            bundle,
+            verified_bundle,
+            expected_sha256=source.content_sha256,
+        )
+    except OSError as error:
+        raise CodingTaskMaterializationError(
+            "repository bundle changed after scenario validation"
+        ) from error
+    commands = (
+        (
+            git_executable,
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--no-local",
+            str(verified_bundle),
+            str(candidate_source),
+        ),
+        (
+            git_executable,
+            "-C",
+            str(candidate_source),
+            "checkout",
+            "--quiet",
+            "--detach",
+            source.revision,
+        ),
+    )
+    for command in commands:
+        try:
+            completed = subprocess.run(
+                command,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise CodingTaskMaterializationError(
+                "failed to materialize the task repository bundle"
+            ) from error
+        if completed.returncode != 0:
+            raise CodingTaskMaterializationError(
+                "failed to materialize the task repository bundle"
+            )
+    _dereference_internal_repository_symlinks(candidate_source)
+    for path in candidate_source.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise CodingTaskMaterializationError(
+                "repository bundle produced a symlink or special file: "
+                f"{path.relative_to(candidate_source)}"
+            )
+    shutil.rmtree(candidate_source / ".git")
+
+
+def _dereference_internal_repository_symlinks(candidate_source: Path) -> None:
+    """Replace safe in-tree file links before the candidate becomes agent-visible."""
+
+    root = candidate_source.resolve()
+    for path in candidate_source.rglob("*"):
+        try:
+            metadata = path.lstat()
+        except OSError as error:
+            raise CodingTaskMaterializationError(
+                "repository bundle path became unavailable during materialization"
+            ) from error
+        if not stat.S_ISLNK(metadata.st_mode):
+            continue
+        try:
+            raw_target = os.readlink(path)
+            if Path(raw_target).is_absolute():
+                raise CodingTaskMaterializationError(
+                    "repository bundle symlink must stay inside the candidate"
+                )
+            target = (path.parent / raw_target).resolve(strict=True)
+            if not target.is_relative_to(root):
+                raise CodingTaskMaterializationError(
+                    "repository bundle symlink must stay inside the candidate"
+                )
+            target_metadata = target.lstat()
+            if not stat.S_ISREG(target_metadata.st_mode):
+                raise CodingTaskMaterializationError(
+                    "repository bundle symlink must resolve to a regular file"
+                )
+            content = target.read_bytes()
+            path.unlink()
+            path.write_bytes(content)
+            path.chmod(0o755 if target_metadata.st_mode & 0o111 else 0o644)
+        except CodingTaskMaterializationError:
+            raise
+        except (OSError, RuntimeError) as error:
+            raise CodingTaskMaterializationError(
+                "repository bundle symlink could not be dereferenced safely"
+            ) from error
 
 
 def _make_candidate_writable(candidate_source: Path) -> None:

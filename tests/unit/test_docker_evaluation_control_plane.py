@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
+from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBenchEvaluator
 from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionEnvironment,
     DockerExecutionError,
@@ -19,6 +20,9 @@ from agent_memory_lab.models.benchmark import (
     FlakyPolicy,
     GuardRole,
     GuardVisibility,
+    RepositoryTestPlan,
+    RepositoryTestRunner,
+    TaskRepositorySource,
 )
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
@@ -114,6 +118,29 @@ class GuardInspectingDockerRunner(ScriptedDockerRunner):
                     stream,
                     "sha256",
                 ).hexdigest()
+        return super().__call__(arguments, timeout)
+
+
+class CandidateInspectingDockerRunner(ScriptedDockerRunner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.test_source: str | None = None
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if arguments[1] == "create":
+            candidate_mount = next(
+                arguments[index + 1]
+                for index, argument in enumerate(arguments[:-1])
+                if argument == "--mount" and "dst=/workspace" in arguments[index + 1]
+            )
+            source_field = next(
+                field for field in candidate_mount.split(",") if field.startswith("src=")
+            )
+            self.test_source = (
+                Path(source_field.removeprefix("src=")) / "tests/test_feature.py"
+            ).read_text(encoding="utf-8")
         return super().__call__(arguments, timeout)
 
 
@@ -266,6 +293,93 @@ def test_evaluator_uses_the_scenario_candidate_python_path(tmp_path: Path) -> No
         create[index + 1] for index, argument in enumerate(create) if argument == "--env"
     )
     assert "PYTHONPATH=/workspace/src" in environment_values
+    assert execution.result.passed is True
+
+
+def test_swebench_evaluation_mounts_a_private_authoritatively_patched_candidate(
+    tmp_path: Path,
+) -> None:
+    request = evaluation_request(tmp_path)
+    candidate = request.candidate_snapshot
+    (candidate / "tests").mkdir()
+    target = candidate / "tests/test_feature.py"
+    target.write_text("BASE = True\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=candidate, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=candidate, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.invalid"],
+        cwd=candidate,
+        check=True,
+    )
+    subprocess.run(["git", "add", "--all"], cwd=candidate, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=candidate, check=True)
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=candidate,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    bundle = request.scenario_bundle_root / "private/repository_bundles/repository.bundle"
+    bundle.parent.mkdir(parents=True)
+    subprocess.run(
+        ["git", "bundle", "create", str(bundle), "--all"],
+        cwd=candidate,
+        check=True,
+    )
+    target.write_text("AGENT_TAMPERED = True\n", encoding="utf-8")
+    patch = request.scenario_bundle_root / "private/hidden_tests/task.patch"
+    patch.parent.mkdir(parents=True)
+    patch.write_text(
+        """diff --git a/tests/test_feature.py b/tests/test_feature.py
+index f2c35d3..abb50b0 100644
+--- a/tests/test_feature.py
++++ b/tests/test_feature.py
+@@ -1 +1,2 @@
+ BASE = True
++PATCHED = True
+""",
+        encoding="utf-8",
+    )
+    guard = AuthoritativeGuardDescriptor(
+        "repository-tests",
+        GuardVisibility.HIDDEN,
+        PurePosixPath("private/hidden_tests/task.patch"),
+        hashlib.sha256(patch.read_bytes()).hexdigest(),
+        PurePosixPath("/authoritative/hidden/task.patch"),
+        "task.patch",
+        GuardRole.BOTH,
+        FlakyPolicy.STABLE,
+        ExpectedEvaluationPhase.ALL_SNAPSHOTS,
+        repository_test=RepositoryTestPlan(
+            RepositoryTestRunner.SWEBENCH_PYTEST,
+            ("tests/test_feature.py::test_feature",),
+        ),
+    )
+    request = replace(
+        request,
+        authoritative_guards=(guard,),
+        invocation_plan=EvaluationInvocationPlan.sequential((guard,)),
+        repository_source=TaskRepositorySource(
+            bundle_path=PurePosixPath("private/repository_bundles/repository.bundle"),
+            content_sha256=hashlib.sha256(bundle.read_bytes()).hexdigest(),
+            revision=revision,
+            upstream_revision=revision,
+        ),
+    )
+    runner = CandidateInspectingDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="swebench-image",
+        evaluator=SWEBenchEvaluator(),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    execution = environment.run_evaluation_phase(request)
+
+    assert runner.test_source == "BASE = True\nPATCHED = True\n"
+    assert target.read_text(encoding="utf-8") == "AGENT_TAMPERED = True\n"
     assert execution.result.passed is True
 
 

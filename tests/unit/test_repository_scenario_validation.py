@@ -7,7 +7,12 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 
-from agent_memory_lab.models.benchmark import CodeStatePolicy, GuardVisibility
+from agent_memory_lab.models.benchmark import (
+    CodeStatePolicy,
+    GuardVisibility,
+    RepositoryTestRunner,
+    TaskRepositorySource,
+)
 from agent_memory_lab.repository_scenario.validation import (
     RepositoryScenarioValidationError,
     load_repository_scenario,
@@ -56,6 +61,16 @@ def write_minimal_scenario(root: Path) -> Path:
     }
     (root / "scenario.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     return root
+
+
+def test_task_repository_source_rejects_an_escaping_bundle_path() -> None:
+    with pytest.raises(ValueError, match="private/repository_bundles"):
+        TaskRepositorySource(
+            bundle_path=PurePosixPath("../repository.bundle"),
+            content_sha256="0" * 64,
+            revision="1" * 40,
+            upstream_revision="2" * 40,
+        )
 
 
 def test_repository_scenario_builds_ordered_tasks_and_verified_guards(tmp_path: Path) -> None:
@@ -248,3 +263,99 @@ def test_repository_scenario_validates_private_reference_solution(tmp_path: Path
     assert str(scenario.coding_tasks[0].reference_solution_path) == (
         "private/reference_solutions/keep-answer"
     )
+
+
+def test_schema_v2_loads_a_hash_pinned_task_repository_bundle(tmp_path: Path) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    bundle = scenario_root / "private/repository_bundles/repository.bundle"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_bytes(b"offline repository bundle")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 2
+    manifest["coding_tasks"][0]["repository_source"] = {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+        "revision": "1" * 40,
+        "upstream_revision": "2" * 40,
+    }
+    hidden_guard = scenario_root / "private/hidden_tests/test_answer.patch"
+    hidden_guard.parent.mkdir(parents=True)
+    hidden_guard.write_text(
+        """diff --git a/tests/test_product.py b/tests/test_product.py
+index 0000000..1111111 100644
+--- a/tests/test_product.py
++++ b/tests/test_product.py
+@@ -0,0 +1 @@
++def test_answer(): pass
+""",
+        encoding="utf-8",
+    )
+    manifest["authoritative_guards"][0].update(
+        {
+            "visibility": "hidden",
+            "source_path": "private/hidden_tests/test_answer.patch",
+            "content_sha256": hashlib.sha256(hidden_guard.read_bytes()).hexdigest(),
+            "evaluator_mount_path": "/authoritative/hidden/test_answer.patch",
+            "selector": "test_answer.patch",
+        }
+    )
+    manifest["authoritative_guards"][0]["repository_test"] = {
+        "runner": "swebench_pytest",
+        "fail_to_pass": ["tests/test_product.py::test_answer"],
+        "pass_to_pass": ["tests/test_product.py::test_regression"],
+    }
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    scenario = load_repository_scenario(scenario_root)
+
+    task_source = scenario.coding_tasks[0].repository_source
+    assert task_source is not None
+    assert task_source.revision == "1" * 40
+    assert task_source.upstream_revision == "2" * 40
+    test_plan = scenario.authoritative_guards[0].repository_test
+    assert test_plan is not None
+    assert test_plan.runner is RepositoryTestRunner.SWEBENCH_PYTEST
+    assert test_plan.fail_to_pass == ("tests/test_product.py::test_answer",)
+    assert test_plan.test_file_paths == (PurePosixPath("tests/test_product.py"),)
+
+
+def test_schema_v2_rejects_task_bundle_hash_drift(tmp_path: Path) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    bundle = scenario_root / "private/repository_bundles/repository.bundle"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_bytes(b"offline repository bundle")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 2
+    manifest["coding_tasks"][0]["repository_source"] = {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "0" * 64,
+        "revision": "1" * 40,
+        "upstream_revision": "2" * 40,
+    }
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(RepositoryScenarioValidationError, match="bundle content hash mismatch"):
+        load_repository_scenario(scenario_root)
+
+
+def test_task_repository_sources_require_reset_code_state(tmp_path: Path) -> None:
+    scenario_root = write_minimal_scenario(tmp_path / "scenario")
+    bundle = scenario_root / "private/repository_bundles/repository.bundle"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_bytes(b"offline repository bundle")
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 2
+    manifest["code_state_policy"] = "continue"
+    manifest["coding_tasks"][0]["repository_source"] = {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+        "revision": "1" * 40,
+        "upstream_revision": "2" * 40,
+    }
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(RepositoryScenarioValidationError, match="require code_state_policy reset"):
+        load_repository_scenario(scenario_root)

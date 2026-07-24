@@ -11,6 +11,8 @@ from agent_memory_lab.models.evaluation import TestOutcome
 @dataclass(frozen=True)
 class PytestEvaluator(Evaluator):
     def build_process_arguments(self, guard: AuthoritativeGuardDescriptor) -> tuple[str, ...]:
+        if guard.repository_test is not None:
+            raise ValueError(f"repository test guard requires SWEBenchEvaluator: {guard.guard_id}")
         selector_parts = guard.selector.split("::", maxsplit=1)
         if PurePosixPath(selector_parts[0]).name != guard.evaluator_mount_path.name:
             raise ValueError(f"guard selector does not name its mounted source: {guard.guard_id}")

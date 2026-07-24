@@ -1,0 +1,218 @@
+diff --git a/tests/roots/test-ext-autodoc/target/annotations.py b/tests/roots/test-ext-autodoc/target/autodoc_type_aliases.py
+similarity index 88%
+rename from tests/roots/test-ext-autodoc/target/annotations.py
+rename to tests/roots/test-ext-autodoc/target/autodoc_type_aliases.py
+index ef600e2af83..d8a2fecefce 100644
+--- a/tests/roots/test-ext-autodoc/target/annotations.py
++++ b/tests/roots/test-ext-autodoc/target/autodoc_type_aliases.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import io
+ from typing import overload
+ 
+ myint = int
+@@ -11,6 +12,10 @@
+ variable2 = None  # type: myint
+ 
+ 
++def read(r: io.BytesIO) -> io.StringIO:
++    """docstring"""
++
++
+ def sum(x: myint, y: myint) -> myint:
+     """docstring"""
+     return x + y
+diff --git a/tests/test_ext_autodoc_configs.py b/tests/test_ext_autodoc_configs.py
+index bc8c01fbd97..04d35e3359a 100644
+--- a/tests/test_ext_autodoc_configs.py
++++ b/tests/test_ext_autodoc_configs.py
+@@ -792,27 +792,27 @@ def test_autodoc_typehints_description_for_invalid_node(app):
+ def test_autodoc_type_aliases(app):
+     # default
+     options = {"members": None}
+-    actual = do_autodoc(app, 'module', 'target.annotations', options)
++    actual = do_autodoc(app, 'module', 'target.autodoc_type_aliases', options)
+     assert list(actual) == [
+         '',
+-        '.. py:module:: target.annotations',
++        '.. py:module:: target.autodoc_type_aliases',
+         '',
+         '',
+         '.. py:class:: Foo()',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '',
+         '   docstring',
+         '',
+         '',
+         '   .. py:attribute:: Foo.attr1',
+-        '      :module: target.annotations',
++        '      :module: target.autodoc_type_aliases',
+         '      :type: int',
+         '',
+         '      docstring',
+         '',
+         '',
+         '   .. py:attribute:: Foo.attr2',
+-        '      :module: target.annotations',
++        '      :module: target.autodoc_type_aliases',
+         '      :type: int',
+         '',
+         '      docstring',
+@@ -820,26 +820,32 @@ def test_autodoc_type_aliases(app):
+         '',
+         '.. py:function:: mult(x: int, y: int) -> int',
+         '                 mult(x: float, y: float) -> float',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
++        '',
++        '   docstring',
++        '',
++        '',
++        '.. py:function:: read(r: _io.BytesIO) -> _io.StringIO',
++        '   :module: target.autodoc_type_aliases',
+         '',
+         '   docstring',
+         '',
+         '',
+         '.. py:function:: sum(x: int, y: int) -> int',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '',
+         '   docstring',
+         '',
+         '',
+         '.. py:data:: variable',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '   :type: int',
+         '',
+         '   docstring',
+         '',
+         '',
+         '.. py:data:: variable2',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '   :type: int',
+         '   :value: None',
+         '',
+@@ -848,28 +854,29 @@ def test_autodoc_type_aliases(app):
+     ]
+ 
+     # define aliases
+-    app.config.autodoc_type_aliases = {'myint': 'myint'}
+-    actual = do_autodoc(app, 'module', 'target.annotations', options)
++    app.config.autodoc_type_aliases = {'myint': 'myint',
++                                       'io.StringIO': 'my.module.StringIO'}
++    actual = do_autodoc(app, 'module', 'target.autodoc_type_aliases', options)
+     assert list(actual) == [
+         '',
+-        '.. py:module:: target.annotations',
++        '.. py:module:: target.autodoc_type_aliases',
+         '',
+         '',
+         '.. py:class:: Foo()',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '',
+         '   docstring',
+         '',
+         '',
+         '   .. py:attribute:: Foo.attr1',
+-        '      :module: target.annotations',
++        '      :module: target.autodoc_type_aliases',
+         '      :type: myint',
+         '',
+         '      docstring',
+         '',
+         '',
+         '   .. py:attribute:: Foo.attr2',
+-        '      :module: target.annotations',
++        '      :module: target.autodoc_type_aliases',
+         '      :type: myint',
+         '',
+         '      docstring',
+@@ -877,26 +884,32 @@ def test_autodoc_type_aliases(app):
+         '',
+         '.. py:function:: mult(x: myint, y: myint) -> myint',
+         '                 mult(x: float, y: float) -> float',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
++        '',
++        '   docstring',
++        '',
++        '',
++        '.. py:function:: read(r: _io.BytesIO) -> my.module.StringIO',
++        '   :module: target.autodoc_type_aliases',
+         '',
+         '   docstring',
+         '',
+         '',
+         '.. py:function:: sum(x: myint, y: myint) -> myint',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '',
+         '   docstring',
+         '',
+         '',
+         '.. py:data:: variable',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '   :type: myint',
+         '',
+         '   docstring',
+         '',
+         '',
+         '.. py:data:: variable2',
+-        '   :module: target.annotations',
++        '   :module: target.autodoc_type_aliases',
+         '   :type: myint',
+         '   :value: None',
+         '',
+@@ -911,10 +924,10 @@ def test_autodoc_type_aliases(app):
+                     confoverrides={'autodoc_typehints': "description",
+                                    'autodoc_type_aliases': {'myint': 'myint'}})
+ def test_autodoc_typehints_description_and_type_aliases(app):
+-    (app.srcdir / 'annotations.rst').write_text('.. autofunction:: target.annotations.sum')
++    (app.srcdir / 'autodoc_type_aliases.rst').write_text('.. autofunction:: target.autodoc_type_aliases.sum')
+     app.build()
+-    context = (app.outdir / 'annotations.txt').read_text()
+-    assert ('target.annotations.sum(x, y)\n'
++    context = (app.outdir / 'autodoc_type_aliases.txt').read_text()
++    assert ('target.autodoc_type_aliases.sum(x, y)\n'
+             '\n'
+             '   docstring\n'
+             '\n'
+diff --git a/tests/test_util_inspect.py b/tests/test_util_inspect.py
+index 7b86c6ade36..fbf243ba10b 100644
+--- a/tests/test_util_inspect.py
++++ b/tests/test_util_inspect.py
+@@ -19,7 +19,26 @@
+ import pytest
+ 
+ from sphinx.util import inspect
+-from sphinx.util.inspect import stringify_signature
++from sphinx.util.inspect import TypeAliasNamespace, stringify_signature
++
++
++def test_TypeAliasNamespace():
++    import logging.config
++    type_alias = TypeAliasNamespace({'logging.Filter': 'MyFilter',
++                                     'logging.Handler': 'MyHandler',
++                                     'logging.handlers.SyslogHandler': 'MySyslogHandler'})
++
++    assert type_alias['logging'].Filter == 'MyFilter'
++    assert type_alias['logging'].Handler == 'MyHandler'
++    assert type_alias['logging'].handlers.SyslogHandler == 'MySyslogHandler'
++    assert type_alias['logging'].Logger == logging.Logger
++    assert type_alias['logging'].config == logging.config
++
++    with pytest.raises(KeyError):
++        assert type_alias['log']
++
++    with pytest.raises(KeyError):
++        assert type_alias['unknown']
+ 
+ 
+ def test_signature():

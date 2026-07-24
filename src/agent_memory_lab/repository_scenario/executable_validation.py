@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
+from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBenchEvaluator
 from agent_memory_lab.implementations.execution.docker import DockerExecutionEnvironment
 from agent_memory_lab.interfaces.execution_environment import ExecutionEnvironment
 from agent_memory_lab.models.benchmark import RepositoryScenario
@@ -162,6 +163,7 @@ def _validate_phase(
             policy_resolution_id=f"scenario-validation:{scenario.scenario_id}:suite-policies",
             policies=policies,
             candidate_python_path=scenario.candidate_python_path,
+            repository_source=scenario.coding_tasks[task_position - 1].repository_source,
         )
         execution = execution_environment.run_evaluation_phase(request)
         result = execution.result
@@ -208,6 +210,16 @@ def validate_repository_scenario_with_local_docker(
     """Compose executable validation from an already-local, digest-pinned image."""
 
     require_local_evaluator_image(evaluator_image)
+    repository_test_guards = tuple(
+        guard for guard in scenario.authoritative_guards if guard.repository_test is not None
+    )
+    if repository_test_guards and len(repository_test_guards) != len(
+        scenario.authoritative_guards
+    ):
+        raise RepositoryScenarioExecutionValidationError(
+            "a scenario cannot mix pytest-file and SWE-bench repository guards"
+        )
+    evaluator = SWEBenchEvaluator() if repository_test_guards else PytestEvaluator()
     with tempfile.TemporaryDirectory(prefix="agent-memory-lab-scenario-validation-") as raw_root:
         validate_repository_scenario_execution(
             scenario=scenario,
@@ -215,7 +227,7 @@ def validate_repository_scenario_with_local_docker(
             execution_environment=DockerExecutionEnvironment(
                 agent_image=evaluator_image,
                 evaluator_image=evaluator_image,
-                evaluator=PytestEvaluator(),
+                evaluator=evaluator,
             ),
             work_root=Path(raw_root),
         )

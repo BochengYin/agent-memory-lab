@@ -23,6 +23,13 @@ execution completed all six scheduled BenchmarkRuns:
   `NoneMemoryMechanism`, seeded-readonly, and synthetic diagnostic mechanisms.
 - The four-task Flask `flask-extension-sequence` scenario and hash-pinned `core-v1`
   suite, validated with the local ReferenceSolutionAgent rather than a real model.
+- The separate hash-pinned `long-v1` authoring suite: 16 Django, 10 SymPy,
+  16 Sphinx, and three large FeatureBench/Pandas CodingTasks (45 total), with
+  per-task offline Git revisions and private authoritative SWE-bench test patches.
+  It leaves the completed `core-v1` suite unchanged. See
+  [`docs/long-v1.md`](docs/long-v1.md).
+- A separately namespaced LongCodeBench context-pressure diagnostic, explicitly
+  excluded from both core and long memory scores.
 - Deterministic experiment manifests, a balanced scheduler, outcome/regression/
   efficiency metrics, JSON and Markdown reports, and the `memorylab` CLI.
 
@@ -37,7 +44,7 @@ experiment-level summary or score and does not add a mechanism-comparison result
 The D77 fix raises both bounded Codex response-event observation limits from 64 KiB
 to 1 MiB so a legitimate large `response.completed` event can retain exact model and
 usage evidence; events above 1 MiB still poison terminal observation and fail closed.
-The complete repository suite passes with 3284 tests and 13 expected skips.
+The complete repository suite passes with 3235 tests and 88 expected environment-dependent skips.
 
 Useful free local commands include:
 
@@ -78,6 +85,10 @@ evaluator containers must be proven removed.
 For schema/hash checks when Docker is intentionally unavailable, replace
 `--evaluator-image ...` with `--structural-only`. That mode prints `Structural only:
 executable baseline UNVERIFIED` and must not be treated as executable validation.
+The same structural command can target
+`benchmarks/coding_agent_memory_continuity/suites/long-v1/suite.yaml`. Executable
+`long-v1` validation still requires new digest-pinned dependency images for its four
+repositories; it does not reuse, rebuild, or retag the frozen `core-v1` image.
 
 `memorylab plan` validates and displays the resolved run count, balanced order,
 independent Agent/close deadlines, and maximum-duration estimate without starting a

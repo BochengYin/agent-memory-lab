@@ -1,0 +1,56 @@
+diff --git a/sympy/assumptions/tests/test_satask.py b/sympy/assumptions/tests/test_satask.py
+index b7ca4cca3fff..0dd919213921 100644
+--- a/sympy/assumptions/tests/test_satask.py
++++ b/sympy/assumptions/tests/test_satask.py
+@@ -1,9 +1,10 @@
++
++from sympy import (S, symbols, Q, assuming, Implies, MatrixSymbol, I, pi, Abs,
++    Eq, Gt)
+ from sympy.assumptions.cnf import CNF, Literal
+ from sympy.assumptions.satask import (satask, extract_predargs,
+     get_relevant_facts)
+ 
+-from sympy import S, symbols, Q, assuming, Implies, MatrixSymbol, I, pi, Abs
+-
+ from sympy.testing.pytest import raises, XFAIL
+ 
+ 
+@@ -347,6 +348,10 @@ def test_extract_predargs():
+     assert extract_predargs(props, assump) == {Abs(x*y), x*y, x}
+     assert extract_predargs(props, assump, context) == {Abs(x*y), x*y, x, y}
+ 
++    props = CNF.from_prop(Eq(x, y))
++    assump = CNF.from_prop(Gt(y, z))
++    assert extract_predargs(props, assump) == {x, y, z}
++
+ 
+ def test_get_relevant_facts():
+     exprs = {Abs(x*y)}
+diff --git a/sympy/core/tests/test_relational.py b/sympy/core/tests/test_relational.py
+index 22c743fa1c6f..e55d40c7b0cf 100644
+--- a/sympy/core/tests/test_relational.py
++++ b/sympy/core/tests/test_relational.py
+@@ -1193,6 +1193,11 @@ def _eval_is_eq(lhs, rhs):
+ 
+ 
+ def test_is_ge_le():
++    # test assumptions
++    assert is_ge(x, S(0), Q.nonnegative(x)) is True
++    assert is_ge(x, S(0), Q.negative(x)) is False
++
++    # test registration
+     class PowTest(Expr):
+         def __new__(cls, base, exp):
+             return Basic.__new__(cls, _sympify(base), _sympify(exp))
+diff --git a/sympy/utilities/tests/test_wester.py b/sympy/utilities/tests/test_wester.py
+index 508cca08b666..8919238bc1d8 100644
+--- a/sympy/utilities/tests/test_wester.py
++++ b/sympy/utilities/tests/test_wester.py
+@@ -1179,6 +1179,7 @@ def test_N5():
+     assert ask(k*x**2 > k*y**2, (x > y) & (y > 0) & (k > 0)) is True
+ 
+ 
++@slow
+ @XFAIL
+ def test_N6():
+     x, y, k, n = symbols('x y k n', real=True)

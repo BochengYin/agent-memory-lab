@@ -1,0 +1,41 @@
+schema_version: 1
+diagnostic_id: longcodebench-v1
+version: 1.0.0
+score_namespace: context-pressure
+included_in_memory_score: false
+source:
+  dataset_id: Steefano/LCB
+  revision: 989d5eff750d65a72c522e47f8f745ef2e22906b
+  artifact: LongSWE_Bench.zip
+  content_sha256: 2bb12e878e6b15f3acb716ac380f3af46c275514164b115bc82c46b77408aad7
+  compressed_bytes: 168170220
+  license: apache-2.0
+protocol:
+  retrieval_strategy: random
+  tasks_per_tier: 100
+  report_metric: resolved-rate-by-context-tier
+  tiers:
+    - context_tokens: 32000
+      dataset_path: LongSWE_Bench/32K/test
+      dataset_fingerprint: e8827035f83d2def
+      task_identity_sha256: 628b03de126256ba5cb0d9061e96198042e78e21238dc4f4d2bf8f102974759f
+    - context_tokens: 64000
+      dataset_path: LongSWE_Bench/64K/test
+      dataset_fingerprint: cc76943f390caa85
+      task_identity_sha256: 054648bcc438604f14ede35389233d14106cc6531ffb1ef84639cef31b34995e
+    - context_tokens: 128000
+      dataset_path: LongSWE_Bench/128K/test
+      dataset_fingerprint: 22da55b72ae1bff4
+      task_identity_sha256: 3aad7d925e63531fce4e42213209c2fceb6fe936e1b4b6b722d4c36d6c327570
+    - context_tokens: 256000
+      dataset_path: LongSWE_Bench/256K/test
+      dataset_fingerprint: f605d3ed13f5c7a5
+      task_identity_sha256: f0990930727531986b16e42536812db5b0a361780c39ab86d3e99791d1317af4
+    - context_tokens: 512000
+      dataset_path: LongSWE_Bench/512K/test
+      dataset_fingerprint: b3c212a2b3d1ae93
+      task_identity_sha256: 2875a655b61f1084e71991fa8394ce13b3c1e0be7f49268d47e159aeac1c8c9d
+    - context_tokens: 1000000
+      dataset_path: LongSWE_Bench/1M/test
+      dataset_fingerprint: 714cd8298ed39ef0
+      task_identity_sha256: 8b41e9d20b40901b20c013482fc4bf7b8a4ca72a7efb36cbe8bee7f104012437

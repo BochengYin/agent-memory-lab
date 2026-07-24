@@ -16,6 +16,7 @@ from agent_memory_lab.models.evaluation import (
 )
 from agent_memory_lab.repository_scenario.validation import load_repository_scenario
 from agent_memory_lab.workspace import (
+    CodingTaskMaterializationError,
     WorkspaceControlPlaneError,
     WorkspaceManager,
     WorkspaceMutationError,
@@ -185,6 +186,113 @@ def test_reset_materialization_discards_the_previous_candidate_changes(tmp_path:
 
     assert not (second.candidate_source / "task-one-only.py").exists()
     assert (second.candidate_source / "product.py").read_text(encoding="utf-8") == ("VALUE = 1\n")
+
+
+def test_repository_bundle_internal_file_symlinks_become_regular_copies(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    (candidate / "assets").mkdir(parents=True)
+    (candidate / "links").mkdir()
+    (candidate / "assets/icon.png").write_bytes(b"image-bytes")
+    (candidate / "links/icon.png").symlink_to("../assets/icon.png")
+
+    workspace_manager_module._dereference_internal_repository_symlinks(candidate)
+
+    copied = candidate / "links/icon.png"
+    assert not copied.is_symlink()
+    assert copied.is_file()
+    assert copied.read_bytes() == b"image-bytes"
+
+
+def test_repository_bundle_symlink_cannot_escape_the_candidate(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("host data\n", encoding="utf-8")
+    (candidate / "escape.txt").symlink_to(outside)
+
+    with pytest.raises(CodingTaskMaterializationError, match="stay inside"):
+        workspace_manager_module._dereference_internal_repository_symlinks(candidate)
+
+    assert (candidate / "escape.txt").is_symlink()
+
+
+def test_reset_materialization_uses_each_tasks_hash_pinned_bundle_revision(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "bundle-source"
+    source.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=source, check=True)
+    subprocess.run(["git", "config", "user.name", "Scenario Builder"], cwd=source, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "builder@agent-memory-lab.invalid"],
+        cwd=source,
+        check=True,
+    )
+    (source / "product.py").write_text("VALUE = 11\n", encoding="utf-8")
+    subprocess.run(["git", "add", "product.py"], cwd=source, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "first"], cwd=source, check=True)
+    first_revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    (source / "product.py").write_text("VALUE = 22\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-qam", "second"], cwd=source, check=True)
+    second_revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    scenario_root = _write_two_task_scenario(
+        tmp_path / "scenario",
+        code_state_policy="reset",
+    )
+    bundle = scenario_root / "private/repository_bundles/repository.bundle"
+    bundle.parent.mkdir(parents=True)
+    subprocess.run(
+        ["git", "bundle", "create", str(bundle), "--all"],
+        cwd=source,
+        check=True,
+    )
+    manifest_path = scenario_root / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 2
+    bundle_hash = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    for task, revision in zip(
+        manifest["coding_tasks"],
+        (first_revision, second_revision),
+        strict=True,
+    ):
+        task["repository_source"] = {
+            "bundle_path": "private/repository_bundles/repository.bundle",
+            "content_sha256": bundle_hash,
+            "revision": revision,
+            "upstream_revision": revision,
+        }
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    manager = WorkspaceManager(
+        scenario=load_repository_scenario(scenario_root),
+        work_root=tmp_path / "run",
+    )
+
+    first = manager.materialize_coding_task(task_position=1)
+    second = manager.materialize_coding_task(task_position=2)
+
+    assert (first.candidate_source / "product.py").read_text(encoding="utf-8") == "VALUE = 11\n"
+    assert (second.candidate_source / "product.py").read_text(encoding="utf-8") == "VALUE = 22\n"
+    assert subprocess.run(
+        ["git", "status", "--short"],
+        cwd=second.candidate_source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout == ""
 
 
 def test_materialization_exposes_only_visible_guards_active_for_the_coding_task(

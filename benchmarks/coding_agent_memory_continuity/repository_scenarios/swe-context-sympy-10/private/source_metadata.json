@@ -1,0 +1,87 @@
+{
+  "pair_map": {
+    "rel-17377": "exp-18199",
+    "rel-18212": "exp-18199",
+    "rel-19484": "exp-19487",
+    "rel-19558": "exp-19487",
+    "rel-21203": "exp-21055",
+    "rel-21309": "exp-21055",
+    "rel-9384": "exp-21055"
+  },
+  "schema_version": 1,
+  "source": "SWE-ContextBench (jiayuanz3/SWEContextBench, MIT)",
+  "source_chain_sha256": "abffb226edc3bbde8dc8f1d07e27fb6915912ebc08fc3a5d52de928e8c2cb544",
+  "source_world": "swecb-sympy",
+  "steps": [
+    {
+      "coding_task_id": "exp-18199",
+      "instance_id": "sympy__sympy-18199",
+      "role": "experience",
+      "upstream_revision": "ba80d1e493f21431b4bf729b3e0452cd47eb9566",
+      "version": "1.6"
+    },
+    {
+      "coding_task_id": "exp-19487",
+      "instance_id": "sympy__sympy-19487",
+      "role": "experience",
+      "upstream_revision": "25fbcce5b1a4c7e3956e6062930f4a44ce95a632",
+      "version": "1.7"
+    },
+    {
+      "coding_task_id": "exp-21055",
+      "instance_id": "sympy__sympy-21055",
+      "role": "experience",
+      "upstream_revision": "748ce73479ee2cd5c861431091001cc18943c735",
+      "version": "1.8"
+    },
+    {
+      "coding_task_id": "rel-17377",
+      "instance_id": "sympy__sympy-17377",
+      "role": "related",
+      "upstream_revision": "ba80d1e493f21431b4bf729b3e0452cd47eb9566",
+      "version": "1.6"
+    },
+    {
+      "coding_task_id": "rel-18212",
+      "instance_id": "sympy__sympy-18212",
+      "role": "related",
+      "upstream_revision": "ba80d1e493f21431b4bf729b3e0452cd47eb9566",
+      "version": "1.6"
+    },
+    {
+      "coding_task_id": "rel-19558",
+      "instance_id": "sympy__sympy-19558",
+      "role": "related",
+      "upstream_revision": "25fbcce5b1a4c7e3956e6062930f4a44ce95a632",
+      "version": "1.7"
+    },
+    {
+      "coding_task_id": "rel-19484",
+      "instance_id": "sympy__sympy-19484",
+      "role": "related",
+      "upstream_revision": "4fa55af041c632f522e622de4b175f03927a7f95",
+      "version": "1.7"
+    },
+    {
+      "coding_task_id": "rel-21203",
+      "instance_id": "sympy__sympy-21203",
+      "role": "related",
+      "upstream_revision": "7ba571cd2151d4975036f61d7745a260933fbbe3",
+      "version": "1.9"
+    },
+    {
+      "coding_task_id": "rel-21309",
+      "instance_id": "sympy__sympy-21309",
+      "role": "related",
+      "upstream_revision": "70cd4ffd093ac224fc0226c1be58f9163e2c800a",
+      "version": "1.9"
+    },
+    {
+      "coding_task_id": "rel-9384",
+      "instance_id": "sympy__sympy-9384",
+      "role": "related",
+      "upstream_revision": "70cd4ffd093ac224fc0226c1be58f9163e2c800a",
+      "version": "1.9"
+    }
+  ]
+}

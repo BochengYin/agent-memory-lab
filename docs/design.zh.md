@@ -680,7 +680,7 @@ ReferenceSolutionAgent 时，不需要修改 execute_run。
 | CodingAgent | claude_code / codex / reference_solution（diagnostic only） |
 | MemoryMechanism | none（calibration）/ seeded_readonly（diagnostic）/ AIWikiNoRouterMemory / SelfImprovementLoopMemory / 后续经验证的 Chat2Skill adapter（production） |
 | ExecutionEnvironment | local / docker |
-| Evaluator | PytestEvaluator / SWEBenchEvaluator（deferred；不注册、不进入 core-v1/batch-1） |
+| Evaluator | PytestEvaluator / SWEBenchEvaluator（long-v1 authoring/validation；不注册、不进入 core-v1/batch-1） |
 | FeedbackProjector | sanitized_failure_feedback；后续可增加其他公开策略 |
 
 ## 目录
@@ -720,7 +720,7 @@ agent-memory-lab/
 │   │   │   ├── ai_wiki.py
 │   │   │   └── self_improvement_loop.py
 │   │   ├── execution/                # local / docker
-│   │   └── evaluators/               # PytestEvaluator；SWEBenchEvaluator deferred
+│   │   └── evaluators/               # PytestEvaluator；SWEBenchEvaluator 用于 long-v1 validation
 │   ├── workspace/                    # 候选代码状态、reset、patch、checkpoint
 │   ├── feedback/                     # private evaluation -> public feedback
 │   ├── authentication/               # per-CodingTask 最小认证 + Attempt grants
@@ -735,8 +735,8 @@ agent-memory-lab/
 │   └── coding_agent_memory_continuity/
 │       ├── repository_scenarios/     # benchmark-level immutable scenario store
 │       └── suites/
-│           └── core-v1/
-│               └── suite.yaml        # versioned ids + content hashes + scoring protocol
+│           ├── core-v1/              # 冻结的历史正式比较线
+│           └── long-v1/              # 45-task 长链新比较线
 ├── experiment_plans/                 # 要比较的 variants 与重复次数
 ├── tools/
 │   ├── scenario_builders/             # 离线制作 RepositoryScenario
@@ -847,7 +847,8 @@ MemoryMechanism，也不会清空 mechanism-owned durable state。
 - `memory_mechanisms/`：none、seeded-readonly、AI Wiki、SelfImprovementLoop 等机制定义；每个实现只负责
   生成 `MemorySetupPlan`，不直接掌握 BenchmarkRun 的执行顺序。
 - `execution/`：LocalExecutionEnvironment 与 DockerExecutionEnvironment。
-- `evaluators/`：core-v1 只实现 PytestEvaluator；SWEBenchEvaluator 明确 deferred，不进入 batch-1。
+- `evaluators/`：core-v1/batch-1 仍只注册 PytestEvaluator；SWEBenchEvaluator 服务于
+  long-v1 的结构/可执行验证，在新 evaluator images 与 exact formal manifest 获得独立准入前不进入正式 composition root。
 
 所有 Evaluator implementations 必须把一个冻结代码状态归一化成 typed
 `EvaluationSnapshot`：每个 observation 包含稳定 test id、`visible | hidden`、outcome、执行状态和
@@ -1072,7 +1073,7 @@ replacement policy 决定是否补足。任何实现都禁止用字符串包含 
 
 `main.py` 只解析命令；`build_application.py` 在 core-v1 创建 Claude/Codex、none/seeded/AIWiki/
 SelfImprovementLoop、local/docker 与 PytestEvaluator 等对象并注入 execute_experiment/execute_run；
-SWEBenchEvaluator deferred，不注册到 batch-1 composition root。
+SWEBenchEvaluator 已用于 long-v1 validation，但不注册到 core-v1/batch-1 composition root。
 
 `memorylab plan` 是只读操作：解析并验证 ExperimentPlan，展示 policy source、resolved
 AttemptPolicy/PhaseDeadlinePolicy、canonical/non-canonical verdict、完整 BenchmarkRun 数、平衡
@@ -1933,6 +1934,8 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 
 | D79 | 用户对 D78 exact manifest `05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f` 明确授权后，只执行一次 canonical Step 10；命令以 0 退出并完成全部 6 个 BenchmarkRun。六份 append-only record source 均以唯一 `BenchmarkRunSummaryCommitment` 终止、可由 `memorylab score/report` 从 sealed prefix 重算、disposition=`Scored`、audit=`clean`、`run_abort=null`，InfrastructureInvalid/BenchmarkInvalid/ExperimentContaminated 全为 0。Codex 的 Self Improvement Loop、AI Wiki No Router、none calibration 均 4/4 完成且四个 position 全部 Attempt 1 green；model-turn/tool-action/token totals 分别为 `4/41/923498`、`4/126/2132298`、`4/39/727297`。Claude 三组均 completed prefix=2、scenario completion=`0/1`：position 1 都 Attempt 1 green；position 2 分别在 Attempt 2、8、1 green；position 3 均耗尽 canonical 10 Attempts，position 4 NotReached。Claude totals 分别为 `unavailable/unavailable/60815`、`339/314/104526`、`251/239/79771`；第一组的 turn/tool observation coverage 为 0/1，不能补造数值。全部 run 的 regression coverage 完整且 persistent visible/hidden 都为 0；Codex 三组与 Claude AI Wiki/none 都 regression-free，Claude Self Improvement Loop 有 1/13 regression-introducing Attempt 后恢复，故该 run regression-free rate 为 0/1。所有 run 的 latency/cost coverage 都是 0/1。Codex 三份 record count/SHA-256（Self Improvement、AI Wiki、none）为 `132/14cbdee67895bc7d039900f02a4d7221cff3f4103f6155d541e349e90ff41d89`、`132/9c7b026bc62c202d01191dfe554894493541b77e84a5125ae0241274c848ea26`、`132/fa30c378310260b2b749b6f27b98dab159bde207c96ef1032866722adf216d9e`；Claude 三份为 `169/dd0d27c303b1cac8d3d75813e5b1c282a26e6b25358629d6d551a0e3d43ffe83`、`205/7bf1d14961274fce65053685e3a4cc4b21af18a10275b32c6f76f192543b0640`、`163/973f12ef72792b42cbeb4ae711b3aa7c583f05126a3832bd396f72383929b0b0`。canonical score JSON 与 report JSON 逐字节相同，SHA-256 为 `e89d547a5fd4e5b82242a99c27441787b80561ff0cb98a8b9b0a77bd4a78b97c`；Markdown report SHA-256 为 `4b86f3e4954a9cb30d78a7958a4bfced8735482ac2e60686399c10dd28f4e307`。post-run identity check 证明无 `aml-*` container/network/volume；全程没有 OAuth repair/enrollment、H2 rerun、image build/pull/retag 或 push。因为每组只有一次 repetition，该结果关闭 formal execution/evidence/scoring pipeline，不构成统计上充分的 mechanism superiority 结论；任何未来 Step 10 仍需新 exact manifest 与其独立授权 | 2026-07-24 |
 
+| D80 | 新建 `long-v1`，不修改已产生正式成绩的 `core-v1`：将既有 SWE-ContextBench Django 16-task 与 SymPy 10-task worlds 转为 schema-v2 RepositoryScenarios，从完整 SWE-ContextBench 固定一条 Sphinx 16-task chain，并加入 FeatureBench/Pandas 三个明显更大的 feature tasks，共 45 个 reset-style CodingTasks。每题通过 hash-pinned 去历史 Git bundle revision 复原上游代码；WorkspaceManager 只把安全的 repo-internal file symlink 去引用为普通文件。hidden authoritative test staging 不信任 agent 可写的 `.git`，而是从再次验证并私有复制的 exact bundle/revision 建立 baseline，覆盖 candidate product tree 后恢复 patch targets 与全部可解析 selector test files，再应用 patch；SWEBenchEvaluator 分别处理 Django labels、pytest node ids、SymPy bare names 与 FeatureBench file selectors。LongCodeBench 保持独立 `context-pressure` namespace 且 `included_in_memory_score=false`。当前只闭合 authoring、structural/materialization/control-plane validation；完整可执行/正式 long-v1 仍需新的 digest-pinned per-repository evaluator images、exact manifest 和该 digest 的独立授权，不得重建或 retag 已冻结 core-v1 production image | 2026-07-24 |
+
 ## Container execution feasibility checks
 
 代码使用描述性目录名放在 `tools/feasibility_checks/container_execution_*`，结论写入对应
@@ -2053,8 +2056,8 @@ artifacts；禁止修改宿主原始凭证。
 3. `minimal-harness-scenario` + ReferenceSolutionAgent + none + DockerExecutionEnvironment
    + PytestEvaluator + MemoryAudit，使用 pristine guard overlay 与短 non-canonical deadlines 跑通一个
    CodingTask、一个 Attempt 和严格 local/network-free 的只读 finalization，并证明 candidate test
-   tampering 无法制造 PASS、timeout attribution 正确且 finalize model usage 为零。SWEBenchEvaluator
-   保持 deferred。
+   tampering 无法制造 PASS、timeout attribution 正确且 finalize model usage 为零。此阶段
+   SWEBenchEvaluator 对 core-v1 保持 deferred；D80 后仅用于 long-v1 authoring/validation。
 4. 在同一个 CodingTask 增加失败后的第二 Attempt，验证 PublicFeedback 回到同一个
    CodingTaskSession、session id 不变、setup 不重复；同时覆盖正常、timeout、parser error
    和 transport exception，证明 phase exit 后 snapshot 稳定、旧 AttemptGrant 已撤销、

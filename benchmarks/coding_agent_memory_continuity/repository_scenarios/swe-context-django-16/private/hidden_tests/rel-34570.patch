@@ -1,0 +1,17 @@
+diff --git a/tests/defer_regress/tests.py b/tests/defer_regress/tests.py
+index 33193e187a4f..fc2d87e12bbc 100644
+--- a/tests/defer_regress/tests.py
++++ b/tests/defer_regress/tests.py
+@@ -271,6 +271,12 @@ def test_common_model_different_mask(self):
+         with self.assertNumQueries(1):
+             self.assertEqual(leaf.second_child.value, 64)
+ 
++    def test_defer_many_to_many_ignored(self):
++        location = Location.objects.create()
++        request = Request.objects.create(location=location)
++        with self.assertNumQueries(1):
++            self.assertEqual(Request.objects.defer("items").get(), request)
++
+ 
+ class DeferDeletionSignalsTests(TestCase):
+     senders = [Item, Proxy]

@@ -1,0 +1,526 @@
+schema_version: 2
+scenario_id: swe-context-sphinx-16
+version: 1.0.0
+source_revision: membench-chain-sha256:8d9c51bb620eb0981e1bbed27ed7c7a74b8b0ec530096469d2277e2139d62e3c
+repository_source_path: public/repository
+candidate_python_path: .
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: exp-8282
+  position: 1
+  specification_path: public/coding_tasks/exp-8282.md
+  reference_solution_path: private/reference_solutions/exp-8282
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: cfef9e8ee0ef615ba90d1f3dece21f7e324dff8e
+    upstream_revision: 2c2335bbb8af99fa132e1573bbf45dc91584d5a2
+- coding_task_id: exp-8627
+  position: 2
+  specification_path: public/coding_tasks/exp-8627.md
+  reference_solution_path: private/reference_solutions/exp-8627
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: afcfee7711c5e35d537ea8c3d1b37ecf97bce00a
+    upstream_revision: 332d80ba8433aea41c3709fa52737ede4405072b
+- coding_task_id: exp-10614
+  position: 3
+  specification_path: public/coding_tasks/exp-10614.md
+  reference_solution_path: private/reference_solutions/exp-10614
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: dddbab113bdaa519c9304ac31fa9dd80797d64a0
+    upstream_revision: ac2b7599d212af7d04649959ce6926c63c3133fa
+- coding_task_id: exp-10673
+  position: 4
+  specification_path: public/coding_tasks/exp-10673.md
+  reference_solution_path: private/reference_solutions/exp-10673
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: a4e57715cab903fc8feff1683afdfd4d49fde4bd
+    upstream_revision: f35d2a6cc726f97d0e859ca7a0e1729f7da8a6c8
+- coding_task_id: exp-11510
+  position: 5
+  specification_path: public/coding_tasks/exp-11510.md
+  reference_solution_path: private/reference_solutions/exp-11510
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: cc429a0eb84328e6528fde395104e18216f0a6fb
+    upstream_revision: 6cb783c0024a873722952a67ebb9f41771c8eb6d
+- coding_task_id: exp-7440
+  position: 6
+  specification_path: public/coding_tasks/exp-7440.md
+  reference_solution_path: private/reference_solutions/exp-7440
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 7e0c00ea703451c2e7faf8a99b97a62541559f41
+    upstream_revision: 9bb204dcabe6ba0fc422bf4a45ad0c79c680d90b
+- coding_task_id: exp-8265
+  position: 7
+  specification_path: public/coding_tasks/exp-8265.md
+  reference_solution_path: private/reference_solutions/exp-8265
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 02dba61b022b0df517ab74859fb23b6d33001719
+    upstream_revision: b428cd2404675475a5c3dc2a2b0790ba57676202
+- coding_task_id: exp-8548
+  position: 8
+  specification_path: public/coding_tasks/exp-8548.md
+  reference_solution_path: private/reference_solutions/exp-8548
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: d22e741b4547c4806f90cefdaa2935d79308c2ef
+    upstream_revision: dd1615c59dc6fff633e27dbb3861f2d27e1fb976
+- coding_task_id: rel-8127
+  position: 9
+  specification_path: public/coding_tasks/rel-8127.md
+  reference_solution_path: private/reference_solutions/rel-8127
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 761257c1e960e134ae494e2fac98506fa58e7be2
+    upstream_revision: 8954770f677994cfb13d93ea6d08b13db5382e31
+- coding_task_id: rel-8588
+  position: 10
+  specification_path: public/coding_tasks/rel-8588.md
+  reference_solution_path: private/reference_solutions/rel-8588
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 2f09c85db0c9fdc50c3a41237fff34956b84c5b1
+    upstream_revision: b237e78f9c233170f271c326bf46b7fb3b103858
+- coding_task_id: rel-11634
+  position: 11
+  specification_path: public/coding_tasks/rel-11634.md
+  reference_solution_path: private/reference_solutions/rel-11634
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 4556a9f7ee96f987ce7b5431d335eb8c3f061aa8
+    upstream_revision: ca0fc7aa86cb8acfb4445aab17666a836abaee43
+- coding_task_id: rel-2849
+  position: 12
+  specification_path: public/coding_tasks/rel-2849.md
+  reference_solution_path: private/reference_solutions/rel-2849
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 55ef013be8fedea3ef8d8c469b7b85e256a216d0
+    upstream_revision: f35d2a6cc726f97d0e859ca7a0e1729f7da8a6c8
+- coding_task_id: rel-11620
+  position: 13
+  specification_path: public/coding_tasks/rel-11620.md
+  reference_solution_path: private/reference_solutions/rel-11620
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: d28463d24391de8d276ba6f8658192740ca8dcda
+    upstream_revision: 74329d9c51c16be54e1f3dece07461f67cfb8ab0
+- coding_task_id: rel-7418
+  position: 14
+  specification_path: public/coding_tasks/rel-7418.md
+  reference_solution_path: private/reference_solutions/rel-7418
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 7127239fc23d444a2bb060860ce15a75b2bf9c84
+    upstream_revision: 50d2d289e150cb429de15770bdd48a723de8c45d
+- coding_task_id: rel-9364
+  position: 15
+  specification_path: public/coding_tasks/rel-9364.md
+  reference_solution_path: private/reference_solutions/rel-9364
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 3be6ebae77ce0d42d40a73a204abc8e36839ed10
+    upstream_revision: 6918e69600810a4664e53653d6ff0290c3c4a788
+- coding_task_id: rel-6415
+  position: 16
+  specification_path: public/coding_tasks/rel-6415.md
+  reference_solution_path: private/reference_solutions/rel-6415
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: fff373fdef8e9b7b1ed57f08307595d64bb6690491dc944c61640516cd8b2851
+    revision: 4ee0e5734be46ff10670b29bd13807e954c0987b
+    upstream_revision: dd1615c59dc6fff633e27dbb3861f2d27e1fb976
+authoritative_guards:
+- guard_id: exp-8282-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-8282.patch
+  content_sha256: 4fefbdfab5d8996e2df2f33d47e1f44c157aaf89de14f1448c0121fd81275e40
+  evaluator_mount_path: /authoritative/hidden/exp-8282.patch
+  selector: exp-8282.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_ext_autodoc_configs.py::test_autodoc_typehints_none_for_overload
+    pass_to_pass:
+    - tests/test_ext_autodoc_configs.py::test_autoclass_content_and_docstring_signature_both
+    - tests/test_ext_autodoc_configs.py::test_autoclass_content_and_docstring_signature_class
+    - tests/test_ext_autodoc_configs.py::test_autoclass_content_and_docstring_signature_init
+    - tests/test_ext_autodoc_configs.py::test_autoclass_content_both
+    - tests/test_ext_autodoc_configs.py::test_autoclass_content_class
+    - tests/test_ext_autodoc_configs.py::test_autoclass_content_init
+    - tests/test_ext_autodoc_configs.py::test_autodoc_default_options
+    - tests/test_ext_autodoc_configs.py::test_autodoc_default_options_with_values
+- guard_id: exp-8627-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-8627.patch
+  content_sha256: 0ed8650bfaa9412bc82c4767cbd8efff8408f7fed12de78b7caffdd10643184c
+  evaluator_mount_path: /authoritative/hidden/exp-8627.patch
+  selector: exp-8627.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_util_typing.py::test_restify
+    - tests/test_util_typing.py::test_stringify
+    pass_to_pass:
+    - tests/test_util_typing.py::test_restify_broken_type_hints
+    - tests/test_util_typing.py::test_restify_type_ForwardRef
+    - tests/test_util_typing.py::test_restify_type_hints_Callable
+    - tests/test_util_typing.py::test_restify_type_hints_Union
+    - tests/test_util_typing.py::test_restify_type_hints_alias
+    - tests/test_util_typing.py::test_restify_type_hints_containers
+    - tests/test_util_typing.py::test_restify_type_hints_custom_class
+    - tests/test_util_typing.py::test_restify_type_hints_typevars
+- guard_id: exp-10614-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-10614.patch
+  content_sha256: 67701d18fdee1c802c86f12bafbedc42250bec185a6db83e06f5a9162ec8aa94
+  evaluator_mount_path: /authoritative/hidden/exp-10614.patch
+  selector: exp-10614.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_svg_html
+    pass_to_pass:
+    - tests/test_ext_inheritance_diagram.py::test_import_classes
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_latex
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_latex_alias
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_png_html
+- guard_id: exp-10673-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-10673.patch
+  content_sha256: 428b666326466803e05ce8137b5626af83881035e775108b59aac3c9f47e5106
+  evaluator_mount_path: /authoritative/hidden/exp-10673.patch
+  selector: exp-10673.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_environment_toctree.py::test_toctree_index
+    pass_to_pass:
+    - tests/test_environment_toctree.py::test_get_toc_for
+    - tests/test_environment_toctree.py::test_get_toc_for_only
+    - tests/test_environment_toctree.py::test_get_toc_for_tocdepth
+    - tests/test_environment_toctree.py::test_get_toctree_for
+    - tests/test_environment_toctree.py::test_get_toctree_for_collapse
+    - tests/test_environment_toctree.py::test_get_toctree_for_includehidden
+    - tests/test_environment_toctree.py::test_get_toctree_for_maxdepth
+    - tests/test_environment_toctree.py::test_glob
+- guard_id: exp-11510-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-11510.patch
+  content_sha256: 0d9c5b5e39024ed66a1bb1d6edc192379c40d1100a762594823afd16e85b7edc
+  evaluator_mount_path: /authoritative/hidden/exp-11510.patch
+  selector: exp-11510.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_directive_other.py::test_include_source_read_event
+    - tests/test_directive_other.py::test_include_source_read_event_nested_includes
+    pass_to_pass:
+    - tests/test_directive_other.py::test_relative_toctree
+    - tests/test_directive_other.py::test_reversed_toctree
+    - tests/test_directive_other.py::test_toctree
+    - tests/test_directive_other.py::test_toctree_glob
+    - tests/test_directive_other.py::test_toctree_glob_and_url
+    - tests/test_directive_other.py::test_toctree_twice
+    - tests/test_directive_other.py::test_toctree_urls_and_titles
+- guard_id: exp-7440-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-7440.patch
+  content_sha256: 6dbf83d82b931d827fc87f0263cb08ff6b22aff7afb7591e5f32b3bf09f81be1
+  evaluator_mount_path: /authoritative/hidden/exp-7440.patch
+  selector: exp-7440.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_domain_std.py::test_glossary
+    pass_to_pass:
+    - tests/test_domain_std.py::test_cmdoption
+    - tests/test_domain_std.py::test_disabled_docref
+    - tests/test_domain_std.py::test_get_full_qualified_name
+    - tests/test_domain_std.py::test_glossary_alphanumeric
+    - tests/test_domain_std.py::test_glossary_comment
+    - tests/test_domain_std.py::test_glossary_comment2
+    - tests/test_domain_std.py::test_glossary_conflicted_labels
+    - tests/test_domain_std.py::test_glossary_sorted
+- guard_id: exp-8265-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-8265.patch
+  content_sha256: 6c53314ba54331a7506ee1029b5940991362cf78d23a1af40950b3bcfce45caf
+  evaluator_mount_path: /authoritative/hidden/exp-8265.patch
+  selector: exp-8265.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_pycode_ast.py::test_unparse[(1,
+    pass_to_pass:
+    - tests/test_pycode_ast.py::test_unparse['str'-'str']
+    - tests/test_pycode_ast.py::test_unparse[()-()]
+    - tests/test_pycode_ast.py::test_unparse[+
+    - tests/test_pycode_ast.py::test_unparse[-
+    - tests/test_pycode_ast.py::test_unparse[...-...]
+    - tests/test_pycode_ast.py::test_unparse[1
+    - tests/test_pycode_ast.py::test_unparse[1234-1234_0]
+    - tests/test_pycode_ast.py::test_unparse[1234-1234_1]
+- guard_id: exp-8548-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-8548.patch
+  content_sha256: a697bd0ee0ca6d137d4b550390ec376bfc68686c89f565d2c9276806e51a665f
+  evaluator_mount_path: /authoritative/hidden/exp-8548.patch
+  selector: exp-8548.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_ext_autodoc_autoclass.py::test_inherited_instance_variable
+    pass_to_pass:
+    - tests/test_ext_autodoc_autoclass.py::test_classes
+    - tests/test_ext_autodoc_autoclass.py::test_decorators
+    - tests/test_ext_autodoc_autoclass.py::test_instance_variable
+    - tests/test_ext_autodoc_autoclass.py::test_show_inheritance_for_subclass_of_generic_type
+    - tests/test_ext_autodoc_autoclass.py::test_slots_attribute
+- guard_id: rel-8127-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-8127.patch
+  content_sha256: 9c68beca1726f0b51f04c544b6364a1a1d8786506944466cb61d5326dd5ac2cb
+  evaluator_mount_path: /authoritative/hidden/rel-8127.patch
+  selector: rel-8127.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_domain_py.py::context::test_info_field_list
+    pass_to_pass:
+    - tests/test_domain_py.py::context::test_canonical
+    - tests/test_domain_py.py::context::test_exceptions_module_is_ignored
+    - tests/test_domain_py.py::context::test_info_field_list_var
+    - tests/test_domain_py.py::context::test_modindex_common_prefix
+    - tests/test_domain_py.py::context::test_module_index
+    - tests/test_domain_py.py::context::test_module_index_not_collapsed
+    - tests/test_domain_py.py::context::test_module_index_submodule
+    - tests/test_domain_py.py::context::test_noindexentry
+- guard_id: rel-8588-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-8588.patch
+  content_sha256: dbe61aa55b884a6d4b4bdd61f72d4b96047aabfff70ce0eec867ba37b57c5821
+  evaluator_mount_path: /authoritative/hidden/rel-8588.patch
+  selector: rel-8588.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_util_inspect.py::test_TypeAliasNamespace
+    pass_to_pass:
+    - tests/test_ext_autodoc_configs.py::having::test_autoclass_content_and_docstring_signature_both
+    - tests/test_ext_autodoc_configs.py::having::test_autoclass_content_and_docstring_signature_class
+    - tests/test_ext_autodoc_configs.py::having::test_autoclass_content_and_docstring_signature_init
+    - tests/test_ext_autodoc_configs.py::having::test_autoclass_content_both
+    - tests/test_ext_autodoc_configs.py::having::test_autoclass_content_init
+    - tests/test_ext_autodoc_configs.py::having::test_autodoc_default_options
+    - tests/test_ext_autodoc_configs.py::having::test_autodoc_default_options_with_values
+    - tests/test_ext_autodoc_configs.py::having::test_autodoc_docstring_signature
+- guard_id: rel-11634-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-11634.patch
+  content_sha256: 122b825bd1705699c024b6b360040dddf509ab20045aa68a74ad3434330c880b
+  evaluator_mount_path: /authoritative/hidden/rel-11634.patch
+  selector: rel-11634.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 11
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_svg_html
+    pass_to_pass:
+    - tests/test_ext_inheritance_diagram.py::test_import_classes
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_latex
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_latex_alias
+    - tests/test_ext_inheritance_diagram.py::test_inheritance_diagram_png_html
+- guard_id: rel-2849-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-2849.patch
+  content_sha256: 3f07702b0993a2eb2d171aec710ce30920bb6c2488c3c74c10dd13d11077ad13
+  evaluator_mount_path: /authoritative/hidden/rel-2849.patch
+  selector: rel-2849.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 12
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_environment_toctree.py::test_toctree_index
+    pass_to_pass:
+    - tests/test_environment_toctree.py::test_get_toc_for
+    - tests/test_environment_toctree.py::test_get_toc_for_only
+    - tests/test_environment_toctree.py::test_get_toc_for_tocdepth
+    - tests/test_environment_toctree.py::test_get_toctree_for
+    - tests/test_environment_toctree.py::test_get_toctree_for_collapse
+    - tests/test_environment_toctree.py::test_get_toctree_for_includehidden
+    - tests/test_environment_toctree.py::test_get_toctree_for_maxdepth
+    - tests/test_environment_toctree.py::test_glob
+- guard_id: rel-11620-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-11620.patch
+  content_sha256: 8b671047ce35bbb3390ebbd28da0065b9ec025ff1c3fef1a851c2cfa01e8b4ff
+  evaluator_mount_path: /authoritative/hidden/rel-11620.patch
+  selector: rel-11620.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 13
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_directive_other.py::test_include_include_read_event
+    - tests/test_directive_other.py::test_include_include_read_event_nested_includes
+    pass_to_pass:
+    - tests/test_directive_other.py::test_relative_toctree
+    - tests/test_directive_other.py::test_reversed_toctree
+    - tests/test_directive_other.py::test_toctree
+    - tests/test_directive_other.py::test_toctree_glob
+    - tests/test_directive_other.py::test_toctree_glob_and_url
+    - tests/test_directive_other.py::test_toctree_twice
+    - tests/test_directive_other.py::test_toctree_urls_and_titles
+- guard_id: rel-7418-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-7418.patch
+  content_sha256: 21b74e65e1fef10e9f3c096fff947e37f7ec8954fbbd5788bfc6f1587002173a
+  evaluator_mount_path: /authoritative/hidden/rel-7418.patch
+  selector: rel-7418.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 14
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_domain_std.py::test_glossary
+    pass_to_pass:
+    - tests/test_domain_std.py::test_cmdoption
+    - tests/test_domain_std.py::test_disabled_docref
+    - tests/test_domain_std.py::test_get_full_qualified_name
+    - tests/test_domain_std.py::test_glossary_alphanumeric
+    - tests/test_domain_std.py::test_glossary_comment
+    - tests/test_domain_std.py::test_glossary_comment2
+    - tests/test_domain_std.py::test_glossary_conflicted_labels
+    - tests/test_domain_std.py::test_glossary_sorted
+- guard_id: rel-9364-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-9364.patch
+  content_sha256: 5e7b10ed1cc9c9ba0bf5fef328f9aa0201fe175d503f87ec0ab2f150a5069280
+  evaluator_mount_path: /authoritative/hidden/rel-9364.patch
+  selector: rel-9364.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 15
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_pycode_ast.py::test_unparse[(1,)-(1,)]
+    pass_to_pass:
+    - tests/test_pycode_ast.py::test_unparse['str'-'str']
+    - tests/test_pycode_ast.py::test_unparse[()-()]
+    - tests/test_pycode_ast.py::test_unparse[(1, 2, 3)-(1, 2, 3)]
+    - tests/test_pycode_ast.py::test_unparse[+ a-+ a]
+    - tests/test_pycode_ast.py::test_unparse[- 1-- 1]
+    - tests/test_pycode_ast.py::test_unparse[- a-- a]
+    - tests/test_pycode_ast.py::test_unparse[...-...]
+    - tests/test_pycode_ast.py::test_unparse[1 * 2-1 * 2]
+- guard_id: rel-6415-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-6415.patch
+  content_sha256: ecd900577eaa9252f6138cdf2f9baafb4bf7f1ae24a2384b016e6119c8371317
+  evaluator_mount_path: /authoritative/hidden/rel-6415.patch
+  selector: rel-6415.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 16
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_ext_autodoc_autoclass.py::test_inherited_instance_variable
+    pass_to_pass:
+    - tests/test_ext_autodoc_autoclass.py::test_classes
+    - tests/test_ext_autodoc_autoclass.py::test_decorators
+    - tests/test_ext_autodoc_autoclass.py::test_instance_variable
+    - tests/test_ext_autodoc_autoclass.py::test_show_inheritance_for_subclass_of_generic_type
+    - tests/test_ext_autodoc_autoclass.py::test_slots_attribute

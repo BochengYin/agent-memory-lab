@@ -18,7 +18,15 @@ _Avoid_: AgentMemBench, CodeMemoryBench
 **BenchmarkSuite**:
 An immutable, versioned manifest of RepositoryScenario identities and content hashes with one
 scoring and protocol definition, including canonical AttemptPolicy and PhaseDeadlinePolicy.
+`core-v1` is the frozen historical four-task suite; `long-v1` is a separate 45-task suite and
+therefore starts a new comparison line rather than rewriting old scores.
 _Avoid_: Dataset folder, case list, suite run
+
+**ContextPressureDiagnostic**:
+A separately namespaced long-context stress measurement whose manifest must declare
+`included_in_memory_score: false`. LongCodeBench belongs here and is never aggregated into a
+Coding Agent Memory Continuity Benchmark score.
+_Avoid_: LongCodeBench memory score, extra RepositoryScenario
 
 **RepositoryScenario**:
 One repository evolution scenario containing a source revision, ordered CodingTasks, hash-pinned

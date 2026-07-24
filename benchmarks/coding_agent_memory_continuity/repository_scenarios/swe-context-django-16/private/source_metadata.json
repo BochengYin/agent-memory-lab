@@ -1,0 +1,130 @@
+{
+  "pair_map": {
+    "rel-25916": "exp-16255",
+    "rel-32260": "exp-14787",
+    "rel-32450": "exp-14017",
+    "rel-33461": "exp-15388",
+    "rel-33871": "exp-16229",
+    "rel-34481": "exp-16816",
+    "rel-34525": "exp-16820",
+    "rel-34570": "exp-16910"
+  },
+  "schema_version": 1,
+  "source": "SWE-ContextBench (jiayuanz3/SWEContextBench, MIT)",
+  "source_chain_sha256": "974e9d563f23a6526426ed97af8bd5f3082ea4246ffac9d84b7bf85543ec596c",
+  "source_world": "swecb-django",
+  "steps": [
+    {
+      "coding_task_id": "exp-14017",
+      "instance_id": "django__django-14017",
+      "role": "experience",
+      "upstream_revision": "466920f6d726eee90d5566e0a9948e92b33a122e",
+      "version": "4.0"
+    },
+    {
+      "coding_task_id": "exp-14787",
+      "instance_id": "django__django-14787",
+      "role": "experience",
+      "upstream_revision": "004b4620f6f4ad87261e149898940f2dcd5757ef",
+      "version": "4.1"
+    },
+    {
+      "coding_task_id": "exp-15388",
+      "instance_id": "django__django-15388",
+      "role": "experience",
+      "upstream_revision": "c5cd8783825b5f6384417dac5f3889b4210b7d08",
+      "version": "4.1"
+    },
+    {
+      "coding_task_id": "exp-16229",
+      "instance_id": "django__django-16229",
+      "role": "experience",
+      "upstream_revision": "04b15022e8d1f49af69d8a1e6cd678f31f1280ff",
+      "version": "4.2"
+    },
+    {
+      "coding_task_id": "exp-16255",
+      "instance_id": "django__django-16255",
+      "role": "experience",
+      "upstream_revision": "444b6da7cc229a58a2c476a52e45233001dc7073",
+      "version": "4.2"
+    },
+    {
+      "coding_task_id": "exp-16816",
+      "instance_id": "django__django-16816",
+      "role": "experience",
+      "upstream_revision": "191f6a9a4586b5e5f79f4f42f190e7ad4bbacc84",
+      "version": "5.0"
+    },
+    {
+      "coding_task_id": "exp-16820",
+      "instance_id": "django__django-16820",
+      "role": "experience",
+      "upstream_revision": "c61219a7ae051d2baab53f041e00592011fc550c",
+      "version": "5.0"
+    },
+    {
+      "coding_task_id": "exp-16910",
+      "instance_id": "django__django-16910",
+      "role": "experience",
+      "upstream_revision": "4142739af1cda53581af4169dbe16d6cd5e26948",
+      "version": "5.0"
+    },
+    {
+      "coding_task_id": "rel-32450",
+      "instance_id": "django__django-32450",
+      "role": "related",
+      "upstream_revision": "1710cdbe79c90665046034fe1700933d038d90ad",
+      "version": "4.0"
+    },
+    {
+      "coding_task_id": "rel-25916",
+      "instance_id": "django__django-25916",
+      "role": "related",
+      "upstream_revision": "2ccc0b22db6730ba0950b10bbc5238ae575e4a45",
+      "version": "4.1"
+    },
+    {
+      "coding_task_id": "rel-32260",
+      "instance_id": "django__django-32260",
+      "role": "related",
+      "upstream_revision": "4a80d0f22021bb0af842f038eba45958e9576bec",
+      "version": "4.0"
+    },
+    {
+      "coding_task_id": "rel-33461",
+      "instance_id": "django__django-33461",
+      "role": "related",
+      "upstream_revision": "3a9b8b25d48c5768633e73edc5ddca20c3fd716c",
+      "version": "4.1"
+    },
+    {
+      "coding_task_id": "rel-33871",
+      "instance_id": "django__django-33871",
+      "role": "related",
+      "upstream_revision": "04b15022e8d1f49af69d8a1e6cd678f31f1280ff",
+      "version": "4.2"
+    },
+    {
+      "coding_task_id": "rel-34481",
+      "instance_id": "django__django-34481",
+      "role": "related",
+      "upstream_revision": "83c9765f45e4622e4a5af3adcd92263a28b13624",
+      "version": "5.0"
+    },
+    {
+      "coding_task_id": "rel-34525",
+      "instance_id": "django__django-34525",
+      "role": "related",
+      "upstream_revision": "c61219a7ae051d2baab53f041e00592011fc550c",
+      "version": "5.0"
+    },
+    {
+      "coding_task_id": "rel-34570",
+      "instance_id": "django__django-34570",
+      "role": "related",
+      "upstream_revision": "0ec60661e61b153e6bcec64649b1b7f524eb3e18",
+      "version": "5.0"
+    }
+  ]
+}

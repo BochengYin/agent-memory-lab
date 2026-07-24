@@ -1,0 +1,30 @@
+{
+  "pair_map": {},
+  "schema_version": 1,
+  "source": "FeatureBench full split (LiberCoders/FeatureBench, MIT), dataset-sha256:47ff08b5630b90361551428d678e73cde7956003e9c613860284c3004c2cb1e4, source-revision:445dcbaec0b2e136061b0acb54e753c0a9f1888e",
+  "source_chain_sha256": "1d9df2f18b22d5f07e0ba7662c2938e76c38b4904291d8397c3b21db160b4300",
+  "source_world": "featurebench-pandas-large-3",
+  "steps": [
+    {
+      "coding_task_id": "large-test-info",
+      "instance_id": "pandas-dev__pandas.82fa2715.test_info.d8a64ebf.lv1",
+      "role": "large_feature",
+      "upstream_revision": "82fa27153e5b646ecdb78cfc6ecf3e1750443892",
+      "version": "featurebench-lv1"
+    },
+    {
+      "coding_task_id": "large-test-all-methods",
+      "instance_id": "pandas-dev__pandas.82fa2715.test_all_methods.c74b49a1.lv1",
+      "role": "large_feature",
+      "upstream_revision": "82fa27153e5b646ecdb78cfc6ecf3e1750443892",
+      "version": "featurebench-lv1"
+    },
+    {
+      "coding_task_id": "large-test-describe",
+      "instance_id": "pandas-dev__pandas.82fa2715.test_describe.3b919815.lv1",
+      "role": "large_feature",
+      "upstream_revision": "82fa27153e5b646ecdb78cfc6ecf3e1750443892",
+      "version": "featurebench-lv1"
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+schema_version: 2
+scenario_id: featurebench-pandas-large-3
+version: 1.0.0
+source_revision: membench-chain-sha256:1d9df2f18b22d5f07e0ba7662c2938e76c38b4904291d8397c3b21db160b4300
+repository_source_path: public/repository
+candidate_python_path: .
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: large-test-info
+  position: 1
+  specification_path: public/coding_tasks/large-test-info.md
+  reference_solution_path: private/reference_solutions/large-test-info
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: c4b62503ddd057453ac431e6eb30c35186090f8f87c6c85ef6f4c5443d261dfc
+    revision: fc4b4437055651a7147103f9df5048b75f77a3c9
+    upstream_revision: 82fa27153e5b646ecdb78cfc6ecf3e1750443892
+- coding_task_id: large-test-all-methods
+  position: 2
+  specification_path: public/coding_tasks/large-test-all-methods.md
+  reference_solution_path: private/reference_solutions/large-test-all-methods
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: c4b62503ddd057453ac431e6eb30c35186090f8f87c6c85ef6f4c5443d261dfc
+    revision: d4b6dbfb135a2405e5989d844a635c2d77c54b89
+    upstream_revision: 82fa27153e5b646ecdb78cfc6ecf3e1750443892
+- coding_task_id: large-test-describe
+  position: 3
+  specification_path: public/coding_tasks/large-test-describe.md
+  reference_solution_path: private/reference_solutions/large-test-describe
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: c4b62503ddd057453ac431e6eb30c35186090f8f87c6c85ef6f4c5443d261dfc
+    revision: 1cff5efc49266c5e1668c4aa406db77ea94f0f43
+    upstream_revision: 82fa27153e5b646ecdb78cfc6ecf3e1750443892
+authoritative_guards:
+- guard_id: large-test-info-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/large-test-info.patch
+  content_sha256: d29eb79fe37a3dee3a9d663b11b62dda6c53d4e8da3898c63acc299d852d6027
+  evaluator_mount_path: /authoritative/hidden/large-test-info.patch
+  selector: large-test-info.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - pandas/tests/frame/methods/test_info.py
+    pass_to_pass:
+    - pandas/tests/arrays/floating/test_construction.py
+    - pandas/tests/frame/methods/test_pipe.py
+    - pandas/tests/copy_view/test_clip.py
+    - pandas/tests/arrays/categorical/test_subclass.py
+    - pandas/tests/tools/test_to_time.py
+- guard_id: large-test-all-methods-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/large-test-all-methods.patch
+  content_sha256: 521e6bf8b23d2265fb07dc2b8a95135fce555f711fb742ed2c02490d49cc39ba
+  evaluator_mount_path: /authoritative/hidden/large-test-all-methods.patch
+  selector: large-test-all-methods.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - pandas/tests/groupby/test_all_methods.py
+    pass_to_pass:
+    - pandas/tests/util/test_doc.py
+    - pandas/tests/io/parser/test_dialect.py
+    - pandas/tests/indexes/categorical/test_fillna.py
+    - pandas/tests/test_sorting.py
+    - pandas/tests/frame/indexing/test_getitem.py
+- guard_id: large-test-describe-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/large-test-describe.patch
+  content_sha256: a43287162409318f89e45a8f8cde41ccc357a7184ab531faf9e360bff59deab0
+  evaluator_mount_path: /authoritative/hidden/large-test-describe.patch
+  selector: large-test-describe.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - pandas/tests/groupby/methods/test_describe.py
+    pass_to_pass:
+    - pandas/tests/indexes/timedeltas/methods/test_shift.py
+    - pandas/tests/copy_view/test_methods.py
+    - pandas/tests/io/formats/style/test_to_latex.py
+    - pandas/tests/arrays/floating/test_comparison.py
+    - pandas/tests/indexes/timedeltas/test_indexing.py

@@ -33,6 +33,10 @@ from agent_memory_lab.execution.host_deadline import (
     require_host_deadline_interrupt_support,
 )
 from agent_memory_lab.execution.lifecycle_deadline import LifecycleDeadlineTracker
+from agent_memory_lab.implementations.evaluators.swebench_staging import (
+    RepositoryTestStagingError,
+    stage_repository_test_candidate,
+)
 from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
@@ -54,7 +58,11 @@ from agent_memory_lab.memory.state_store import (
     verify_memory_state_package_seals,
 )
 from agent_memory_lab.models.agent import AgentProcessRequest, AgentProcessResult
-from agent_memory_lab.models.benchmark import AuthoritativeGuardDescriptor, FlakyPolicy
+from agent_memory_lab.models.benchmark import (
+    AuthoritativeGuardDescriptor,
+    FlakyPolicy,
+    TaskRepositorySource,
+)
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
     EvaluationExecutionResult,
@@ -795,21 +803,31 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         parent_phase_instance_id=phase_instance_id,
                         parent_deadline_monotonic=phase_tracker.deadline_monotonic,
                     )
-                    observation, detail, removed, failure, evidence = self._run_guard_invocation(
+                    guard = guards[invocation.guard_id]
+                    with self._evaluation_candidate_for_guard(
                         candidate=candidate,
-                        candidate_python_path=request.candidate_python_path,
                         guard_overlay=overlay,
-                        guard=guards[invocation.guard_id],
-                        invocation_id=invocation.invocation_id,
-                        invocation_tracker=invocation_tracker,
-                        invocation_timeout=float(
-                            request.phase_deadline_policy.evaluation_invocation_timeout_seconds
-                        ),
-                        phase_deadline=phase_tracker.deadline_monotonic,
-                        removal_timeout=float(
-                            request.phase_deadline_policy.environment_close_timeout_seconds
-                        ),
-                    )
+                        guard=guard,
+                        repository_source=request.repository_source,
+                        scenario_root=scenario_root,
+                    ) as invocation_candidate:
+                        observation, detail, removed, failure, evidence = (
+                            self._run_guard_invocation(
+                                candidate=invocation_candidate,
+                                candidate_python_path=request.candidate_python_path,
+                                guard_overlay=overlay,
+                                guard=guard,
+                                invocation_id=invocation.invocation_id,
+                                invocation_tracker=invocation_tracker,
+                                invocation_timeout=float(
+                                    request.phase_deadline_policy.evaluation_invocation_timeout_seconds
+                                ),
+                                phase_deadline=phase_tracker.deadline_monotonic,
+                                removal_timeout=float(
+                                    request.phase_deadline_policy.environment_close_timeout_seconds
+                                ),
+                            )
+                        )
                     observations.append(observation)
                     details.append(detail)
                     invocation_evidence.append(evidence)
@@ -940,6 +958,46 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 guard_id=guard.guard_id,
                 expected_sha256=guard.content_sha256,
             )
+
+    @contextmanager
+    def _evaluation_candidate_for_guard(
+        self,
+        *,
+        candidate: Path,
+        guard_overlay: Path,
+        guard: AuthoritativeGuardDescriptor,
+        repository_source: TaskRepositorySource | None,
+        scenario_root: Path,
+    ) -> Iterator[Path]:
+        if guard.repository_test is None:
+            yield candidate
+            return
+        relative_mount = guard.evaluator_mount_path.relative_to("/authoritative")
+        patch = guard_overlay / Path(*relative_mount.parts)
+        if repository_source is None:
+            raise GuardAssetDivergence(
+                "repository-test evaluation has no task repository source"
+            )
+        lexical_bundle = scenario_root / Path(*repository_source.bundle_path.parts)
+        bundle = lexical_bundle.resolve()
+        if bundle != lexical_bundle or not bundle.is_relative_to(scenario_root):
+            raise GuardAssetDivergence("repository baseline bundle escaped its scenario")
+        with tempfile.TemporaryDirectory(
+            prefix="agent-memory-lab-repository-test-"
+        ) as staging_raw:
+            try:
+                staged = stage_repository_test_candidate(
+                    candidate=candidate,
+                    patch=patch,
+                    destination=Path(staging_raw) / "candidate",
+                    baseline_bundle=bundle,
+                    baseline_revision=repository_source.revision,
+                    baseline_sha256=repository_source.content_sha256,
+                    test_plan=guard.repository_test,
+                )
+            except RepositoryTestStagingError as error:
+                raise GuardAssetDivergence(str(error)) from error
+            yield staged
 
     def _run_guard_invocation(
         self,

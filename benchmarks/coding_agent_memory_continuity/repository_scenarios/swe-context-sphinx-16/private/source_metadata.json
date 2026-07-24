@@ -1,0 +1,130 @@
+{
+  "pair_map": {
+    "rel-11620": "exp-11510",
+    "rel-11634": "exp-10614",
+    "rel-2849": "exp-10673",
+    "rel-6415": "exp-8548",
+    "rel-7418": "exp-7440",
+    "rel-8127": "exp-8282",
+    "rel-8588": "exp-8627",
+    "rel-9364": "exp-8265"
+  },
+  "schema_version": 1,
+  "source": "SWE-ContextBench (jiayuanz3/SWEContextBench, MIT)",
+  "source_chain_sha256": "8d9c51bb620eb0981e1bbed27ed7c7a74b8b0ec530096469d2277e2139d62e3c",
+  "source_world": "swe-context-sphinx-16",
+  "steps": [
+    {
+      "coding_task_id": "exp-8282",
+      "instance_id": "sphinx-doc__sphinx-8282",
+      "role": "experience",
+      "upstream_revision": "2c2335bbb8af99fa132e1573bbf45dc91584d5a2",
+      "version": "3.3"
+    },
+    {
+      "coding_task_id": "exp-8627",
+      "instance_id": "sphinx-doc__sphinx-8627",
+      "role": "experience",
+      "upstream_revision": "332d80ba8433aea41c3709fa52737ede4405072b",
+      "version": "3.5"
+    },
+    {
+      "coding_task_id": "exp-10614",
+      "instance_id": "sphinx-doc__sphinx-10614",
+      "role": "experience",
+      "upstream_revision": "ac2b7599d212af7d04649959ce6926c63c3133fa",
+      "version": "7.2"
+    },
+    {
+      "coding_task_id": "exp-10673",
+      "instance_id": "sphinx-doc__sphinx-10673",
+      "role": "experience",
+      "upstream_revision": "f35d2a6cc726f97d0e859ca7a0e1729f7da8a6c8",
+      "version": "5.2"
+    },
+    {
+      "coding_task_id": "exp-11510",
+      "instance_id": "sphinx-doc__sphinx-11510",
+      "role": "experience",
+      "upstream_revision": "6cb783c0024a873722952a67ebb9f41771c8eb6d",
+      "version": "7.2"
+    },
+    {
+      "coding_task_id": "exp-7440",
+      "instance_id": "sphinx-doc__sphinx-7440",
+      "role": "experience",
+      "upstream_revision": "9bb204dcabe6ba0fc422bf4a45ad0c79c680d90b",
+      "version": "3.0"
+    },
+    {
+      "coding_task_id": "exp-8265",
+      "instance_id": "sphinx-doc__sphinx-8265",
+      "role": "experience",
+      "upstream_revision": "b428cd2404675475a5c3dc2a2b0790ba57676202",
+      "version": "3.3"
+    },
+    {
+      "coding_task_id": "exp-8548",
+      "instance_id": "sphinx-doc__sphinx-8548",
+      "role": "experience",
+      "upstream_revision": "dd1615c59dc6fff633e27dbb3861f2d27e1fb976",
+      "version": "3.4"
+    },
+    {
+      "coding_task_id": "rel-8127",
+      "instance_id": "sphinx-doc__sphinx-8127",
+      "role": "related",
+      "upstream_revision": "8954770f677994cfb13d93ea6d08b13db5382e31",
+      "version": "4.0"
+    },
+    {
+      "coding_task_id": "rel-8588",
+      "instance_id": "sphinx-doc__sphinx-8588",
+      "role": "related",
+      "upstream_revision": "b237e78f9c233170f271c326bf46b7fb3b103858",
+      "version": "4.1"
+    },
+    {
+      "coding_task_id": "rel-11634",
+      "instance_id": "sphinx-doc__sphinx-11634",
+      "role": "related",
+      "upstream_revision": "ca0fc7aa86cb8acfb4445aab17666a836abaee43",
+      "version": "nan"
+    },
+    {
+      "coding_task_id": "rel-2849",
+      "instance_id": "sphinx-doc__sphinx-2849",
+      "role": "related",
+      "upstream_revision": "f35d2a6cc726f97d0e859ca7a0e1729f7da8a6c8",
+      "version": "nan"
+    },
+    {
+      "coding_task_id": "rel-11620",
+      "instance_id": "sphinx-doc__sphinx-11620",
+      "role": "related",
+      "upstream_revision": "74329d9c51c16be54e1f3dece07461f67cfb8ab0",
+      "version": "nan"
+    },
+    {
+      "coding_task_id": "rel-7418",
+      "instance_id": "sphinx-doc__sphinx-7418",
+      "role": "related",
+      "upstream_revision": "50d2d289e150cb429de15770bdd48a723de8c45d",
+      "version": "nan"
+    },
+    {
+      "coding_task_id": "rel-9364",
+      "instance_id": "sphinx-doc__sphinx-9364",
+      "role": "related",
+      "upstream_revision": "6918e69600810a4664e53653d6ff0290c3c4a788",
+      "version": "nan"
+    },
+    {
+      "coding_task_id": "rel-6415",
+      "instance_id": "sphinx-doc__sphinx-6415",
+      "role": "related",
+      "upstream_revision": "dd1615c59dc6fff633e27dbb3861f2d27e1fb976",
+      "version": "nan"
+    }
+  ]
+}

@@ -1,0 +1,566 @@
+schema_version: 2
+scenario_id: swe-context-django-16
+version: 1.0.0
+source_revision: membench-chain-sha256:974e9d563f23a6526426ed97af8bd5f3082ea4246ffac9d84b7bf85543ec596c
+repository_source_path: public/repository
+candidate_python_path: .
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: exp-14017
+  position: 1
+  specification_path: public/coding_tasks/exp-14017.md
+  reference_solution_path: private/reference_solutions/exp-14017
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: e1b51edc7e9ac740bc42bc274b11b1521d72399d
+    upstream_revision: 466920f6d726eee90d5566e0a9948e92b33a122e
+- coding_task_id: exp-14787
+  position: 2
+  specification_path: public/coding_tasks/exp-14787.md
+  reference_solution_path: private/reference_solutions/exp-14787
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: f520c0c2323c9890b5842abebfacf37a149c0912
+    upstream_revision: 004b4620f6f4ad87261e149898940f2dcd5757ef
+- coding_task_id: exp-15388
+  position: 3
+  specification_path: public/coding_tasks/exp-15388.md
+  reference_solution_path: private/reference_solutions/exp-15388
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 37ddc0f4cfb3ebfe52ae9e4c78086935debee8e6
+    upstream_revision: c5cd8783825b5f6384417dac5f3889b4210b7d08
+- coding_task_id: exp-16229
+  position: 4
+  specification_path: public/coding_tasks/exp-16229.md
+  reference_solution_path: private/reference_solutions/exp-16229
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: add661dc650bf00d6731d2111a9497aab10314a0
+    upstream_revision: 04b15022e8d1f49af69d8a1e6cd678f31f1280ff
+- coding_task_id: exp-16255
+  position: 5
+  specification_path: public/coding_tasks/exp-16255.md
+  reference_solution_path: private/reference_solutions/exp-16255
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 9c05b775adfc0b3af7e92037837ef37b990adeb7
+    upstream_revision: 444b6da7cc229a58a2c476a52e45233001dc7073
+- coding_task_id: exp-16816
+  position: 6
+  specification_path: public/coding_tasks/exp-16816.md
+  reference_solution_path: private/reference_solutions/exp-16816
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: ea4560f92a71bca86c7a211db2bf3b3a28960b86
+    upstream_revision: 191f6a9a4586b5e5f79f4f42f190e7ad4bbacc84
+- coding_task_id: exp-16820
+  position: 7
+  specification_path: public/coding_tasks/exp-16820.md
+  reference_solution_path: private/reference_solutions/exp-16820
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: fa92a5c34207709c2b9ad16e4cd929440f2b3052
+    upstream_revision: c61219a7ae051d2baab53f041e00592011fc550c
+- coding_task_id: exp-16910
+  position: 8
+  specification_path: public/coding_tasks/exp-16910.md
+  reference_solution_path: private/reference_solutions/exp-16910
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: ad9cd1d44512403cf2094f95bc248d76a89c7ce9
+    upstream_revision: 4142739af1cda53581af4169dbe16d6cd5e26948
+- coding_task_id: rel-32450
+  position: 9
+  specification_path: public/coding_tasks/rel-32450.md
+  reference_solution_path: private/reference_solutions/rel-32450
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 1b21186749e344f053e53451df8e8da9a5425b09
+    upstream_revision: 1710cdbe79c90665046034fe1700933d038d90ad
+- coding_task_id: rel-25916
+  position: 10
+  specification_path: public/coding_tasks/rel-25916.md
+  reference_solution_path: private/reference_solutions/rel-25916
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 0069f80f2eeb68da032054dbf256fb3b01e88ce4
+    upstream_revision: 2ccc0b22db6730ba0950b10bbc5238ae575e4a45
+- coding_task_id: rel-32260
+  position: 11
+  specification_path: public/coding_tasks/rel-32260.md
+  reference_solution_path: private/reference_solutions/rel-32260
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 357917ee02ce0e4bd9bd2f60e0af082a6a2fb80b
+    upstream_revision: 4a80d0f22021bb0af842f038eba45958e9576bec
+- coding_task_id: rel-33461
+  position: 12
+  specification_path: public/coding_tasks/rel-33461.md
+  reference_solution_path: private/reference_solutions/rel-33461
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 6eeae726ef5b1363e355ee212341e5f09c5bb417
+    upstream_revision: 3a9b8b25d48c5768633e73edc5ddca20c3fd716c
+- coding_task_id: rel-33871
+  position: 13
+  specification_path: public/coding_tasks/rel-33871.md
+  reference_solution_path: private/reference_solutions/rel-33871
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 36fdc63901d88e9bb699ab34114b82b09745bc5c
+    upstream_revision: 04b15022e8d1f49af69d8a1e6cd678f31f1280ff
+- coding_task_id: rel-34481
+  position: 14
+  specification_path: public/coding_tasks/rel-34481.md
+  reference_solution_path: private/reference_solutions/rel-34481
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 3c5aed9478f82d6691baf58e5c05614658b8dceb
+    upstream_revision: 83c9765f45e4622e4a5af3adcd92263a28b13624
+- coding_task_id: rel-34525
+  position: 15
+  specification_path: public/coding_tasks/rel-34525.md
+  reference_solution_path: private/reference_solutions/rel-34525
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 1c4c590a24a7fb377f0268a2d19cdac9a6051a46
+    upstream_revision: c61219a7ae051d2baab53f041e00592011fc550c
+- coding_task_id: rel-34570
+  position: 16
+  specification_path: public/coding_tasks/rel-34570.md
+  reference_solution_path: private/reference_solutions/rel-34570
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 0ff2e22e667dd72ba44e9e39bf4593d7831ab3b0560a12515461633360c90a54
+    revision: 11674927f712928d526811c7ad611a60de365369
+    upstream_revision: 0ec60661e61b153e6bcec64649b1b7f524eb3e18
+authoritative_guards:
+- guard_id: exp-14017-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-14017.patch
+  content_sha256: dab6267fd18cc6865546befb12a3c6853fedbba0d1ee78a6d3a4f0b961fea4b1
+  evaluator_mount_path: /authoritative/hidden/exp-14017.patch
+  selector: exp-14017.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_boolean_expression_combined (expressions.tests.BasicExpressionsTests)
+    - test_boolean_expression_combined_with_empty_Q (expressions.tests.BasicExpressionsTests)
+    pass_to_pass:
+    - Complex expressions of different connection types are possible.
+    - Special characters (e.g. %, _ and \) stored in database are
+    - This tests that SQL injection isn't possible using compilation of
+    - We can fill a value in all objects with an other value of the
+    - We can filter for objects, where a value is not equals the value
+    - We can increment a value of all objects in a query set.
+    - test_F_reuse (expressions.tests.ExpressionsTests)
+    - test_aggregate_rawsql_annotation (expressions.tests.BasicExpressionsTests)
+- guard_id: exp-14787-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-14787.patch
+  content_sha256: dcc738541050dc025b6b5c06adb023d41449f6a1b2f37a5f0ab1da940047169c
+  evaluator_mount_path: /authoritative/hidden/exp-14787.patch
+  selector: exp-14787.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_wrapper_assignments (decorators.tests.MethodDecoratorTests)
+    pass_to_pass:
+    - '@method_decorator can accept a tuple of decorators.'
+    - '@method_decorator can be used to decorate a class and its methods.'
+    - '@method_decorator on a non-callable attribute raises an error.'
+    - '@method_decorator on a nonexistent method raises an error.'
+    - A decorator that sets a new attribute on the method.
+    - Built-in decorators set certain attributes of the wrapped function.
+    - Ensures @xframe_options_deny properly sets the X-Frame-Options header.
+    - Ensures @xframe_options_exempt properly instructs the
+- guard_id: exp-15388-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-15388.patch
+  content_sha256: 84073ff1cb47c284129c94345fc844ab10191e1a4bdbc8840b4dde3a60fab1bf
+  evaluator_mount_path: /authoritative/hidden/exp-15388.patch
+  selector: exp-15388.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_non_template_changed_in_template_directory (template_tests.test_autoreloader.TemplateReloadTests)
+    pass_to_pass:
+    - test_get_template_directories (template_tests.test_autoreloader.Jinja2TemplateReloadTests)
+    - test_get_template_directories (template_tests.test_autoreloader.TemplateReloadTests)
+    - test_non_template_changed (template_tests.test_autoreloader.TemplateReloadTests)
+    - test_reset_all_loaders (template_tests.test_autoreloader.Jinja2TemplateReloadTests)
+    - test_reset_all_loaders (template_tests.test_autoreloader.TemplateReloadTests)
+    - test_template_changed (template_tests.test_autoreloader.TemplateReloadTests)
+    - test_template_dirs_normalized_to_paths (template_tests.test_autoreloader.TemplateReloadTests)
+    - test_watch_for_template_changes (template_tests.test_autoreloader.Jinja2TemplateReloadTests)
+- guard_id: exp-16229-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-16229.patch
+  content_sha256: 075d9f0d8acfdf99d44a76160bb01df4e49c28b2ca7a762453ba67a99b81fc79
+  evaluator_mount_path: /authoritative/hidden/exp-16229.patch
+  selector: exp-16229.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_callable_default_hidden_widget_value_not_overridden (forms_tests.tests.tests.ModelFormCallableModelDefault)
+    pass_to_pass:
+    - If a model's ForeignKey has blank=False and a default, no empty option
+    - If a model's ManyToManyField has blank=True and is saved with no data,
+    - 'Initial instances for model fields may also be instances (refs #7287)'
+    - Test for issue 10405
+    - The initial value for a callable default returning a queryset is the
+    - test_boundary_conditions (forms_tests.tests.tests.FormsModelTestCase)
+    - test_empty_field_char (forms_tests.tests.tests.EmptyLabelTestCase)
+    - test_empty_field_char (forms_tests.tests.tests.Jinja2EmptyLabelTestCase)
+- guard_id: exp-16255-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-16255.patch
+  content_sha256: a8efe51731c5ab1cf7b2c23a688727f6fe981e3dc6d398e5e97ab53ec744d176
+  evaluator_mount_path: /authoritative/hidden/exp-16255.patch
+  selector: exp-16255.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_callable_sitemod_no_items (sitemaps_tests.test_http.HTTPSitemapTests)
+    pass_to_pass:
+    - A cached sitemap index can be rendered (#2713).
+    - A i18n sitemap index with limited languages can be rendered.
+    - A i18n sitemap index with x-default can be rendered.
+    - A i18n sitemap with alternate/hreflang links can be rendered.
+    - A simple i18n sitemap index can be rendered, without logging variable
+    - A simple sitemap can be rendered
+    - A simple sitemap can be rendered with a custom template
+    - A simple sitemap index can be rendered
+- guard_id: exp-16816-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-16816.patch
+  content_sha256: 11e28bf9ac552dfeb2eac104efdba67cc351708da4f592942ceb5258d24a3881
+  evaluator_mount_path: /authoritative/hidden/exp-16816.patch
+  selector: exp-16816.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_invalid_m2m_related_name (modeladmin.test_checks.ListDisplayTests.test_invalid_m2m_related_name)
+    - test_invalid_related_field (modeladmin.test_checks.ListDisplayTests.test_invalid_related_field)
+    pass_to_pass:
+    - The first item in list_display can be in list_editable as long as
+    - The first item in list_display can be the same as the first in
+    - The first item in list_display cannot be in list_editable if
+    - The first item in list_display cannot be the same as the first item
+    - list_display and list_editable can contain the same values
+    - list_display_links check is skipped if get_list_display() is overridden.
+    - list_display_links is checked for list/tuple/None even if
+    - test_None_is_valid_case (modeladmin.test_checks.ListDisplayLinksCheckTests.test_None_is_valid_case)
+- guard_id: exp-16820-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-16820.patch
+  content_sha256: 8af510354ecab233eeb041d80bc06c6368308144a477d84ce88bc2e1d356d35b
+  evaluator_mount_path: /authoritative/hidden/exp-16820.patch
+  selector: exp-16820.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_create_model_add_index (migrations.test_optimizer.OptimizerTests.test_create_model_add_index)
+    - test_create_model_index_together_rename_index (migrations.test_optimizer.OptimizerTests.test_create_model_index_together_rename_index)
+    - test_create_model_remove_index (migrations.test_optimizer.OptimizerTests.test_create_model_remove_index)
+    - test_create_model_remove_index_together_rename_index (migrations.test_optimizer.OptimizerTests.test_create_model_remove_index_together_rename_index)
+    - test_add_model_order_with_respect_to_index (migrations.test_autodetector.AutodetectorTests.test_add_model_order_with_respect_to_index)
+    - Test creation of new model with indexes already defined.
+    - '#22275 - A migration with circular FK dependency does not try'
+    pass_to_pass:
+    - '#22030 - Adding a field with a default should work.'
+    - '#22300 - Adding an FK in the same "spot" as a deleted CharField should'
+    - '#22435 - Adding a ManyToManyField should not prompt for a default.'
+    - '#22951 -- Uninstantiated classes with deconstruct are correctly returned'
+    - '#23100 - ForeignKeys correctly depend on other apps'' models.'
+    - '#23315 - The dependency resolver knows to put all CreateModel'
+    - '#23322 - The dependency resolver knows to explicitly resolve'
+    - '#23405 - Adding a NOT NULL and blank `CharField` or `TextField`'
+- guard_id: exp-16910-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/exp-16910.patch
+  content_sha256: 8db981b742e4958c696a162eb0158804bcd68de2190d38a981cde41611f3740e
+  evaluator_mount_path: /authoritative/hidden/exp-16910.patch
+  selector: exp-16910.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - test_inheritance_deferred2 (select_related_onetoone.tests.ReverseSelectRelatedTestCase.test_inheritance_deferred2)
+    - test_reverse_one_to_one_relations (defer_regress.tests.DeferRegressionTest.test_reverse_one_to_one_relations)
+    pass_to_pass:
+    - 'Ticket #13839: select_related() should NOT cache None'
+    - test_back_and_forward (select_related_onetoone.tests.ReverseSelectRelatedTestCase.test_back_and_forward)
+    - test_basic (defer_regress.tests.DeferRegressionTest.test_basic)
+    - test_basic (select_related_onetoone.tests.ReverseSelectRelatedTestCase.test_basic)
+    - test_common_model_different_mask (defer_regress.tests.DeferRegressionTest.test_common_model_different_mask)
+    - test_defer_annotate_select_related (defer_regress.tests.DeferRegressionTest.test_defer_annotate_select_related)
+    - test_defer_many_to_many_ignored (defer_regress.tests.DeferRegressionTest.test_defer_many_to_many_ignored)
+    - test_defer_reverse_many_to_many_ignored (defer_regress.tests.DeferRegressionTest.test_defer_reverse_many_to_many_ignored)
+- guard_id: rel-32450-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-32450.patch
+  content_sha256: 353cfab99fb12e25768fb0736939bf4bb9e39a261152cd5fb1b4335f0d457223
+  evaluator_mount_path: /authoritative/hidden/rel-32450.patch
+  selector: rel-32450.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/queries/test_q.py::QTests::test_combine_and_empty
+    - tests/queries/test_q.py::QTests::test_combine_or_empty
+    pass_to_pass:
+    - tests/queries/test_q.py::QTests::test_combine_and_both_empty
+    - tests/queries/test_q.py::QTests::test_combine_not_q_object
+    - tests/queries/test_q.py::QTests::test_combine_or_both_empty
+    - tests/queries/test_q.py::QTests::test_deconstruct
+    - tests/queries/test_q.py::QTests::test_deconstruct_and
+    - tests/queries/test_q.py::QTests::test_deconstruct_multiple_kwargs
+    - tests/queries/test_q.py::QTests::test_deconstruct_negated
+    - tests/queries/test_q.py::QTests::test_deconstruct_nested
+- guard_id: rel-25916-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-25916.patch
+  content_sha256: 31777cd8253225c701cdad0ef541a442b643c05978d87ae368acea81dbe203af
+  evaluator_mount_path: /authoritative/hidden/rel-25916.patch
+  selector: rel-25916.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_generic_sitemap_index
+    - tests/sitemaps_tests/test_http.py::DeprecatedTests::test_simple_sitemap_custom_index_warning
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_cached_sitemap_index
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_callable_sitemod_full
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_paged_sitemap
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_simple_sitemap_custom_lastmod_index
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_simple_sitemap_index
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_sitemap_get_latest_lastmod
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_sitemap_latest_lastmod_timezone
+    - tests/sitemaps_tests/test_http.py::HTTPSitemapTests::test_sitemap_not_callable
+    - tests/sitemaps_tests/test_https.py::HTTPSDetectionSitemapTests::test_sitemap_index_with_https_request
+    - tests/sitemaps_tests/test_https.py::HTTPSSitemapTests::test_secure_sitemap_index
+    pass_to_pass:
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_generic_sitemap
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_generic_sitemap_attributes
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_generic_sitemap_lastmod
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_get_protocol_default
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_get_protocol_default_warning
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_get_protocol_defined_in_constructor
+    - tests/sitemaps_tests/test_generic.py::GenericViewsSitemapTests::test_get_protocol_passed_as_argument
+    - tests/sitemaps_tests/test_http.py::DeprecatedTests::test_simple_sitemap_custom_index
+- guard_id: rel-32260-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-32260.patch
+  content_sha256: f5cb5386449c80d14f057969e3238c57347b255e93616d508728306dc1ae53a5
+  evaluator_mount_path: /authoritative/hidden/rel-32260.patch
+  selector: rel-32260.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 11
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests::test_good_class_based_handlers
+    - tests/generic_views/test_base.py::ViewTest::test_class_attributes
+    pass_to_pass:
+    - tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests::test_bad_class_based_handlers
+    - tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests::test_bad_function_based_handlers
+    - tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests::test_bad_handlers_invalid_path
+    - tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests::test_good_function_based_handlers
+    - tests/check_framework/test_urls.py::CheckURLSettingsTests::test_empty_string_no_errors
+    - tests/check_framework/test_urls.py::CheckURLSettingsTests::test_media_url_no_slash
+    - tests/check_framework/test_urls.py::CheckURLSettingsTests::test_slash_no_errors
+    - tests/check_framework/test_urls.py::CheckURLSettingsTests::test_static_url_double_slash_allowed
+- guard_id: rel-33461-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-33461.patch
+  content_sha256: 2f9bdae8df1f37b788aad682223a45bd7381e7e289cfe74a25fc54e62ccb4654
+  evaluator_mount_path: /authoritative/hidden/rel-33461.patch
+  selector: rel-33461.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 12
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/view_tests/tests/test_debug.py::DebugViewTests::test_safestring_in_exception
+    pass_to_pass:
+    - tests/view_tests/tests/test_debug.py::CallableSettingWrapperTests::test_repr
+    - tests/view_tests/tests/test_debug.py::CustomExceptionReporterFilterTests::test_cleansed_substitute_override
+    - tests/view_tests/tests/test_debug.py::CustomExceptionReporterFilterTests::test_hidden_settings_override
+    - tests/view_tests/tests/test_debug.py::CustomExceptionReporterFilterTests::test_setting_allows_custom_subclass
+    - tests/view_tests/tests/test_debug.py::DebugViewQueriesAllowedTests::test_handle_db_exception
+    - tests/view_tests/tests/test_debug.py::DebugViewTests::test_400
+    - tests/view_tests/tests/test_debug.py::DebugViewTests::test_400_bad_request
+    - tests/view_tests/tests/test_debug.py::DebugViewTests::test_403
+- guard_id: rel-33871-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-33871.patch
+  content_sha256: 285e065b1d56cc8277d1de5391615e79689e74a65a9b0d0b68cdcc0fe27f4a7a
+  evaluator_mount_path: /authoritative/hidden/rel-33871.patch
+  selector: rel-33871.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 13
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/forms_tests/tests/tests.py::ModelFormCallableModelDefault::test_callable_default_hidden_widget_value_not_overridden
+    pass_to_pass:
+    - tests/forms_tests/tests/tests.py::EmptyLabelTestCase::test_empty_field_char
+    - tests/forms_tests/tests/tests.py::EmptyLabelTestCase::test_empty_field_char_none
+    - tests/forms_tests/tests/tests.py::EmptyLabelTestCase::test_empty_field_integer
+    - tests/forms_tests/tests/tests.py::EmptyLabelTestCase::test_get_display_value_on_none
+    - tests/forms_tests/tests/tests.py::EmptyLabelTestCase::test_html_rendering_of_prepopulated_models
+    - tests/forms_tests/tests/tests.py::EmptyLabelTestCase::test_save_empty_label_forms
+    - tests/forms_tests/tests/tests.py::FormsModelTestCase::test_boundary_conditions
+    - tests/forms_tests/tests/tests.py::FormsModelTestCase::test_formfield_initial
+- guard_id: rel-34481-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-34481.patch
+  content_sha256: 863c4862f741ac3cf8091bbc5fcc171ae10fdf1e0358d56df4be5cf81e6039df
+  evaluator_mount_path: /authoritative/hidden/rel-34481.patch
+  selector: rel-34481.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 14
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/modeladmin/test_checks.py::ListDisplayTests::test_invalid_field_type
+    - tests/modeladmin/test_checks.py::ListDisplayTests::test_invalid_reverse_related_field
+    pass_to_pass:
+    - tests/modeladmin/test_checks.py::ActionsCheckTests::test_actions_not_unique
+    - tests/modeladmin/test_checks.py::ActionsCheckTests::test_actions_unique
+    - tests/modeladmin/test_checks.py::ActionsCheckTests::test_custom_permissions_require_matching_has_method
+    - tests/modeladmin/test_checks.py::AutocompleteFieldsTests::test_autocomplete_e036
+    - tests/modeladmin/test_checks.py::AutocompleteFieldsTests::test_autocomplete_e037
+    - tests/modeladmin/test_checks.py::AutocompleteFieldsTests::test_autocomplete_e039
+    - tests/modeladmin/test_checks.py::AutocompleteFieldsTests::test_autocomplete_e040
+    - tests/modeladmin/test_checks.py::AutocompleteFieldsTests::test_autocomplete_e38
+- guard_id: rel-34525-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-34525.patch
+  content_sha256: b8eb29f49677b61d8cc9f821ce295bb36aab01b50e71b11d4e0a0165add9c77a
+  evaluator_mount_path: /authoritative/hidden/rel-34525.patch
+  selector: rel-34525.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 15
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/migrations/test_autodetector.py::AutodetectorTests::test_add_model_order_with_respect_to_index
+    - tests/migrations/test_autodetector.py::AutodetectorTests::test_create_model_with_indexes
+    - tests/migrations/test_autodetector.py::AutodetectorTests::test_same_app_circular_fk_dependency_with_unique_together_and_indexes
+    - tests/migrations/test_optimizer.py::OptimizerTests::test_create_model_add_index
+    - tests/migrations/test_optimizer.py::OptimizerTests::test_create_model_index_together_rename_index
+    - tests/migrations/test_optimizer.py::OptimizerTests::test_create_model_remove_index
+    - tests/migrations/test_optimizer.py::OptimizerTests::test_create_model_remove_index_together_rename_index
+    pass_to_pass:
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_add_field_and_index_together
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_add_index_together
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_add_model_order_with_respect_to_index_together
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_alter_field_and_index_together
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_create_model_and_index_together
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_empty_index_together
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_index_together_no_changes
+    - tests/migrations/test_autodetector.py::AutodetectorIndexTogetherTests::test_index_together_ordering
+- guard_id: rel-34570-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/rel-34570.patch
+  content_sha256: daa30af155d6856d4a0a40d4617f3ea06dfc1dee07cfa290da8898faed60ed50
+  evaluator_mount_path: /authoritative/hidden/rel-34570.patch
+  selector: rel-34570.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 16
+  repository_test:
+    runner: swebench_django
+    fail_to_pass:
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_defer_many_to_many_ignored
+    pass_to_pass:
+    - tests/defer_regress/tests.py::DeferDeletionSignalsTests::test_delete_defered_model
+    - tests/defer_regress/tests.py::DeferDeletionSignalsTests::test_delete_defered_proxy_model
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_basic
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_common_model_different_mask
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_defer_annotate_select_related
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_defer_with_select_related
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_only_and_defer_usage_on_proxy_models
+    - tests/defer_regress/tests.py::DeferRegressionTest::test_only_with_select_related

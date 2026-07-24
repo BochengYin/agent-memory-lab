@@ -1,0 +1,376 @@
+diff --git a/tests/sitemaps_tests/templates/custom_sitemap_lastmod_index.xml b/tests/sitemaps_tests/templates/custom_sitemap_lastmod_index.xml
+new file mode 100644
+index 000000000000..dcf5e3258446
+--- /dev/null
++++ b/tests/sitemaps_tests/templates/custom_sitemap_lastmod_index.xml
+@@ -0,0 +1,14 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!-- This is a customised template -->
++<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
++{% spaceless %}
++{% for site in sitemaps %}
++    <sitemap>
++        <loc>{{ site.location }}</loc>
++        {% if site.last_mod %}
++        <lastmod>{{ site.last_mod|date:"c" }}</lastmod>
++        {% endif %}
++    </sitemap>
++{% endfor %}
++{% endspaceless %}
++</sitemapindex>
+diff --git a/tests/sitemaps_tests/test_generic.py b/tests/sitemaps_tests/test_generic.py
+index d7d49085654d..3c25f04d3a56 100644
+--- a/tests/sitemaps_tests/test_generic.py
++++ b/tests/sitemaps_tests/test_generic.py
+@@ -85,3 +85,12 @@ def test_get_protocol_default_warning(self):
+         )
+         with self.assertWarnsMessage(RemovedInDjango50Warning, msg):
+             sitemap.get_protocol()
++
++    def test_generic_sitemap_index(self):
++        TestModel.objects.update(lastmod=datetime(2013, 3, 13, 10, 0, 0))
++        response = self.client.get('/generic-lastmod/index.xml')
++        expected_content = """<?xml version="1.0" encoding="UTF-8"?>
++<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
++<sitemap><loc>http://example.com/simple/sitemap-generic.xml</loc><lastmod>2013-03-13T10:00:00</lastmod></sitemap>
++</sitemapindex>"""
++        self.assertXMLEqual(response.content.decode('utf-8'), expected_content)
+diff --git a/tests/sitemaps_tests/test_http.py b/tests/sitemaps_tests/test_http.py
+index af787ff41f97..5fea5ac3d34d 100644
+--- a/tests/sitemaps_tests/test_http.py
++++ b/tests/sitemaps_tests/test_http.py
+@@ -24,9 +24,9 @@ def test_simple_sitemap_index(self):
+         response = self.client.get('/simple/index.xml')
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>%s/simple/sitemap-simple.xml</loc></sitemap>
++<sitemap><loc>%s/simple/sitemap-simple.xml</loc><lastmod>%s</lastmod></sitemap>
+ </sitemapindex>
+-""" % self.base_url
++""" % (self.base_url, date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     def test_sitemap_not_callable(self):
+@@ -34,9 +34,9 @@ def test_sitemap_not_callable(self):
+         response = self.client.get('/simple-not-callable/index.xml')
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>%s/simple/sitemap-simple.xml</loc></sitemap>
++<sitemap><loc>%s/simple/sitemap-simple.xml</loc><lastmod>%s</lastmod></sitemap>
+ </sitemapindex>
+-""" % self.base_url
++""" % (self.base_url, date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     def test_paged_sitemap(self):
+@@ -44,24 +44,24 @@ def test_paged_sitemap(self):
+         response = self.client.get('/simple-paged/index.xml')
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>{0}/simple/sitemap-simple.xml</loc></sitemap><sitemap><loc>{0}/simple/sitemap-simple.xml?p=2</loc></sitemap>
++<sitemap><loc>{0}/simple/sitemap-simple.xml</loc><lastmod>{1}</lastmod></sitemap><sitemap><loc>{0}/simple/sitemap-simple.xml?p=2</loc><lastmod>{1}</lastmod></sitemap>
+ </sitemapindex>
+-""".format(self.base_url)
++""".format(self.base_url, date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     @override_settings(TEMPLATES=[{
+         'BACKEND': 'django.template.backends.django.DjangoTemplates',
+         'DIRS': [os.path.join(os.path.dirname(__file__), 'templates')],
+     }])
+-    def test_simple_sitemap_custom_index(self):
++    def test_simple_sitemap_custom_lastmod_index(self):
+         "A simple sitemap index can be rendered with a custom template"
+-        response = self.client.get('/simple/custom-index.xml')
++        response = self.client.get('/simple/custom-lastmod-index.xml')
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <!-- This is a customised template -->
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>%s/simple/sitemap-simple.xml</loc></sitemap>
++<sitemap><loc>%s/simple/sitemap-simple.xml</loc><lastmod>%s</lastmod></sitemap>
+ </sitemapindex>
+-""" % self.base_url
++""" % (self.base_url, date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     def test_simple_sitemap_section(self):
+@@ -176,7 +176,30 @@ def test_sitemaps_lastmod_descending(self):
+         response = self.client.get('/lastmod-sitemaps/descending.xml')
+         self.assertEqual(response.headers['Last-Modified'], 'Sat, 20 Apr 2013 05:00:00 GMT')
+ 
+-    @override_settings(USE_I18N=True)
++    def test_sitemap_get_latest_lastmod_none(self):
++        """
++        sitemapindex.lastmod is ommitted when Sitemap.lastmod is
++        callable and Sitemap.get_latest_lastmod is not implemented
++        """
++        response = self.client.get('/lastmod/get-latest-lastmod-none-sitemap.xml')
++        self.assertNotContains(response, '<lastmod>')
++
++    def test_sitemap_get_latest_lastmod(self):
++        """
++        sitemapindex.lastmod is included when Sitemap.lastmod is
++        attribute and Sitemap.get_latest_lastmod is implemented
++        """
++        response = self.client.get('/lastmod/get-latest-lastmod-sitemap.xml')
++        self.assertContains(response, '<lastmod>2013-03-13T10:00:00</lastmod>')
++
++    def test_sitemap_latest_lastmod_timezone(self):
++        """
++        lastmod datestamp shows timezones if Sitemap.get_latest_lastmod
++        returns an aware datetime.
++        """
++        response = self.client.get('/lastmod/latest-lastmod-timezone-sitemap.xml')
++        self.assertContains(response, '<lastmod>2013-03-13T10:00:00-05:00</lastmod>')
++
+     def test_localized_priority(self):
+         """The priority value should not be localized."""
+         with translation.override('fr'):
+@@ -240,9 +263,9 @@ def test_cached_sitemap_index(self):
+         response = self.client.get('/cached/index.xml')
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>%s/cached/sitemap-simple.xml</loc></sitemap>
++<sitemap><loc>%s/cached/sitemap-simple.xml</loc><lastmod>%s</lastmod></sitemap>
+ </sitemapindex>
+-""" % self.base_url
++""" % (self.base_url, date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     def test_x_robots_sitemap(self):
+@@ -356,7 +379,7 @@ def test_sitemap_without_entries(self):
+     def test_callable_sitemod_partial(self):
+         """
+         Not all items have `lastmod`. Therefore the `Last-Modified` header
+-        is not set by the detail sitemap view.
++        is not set by the detail or index sitemap view.
+         """
+         index_response = self.client.get('/callable-lastmod-partial/index.xml')
+         sitemap_response = self.client.get('/callable-lastmod-partial/sitemap.xml')
+@@ -378,16 +401,15 @@ def test_callable_sitemod_partial(self):
+     def test_callable_sitemod_full(self):
+         """
+         All items in the sitemap have `lastmod`. The `Last-Modified` header
+-        is set for the detail sitemap view. The index view does not (currently)
+-        set the `Last-Modified` header.
++        is set for the detail and index sitemap view.
+         """
+         index_response = self.client.get('/callable-lastmod-full/index.xml')
+         sitemap_response = self.client.get('/callable-lastmod-full/sitemap.xml')
+-        self.assertNotIn('Last-Modified', index_response)
++        self.assertEqual(index_response.headers['Last-Modified'], 'Thu, 13 Mar 2014 10:00:00 GMT')
+         self.assertEqual(sitemap_response.headers['Last-Modified'], 'Thu, 13 Mar 2014 10:00:00 GMT')
+         expected_content_index = """<?xml version="1.0" encoding="UTF-8"?>
+         <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-        <sitemap><loc>http://example.com/simple/sitemap-callable-lastmod.xml</loc></sitemap>
++        <sitemap><loc>http://example.com/simple/sitemap-callable-lastmod.xml</loc><lastmod>2014-03-13T10:00:00</lastmod></sitemap>
+         </sitemapindex>
+         """
+         expected_content_sitemap = """<?xml version="1.0" encoding="UTF-8"?>
+@@ -397,3 +419,31 @@ def test_callable_sitemod_full(self):
+         """
+         self.assertXMLEqual(index_response.content.decode(), expected_content_index)
+         self.assertXMLEqual(sitemap_response.content.decode(), expected_content_sitemap)
++
++
++# RemovedInDjango50Warning
++class DeprecatedTests(SitemapTestsBase):
++    @override_settings(TEMPLATES=[{
++        'BACKEND': 'django.template.backends.django.DjangoTemplates',
++        'DIRS': [os.path.join(os.path.dirname(__file__), 'templates')],
++    }])
++    def test_simple_sitemap_custom_index_warning(self):
++        msg = 'Calling `__str__` on SitemapIndexItem is deprecated, use the `location` attribute instead.'
++        with self.assertRaisesMessage(RemovedInDjango50Warning, msg):
++            self.client.get('/simple/custom-index.xml')
++
++    @ignore_warnings(category=RemovedInDjango50Warning)
++    @override_settings(TEMPLATES=[{
++        'BACKEND': 'django.template.backends.django.DjangoTemplates',
++        'DIRS': [os.path.join(os.path.dirname(__file__), 'templates')],
++    }])
++    def test_simple_sitemap_custom_index(self):
++        "A simple sitemap index can be rendered with a custom template"
++        response = self.client.get('/simple/custom-index.xml')
++        expected_content = """<?xml version="1.0" encoding="UTF-8"?>
++    <!-- This is a customised template -->
++    <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
++    <sitemap><loc>%s/simple/sitemap-simple.xml</loc></sitemap>
++    </sitemapindex>
++    """ % (self.base_url)
++        self.assertXMLEqual(response.content.decode(), expected_content)
+diff --git a/tests/sitemaps_tests/test_https.py b/tests/sitemaps_tests/test_https.py
+index 5c3f8894f881..1e8c28d6c39b 100644
+--- a/tests/sitemaps_tests/test_https.py
++++ b/tests/sitemaps_tests/test_https.py
+@@ -14,9 +14,9 @@ def test_secure_sitemap_index(self):
+         response = self.client.get('/secure/index.xml')
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>%s/secure/sitemap-simple.xml</loc></sitemap>
++<sitemap><loc>%s/secure/sitemap-simple.xml</loc><lastmod>%s</lastmod></sitemap>
+ </sitemapindex>
+-""" % self.base_url
++""" % (self.base_url, date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     def test_secure_sitemap_section(self):
+@@ -39,9 +39,9 @@ def test_sitemap_index_with_https_request(self):
+         response = self.client.get('/simple/index.xml', **self.extra)
+         expected_content = """<?xml version="1.0" encoding="UTF-8"?>
+ <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-<sitemap><loc>%s/simple/sitemap-simple.xml</loc></sitemap>
++<sitemap><loc>%s/simple/sitemap-simple.xml</loc><lastmod>%s</lastmod></sitemap>
+ </sitemapindex>
+-""" % self.base_url.replace('http://', 'https://')
++""" % (self.base_url.replace('http://', 'https://'), date.today())
+         self.assertXMLEqual(response.content.decode(), expected_content)
+ 
+     def test_sitemap_section_with_https_request(self):
+diff --git a/tests/sitemaps_tests/test_utils.py b/tests/sitemaps_tests/test_utils.py
+index 34f46c45b391..d230e1a358f6 100644
+--- a/tests/sitemaps_tests/test_utils.py
++++ b/tests/sitemaps_tests/test_utils.py
+@@ -12,6 +12,7 @@
+ 
+ class PingGoogleTests(SitemapTestsBase):
+ 
++    @override_settings(ROOT_URLCONF='sitemaps_tests.urls.sitemap_only')
+     @mock.patch('django.contrib.sitemaps.urlopen')
+     def test_something(self, urlopen):
+         ping_google()
+@@ -19,6 +20,7 @@ def test_something(self, urlopen):
+         full_url = 'https://www.google.com/webmasters/tools/ping?%s' % params
+         urlopen.assert_called_with(full_url)
+ 
++    @override_settings(ROOT_URLCONF='sitemaps_tests.urls.sitemap_only')
+     def test_get_sitemap_full_url_global(self):
+         self.assertEqual(_get_sitemap_full_url(None), 'https://example.com/sitemap-without-entries/sitemap.xml')
+ 
+diff --git a/tests/sitemaps_tests/urls/http.py b/tests/sitemaps_tests/urls/http.py
+index 936f346e41e8..f0c0cf68b9c0 100644
+--- a/tests/sitemaps_tests/urls/http.py
++++ b/tests/sitemaps_tests/urls/http.py
+@@ -14,13 +14,15 @@ class SimpleSitemap(Sitemap):
+     changefreq = "never"
+     priority = 0.5
+     location = '/location/'
+-    lastmod = datetime.now()
++    lastmod = date.today()
+ 
+     def items(self):
+         return [object()]
+ 
+ 
+ class SimplePagedSitemap(Sitemap):
++    lastmod = date.today()
++
+     def items(self):
+         return [object() for x in range(Sitemap.limit + 1)]
+ 
+@@ -110,6 +112,26 @@ def lastmod(self, obj):
+         return obj.lastmod
+ 
+ 
++class GetLatestLastmodNoneSiteMap(Sitemap):
++    changefreq = "never"
++    priority = 0.5
++    location = '/location/'
++
++    def items(self):
++        return [object()]
++
++    def lastmod(self, obj):
++        return datetime(2013, 3, 13, 10, 0, 0)
++
++    def get_latest_lastmod(self):
++        return None
++
++
++class GetLatestLastmodSiteMap(SimpleSitemap):
++    def get_latest_lastmod(self):
++        return datetime(2013, 3, 13, 10, 0, 0)
++
++
+ def testmodelview(request, id):
+     return HttpResponse()
+ 
+@@ -180,6 +202,18 @@ def testmodelview(request, id):
+     'generic': GenericSitemap({'queryset': TestModel.objects.order_by('pk').all()}),
+ }
+ 
++get_latest_lastmod_none_sitemaps = {
++    'get-latest-lastmod-none': GetLatestLastmodNoneSiteMap,
++}
++
++get_latest_lastmod_sitemaps = {
++    'get-latest-lastmod': GetLatestLastmodSiteMap,
++}
++
++latest_lastmod_timezone_sitemaps = {
++    'latest-lastmod-timezone': TimezoneSiteMap,
++}
++
+ generic_sitemaps_lastmod = {
+     'generic': GenericSitemap({
+         'queryset': TestModel.objects.order_by('pk').all(),
+@@ -202,6 +236,10 @@ def testmodelview(request, id):
+     path(
+         'simple/custom-index.xml', views.index,
+         {'sitemaps': simple_sitemaps, 'template_name': 'custom_sitemap_index.xml'}),
++    path(
++        'simple/custom-lastmod-index.xml', views.index,
++        {'sitemaps': simple_sitemaps, 'template_name': 'custom_sitemap_lastmod_index.xml'},
++    ),
+     path(
+         'simple/sitemap-<section>.xml', views.sitemap,
+         {'sitemaps': simple_sitemaps},
+@@ -266,6 +304,21 @@ def testmodelview(request, id):
+         'lastmod-sitemaps/descending.xml', views.sitemap,
+         {'sitemaps': sitemaps_lastmod_descending},
+         name='django.contrib.sitemaps.views.sitemap'),
++    path(
++        'lastmod/get-latest-lastmod-none-sitemap.xml', views.index,
++        {'sitemaps': get_latest_lastmod_none_sitemaps},
++        name='django.contrib.sitemaps.views.index',
++    ),
++    path(
++        'lastmod/get-latest-lastmod-sitemap.xml', views.index,
++        {'sitemaps': get_latest_lastmod_sitemaps},
++        name='django.contrib.sitemaps.views.index',
++    ),
++    path(
++        'lastmod/latest-lastmod-timezone-sitemap.xml', views.index,
++        {'sitemaps': latest_lastmod_timezone_sitemaps},
++        name='django.contrib.sitemaps.views.index',
++    ),
+     path(
+         'generic/sitemap.xml', views.sitemap,
+         {'sitemaps': generic_sitemaps},
+@@ -287,6 +340,11 @@ def testmodelview(request, id):
+     path('callable-lastmod-partial/sitemap.xml', views.sitemap, {'sitemaps': callable_lastmod_partial_sitemap}),
+     path('callable-lastmod-full/index.xml', views.index, {'sitemaps': callable_lastmod_full_sitemap}),
+     path('callable-lastmod-full/sitemap.xml', views.sitemap, {'sitemaps': callable_lastmod_full_sitemap}),
++    path(
++        'generic-lastmod/index.xml', views.index,
++        {'sitemaps': generic_sitemaps_lastmod},
++        name='django.contrib.sitemaps.views.index',
++    ),
+ ]
+ 
+ urlpatterns += i18n_patterns(
+diff --git a/tests/sitemaps_tests/urls/sitemap_only.py b/tests/sitemaps_tests/urls/sitemap_only.py
+new file mode 100644
+index 000000000000..3831fe4787f9
+--- /dev/null
++++ b/tests/sitemaps_tests/urls/sitemap_only.py
+@@ -0,0 +1,9 @@
++from django.contrib.sitemaps import views
++from django.urls import path
++
++urlpatterns = [
++    path(
++        'sitemap-without-entries/sitemap.xml', views.sitemap,
++        {'sitemaps': {}}, name='django.contrib.sitemaps.views.sitemap',
++    ),
++]

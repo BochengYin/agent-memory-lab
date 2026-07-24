@@ -11,6 +11,7 @@ from agent_memory_lab.models.benchmark import (
     ExpectedEvaluationPhase,
     FlakyPolicy,
     GuardVisibility,
+    TaskRepositorySource,
 )
 from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 from agent_memory_lab.models.outcomes import IncidentActor
@@ -308,6 +309,7 @@ class EvaluationPhaseRequest:
     policy_resolution_id: str
     policies: ResolvedPolicies
     candidate_python_path: PurePosixPath = PurePosixPath(".")
+    repository_source: TaskRepositorySource | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy_resolution_id, str) or not self.policy_resolution_id:
@@ -334,6 +336,11 @@ class EvaluationPhaseRequest:
         plan_guard_ids = {invocation.guard_id for invocation in self.invocation_plan.invocations}
         if guard_ids != plan_guard_ids:
             raise ValueError("invocation plan must cover exactly the authoritative guards")
+        if (
+            any(guard.repository_test is not None for guard in self.authoritative_guards)
+            and self.repository_source is None
+        ):
+            raise ValueError("repository-test evaluation requires a task repository source")
 
     @property
     def phase_deadline_policy(self) -> PhaseDeadlinePolicy:
