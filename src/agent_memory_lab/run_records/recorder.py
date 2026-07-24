@@ -15,6 +15,10 @@ from math import isclose
 from pathlib import Path
 
 from agent_memory_lab.models.audit import MemoryAuditBoundaryEvidence, MemoryAuditVerdict
+from agent_memory_lab.models.candidate_evidence import (
+    AttemptCandidateEvidence,
+    CandidateEvidenceRetentionClass,
+)
 from agent_memory_lab.models.evaluation import (
     EvaluationExecutionResult,
     EvaluationPhase,
@@ -70,6 +74,7 @@ from agent_memory_lab.models.run_records import (
     RunRecordEnvelope,
     RunRecordPayload,
 )
+from agent_memory_lab.run_records.candidate_evidence import CandidateEvidenceStore
 from agent_memory_lab.run_records.encoding import encode_run_record_envelope
 from agent_memory_lab.run_records.secret_filtering import (
     ExactValueRunRecordSecretFilter,
@@ -129,6 +134,7 @@ class CodingTaskPositionJournal:
         self._memory_setup_record: AppliedMemorySetupRecord | None = None
         self._evaluation_results: list[EvaluationExecutionResult] = []
         self._attempt_records: list[AttemptRecord] = []
+        self._candidate_evidence_by_attempt: dict[int, AttemptCandidateEvidence] = {}
         self._partial_attempt_record: PartialAttemptRecord | None = None
         self._agent_phase_close_partial_record: AgentPhaseClosePartialRecord | None = None
         self._attempt_grant_ids: set[str] = set()
@@ -255,6 +261,18 @@ class CodingTaskPositionJournal:
             )
         if attempt.task_position != self.task_position:
             raise PositionJournalStateError("AttemptRecord position does not match journal")
+        sealed_candidate_evidence = self._candidate_evidence_by_attempt.get(attempt.attempt_number)
+        if attempt.candidate_evidence is not None and sealed_candidate_evidence is None:
+            raise PositionJournalStateError(
+                "AttemptRecord candidate evidence was not sealed independently"
+            )
+        if (
+            sealed_candidate_evidence is not None
+            and attempt.candidate_evidence != sealed_candidate_evidence
+        ):
+            raise PositionJournalStateError(
+                "AttemptRecord must reference its sealed candidate evidence"
+            )
         self._recorder._validate_attempt_policy(attempt)
         expected_number = len(self._attempt_records) + 1
         if attempt.attempt_number != expected_number:
@@ -314,6 +332,18 @@ class CodingTaskPositionJournal:
             )
         if attempt.task_position != self.task_position:
             raise PositionJournalStateError("PartialAttemptRecord position does not match journal")
+        sealed_candidate_evidence = self._candidate_evidence_by_attempt.get(attempt.attempt_number)
+        if attempt.candidate_evidence is not None and sealed_candidate_evidence is None:
+            raise PositionJournalStateError(
+                "PartialAttemptRecord candidate evidence was not sealed independently"
+            )
+        if (
+            sealed_candidate_evidence is not None
+            and attempt.candidate_evidence != sealed_candidate_evidence
+        ):
+            raise PositionJournalStateError(
+                "PartialAttemptRecord must reference its sealed candidate evidence"
+            )
         self._recorder._validate_attempt_policy(attempt)
         expected_number = len(self._attempt_records) + 1
         if attempt.attempt_number != expected_number:
@@ -354,6 +384,29 @@ class CodingTaskPositionJournal:
         self._attempt_grant_ids.add(attempt.phase_evidence.grant_id)
         if gateway is not None:
             self._gateway_identity_id = gateway.gateway_identity_id
+
+    def record_candidate_evidence(self, evidence: AttemptCandidateEvidence) -> None:
+        """Append a sealed snapshot reference before invoking the private evaluator."""
+
+        self._ensure_open()
+        if self._terminal_recorded:
+            raise PositionJournalStateError("candidate evidence cannot follow a terminal record")
+        self._ensure_accepts_new_work("candidate evidence")
+        if len(self._evaluation_results) != 2:
+            raise PositionJournalStateError(
+                "candidate evidence requires PreSetupEvaluation and TaskEntryEvaluation"
+            )
+        if evidence.task_position != self.task_position:
+            raise PositionJournalStateError("candidate evidence position does not match journal")
+        expected_number = len(self._attempt_records) + 1
+        if evidence.attempt_number != expected_number:
+            raise PositionJournalStateError(
+                f"next candidate evidence Attempt number must be {expected_number}"
+            )
+        if evidence.attempt_number in self._candidate_evidence_by_attempt:
+            raise PositionJournalStateError("candidate evidence is already sealed for this Attempt")
+        self._recorder._append(evidence, task_position=self.task_position)
+        self._candidate_evidence_by_attempt[evidence.attempt_number] = evidence
 
     def record_agent_phase_close_partial(
         self,
@@ -832,6 +885,9 @@ class RunRecorder:
         clock: Callable[[], datetime] | None = None,
         record_id_factory: Callable[[], str] | None = None,
         secret_filter: RunRecordSecretFilter | None = None,
+        candidate_evidence_retention: CandidateEvidenceRetentionClass = (
+            CandidateEvidenceRetentionClass.DIAGNOSTIC_90_DAYS
+        ),
     ) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
@@ -852,6 +908,12 @@ class RunRecorder:
         self._secret_filter = (
             secret_filter if secret_filter is not None else ExactValueRunRecordSecretFilter(())
         )
+        if type(candidate_evidence_retention) is not CandidateEvidenceRetentionClass:
+            raise TypeError(
+                "candidate_evidence_retention must be a CandidateEvidenceRetentionClass"
+            )
+        self._candidate_evidence_retention = candidate_evidence_retention
+        self._candidate_evidence_store: CandidateEvidenceStore | None = None
         self._lock = threading.Lock()
         self._envelopes: list[RunRecordEnvelope] = []
         self._journals: dict[int, CodingTaskPositionJournal] = {}
@@ -874,6 +936,38 @@ class RunRecorder:
     @property
     def envelopes(self) -> tuple[RunRecordEnvelope, ...]:
         return tuple(self._envelopes)
+
+    def seal_candidate_evidence(
+        self,
+        *,
+        task_position: int,
+        attempt_number: int,
+        attempt_id: str,
+        baseline_revision: str,
+        task_entry_snapshot: Path,
+        previous_snapshot: Path,
+        evaluator_snapshot: Path,
+    ) -> AttemptCandidateEvidence:
+        """Seal private candidate artifacts before mutable run resources are cleaned."""
+
+        if self._persistence_failed:
+            raise RunRecorderError("recorder persistence failed before candidate evidence capture")
+        if self._candidate_evidence_store is None:
+            self._candidate_evidence_store = CandidateEvidenceStore(
+                self.root,
+                secret_filter=self._secret_filter,
+                retention_class=self._candidate_evidence_retention,
+                clock=self._clock,
+            )
+        return self._candidate_evidence_store.seal_attempt(
+            task_position=task_position,
+            attempt_number=attempt_number,
+            attempt_id=attempt_id,
+            baseline_revision=baseline_revision,
+            task_entry_snapshot=task_entry_snapshot,
+            previous_snapshot=previous_snapshot,
+            evaluator_snapshot=evaluator_snapshot,
+        )
 
     @property
     def reached_positions(self) -> tuple[int, ...]:
@@ -944,9 +1038,7 @@ class RunRecorder:
         if self._emergency_environment_cleanup is not None:
             raise RunRecorderError("emergency environment cleanup is already recorded")
         if self._memory_audit_verdict is not None:
-            raise PositionJournalStateError(
-                "emergency environment cleanup must precede audit"
-            )
+            raise PositionJournalStateError("emergency environment cleanup must precede audit")
         if evidence.batch_continuation_safe and self.reached_positions:
             raise PositionJournalStateError(
                 "batch continuation cannot be safe after a reached-position failure"

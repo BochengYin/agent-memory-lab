@@ -188,6 +188,23 @@ state. It keeps visible and hidden test partitions separate and records tests th
 unobserved rather than passed.
 _Avoid_: Agent-reported pytest output, feedback, final test result
 
+**AttemptCandidateEvidence**:
+Recorder-owned, Agent-inaccessible evidence sealed for one frozen Attempt snapshot before private
+evaluation and mutable runtime cleanup. It binds the task-entry source snapshot, the Attempt delta from the preceding evaluated
+state, the cumulative task delta, their artifact SHA-256/size/changed paths, the repository source
+revision, and the exact evaluator product-source tree hash. Deterministic `.git` control data is
+the only excluded path. Formal evidence is retained indefinitely; diagnostic evidence has a
+90-day minimum retention gate and cannot be pruned without a separately encrypted archive.
+_Avoid_: Agent patch, public diff, Git working tree, cleanup log
+
+**CandidateEvidenceReplay**:
+An offline reconstruction that first verifies the run summary commitment and exact
+`records.jsonl` source seal, then verifies every referenced candidate artifact (including the
+preceding Attempt), rebuilds the evaluator product-source tree, and confirms its tree hash. The
+recorded private test observations and correctness verdict, when evaluation completed, are
+authenticated by the same records commitment; replay does not silently re-run hidden tests.
+_Avoid_: Re-running an Agent, trusting an unsealed patch, public hidden-test report
+
 **AuthoritativeGuardAsset**:
 A hash-pinned, harness-owned visible or hidden test asset used for correctness or regression
 evidence. Evaluation combines it with candidate product source; a writable candidate copy is never

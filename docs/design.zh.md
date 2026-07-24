@@ -811,6 +811,10 @@ RepositoryScenario policy 决定，并记录在 manifest。
 和 credentials。BenchmarkSuite 只展开 runs 与聚合分数，不允许成为跨 scenario 的隐式
 memory carrier。运行 scenario subset 时，报告必须标记为 subset，不能冒充完整 suite score。
 
+这里的“销毁 workspace”只销毁可变执行面，不销毁已经转移到 recorder-owned evidence surface 的
+不可变证据。每个有效 Attempt 的 evaluator snapshot 在 cleanup 前必须先完成 candidate evidence
+seal；seal 失败属于 infrastructure abort，不能先清理再假装证据完整。
+
 ### `src/agent_memory_lab/memory/`
 
 - **上游**：execute_run 在每个 CodingTask 开始时调用；execute_experiment 在所有 runs 封存后
@@ -904,6 +908,11 @@ RepositoryScenario references。
 evaluator submission、计算 patch、protected-file guard 和 checkpoint。Evaluator 使用
 私有副本，不能把 hidden tests 注入 canonical workspace。
 
+WorkspaceManager 只拥有可变 candidate 与只读 evaluator submission；它不长期保存 candidate
+evidence。RunRecorder 在 evaluator submission 已冻结后、调用私有 evaluator 与 runtime cleanup 之前读取
+完全相同的 product-source surface。证据明确排除 deterministic `.git` control data，但不能排除任何 evaluator
+可见的 product-source path。
+
 每次 fresh/reset materialization 还由 WorkspaceManager 创建一个 deterministic isolated Git
 baseline：使用固定 harness identity/time、空 template、禁用 system/global Git config，不读取宿主 Git
 身份或 hooks。continue 必须继承一个仍为 real directory 的 `.git`；它在题间缺失或变形属于
@@ -993,6 +1002,8 @@ model base URL 不能被当作 OAuth endpoint 已受控的证据。OAuth forward
   MemoryStateObserver 和 UsageLedger。
 - **负责**：原子记录 transcripts、normalized events、workspace patches、private results、
   CodingTaskPositionJournal/PositionReached/PositionSealed、task-entry/Attempt evaluation snapshots、
+  每个有效 Attempt 的 task-entry source snapshot、attempt delta、task cumulative patch 与 evaluator
+  product-source tree hash、
   first_green_attempt/CodingTaskOutcome、
   TerminalCodingTaskFailureEvent sequence、raw BenchmarkRunOutcome/BenchmarkRunDisposition/RunAbort/
   BenchmarkRunIncident、guard divergence、
@@ -1004,6 +1015,61 @@ model base URL 不能被当作 OAuth endpoint 已受控的证据。OAuth forward
 
 RunRecorder 由 harness 拥有，绝不挂载到 agent container。Agent 只产生 stdout/stderr
 和 candidate code；harness 捕获后写入 records。
+
+#### Candidate evidence seal 与 replay
+
+每个已冻结 evaluator submission 的 Attempt 在私有 evaluator 调用和 runtime cleanup 前封存三份
+recorder-owned artifact：
+
+- `task-entry.snapshot.json.gz`：当前 CodingTask 进入 Agent phase 前的完整 product-source baseline；
+- `attempt-delta.patch.json.gz`：前一个有效 Attempt snapshot（Attempt 1 使用 task-entry）到本次
+  evaluator snapshot 的差异；
+- `task-cumulative.patch.json.gz`：task-entry 到本次 evaluator snapshot 的完整累计差异。
+
+artifact 使用确定性、版本化、gzip-compressed JSON 编码，支持 text/binary/add/modify/delete/mode 与
+目录变化。每个 artifact 以 `O_NOFOLLOW | O_EXCL` 建立、fsync、mode `0o400`；目录由 recorder 拥有、
+mode `0o700`，sealed Attempt 目录关闭为 `0o500`。它们位于
+`records/private-candidate-evidence/position-N/attempt-M/`，该 root 与 `records.jsonl` 一样绝不挂载给
+Agent。
+
+capture 先稳定读取每个 candidate file（lstat/open/fstat inode 与时间/大小复核），拒绝 symlink 和
+special file，并对路径和原始 bytes 运行已注册 exact-secret filter；任一命中或检查失败都在写 patch
+前 fail closed。这个保证覆盖 runtime 已注册 secret 的原始精确 bytes；它不声称能识别 Agent 主动
+变换、分片或加密后的派生编码。
+
+为避免 long-v1 对大仓库在每个 Attempt 重复做全量 sliding scan，recorder 保留上一份已扫描的只读
+tree：byte-identical file 复用先前 scan verdict 与同一 immutable bytes object，只对 added/modified
+content 运行完整新 scan；每个 file verdict 同时绑定 append-only secret-registry generation，rotation
+后未改文件只补扫新增 generation 的 keyed fingerprint batch。整个 artifact seal 持有 registry lease，
+注册不能在 scan 与 artifact fsync 之间插入。首个 task-entry baseline 仍完整扫描。相邻 tree diff 与
+artifact hash 仍覆盖全部 paths，缓存不能跳过任何发生字节变化的文件或新注册 secret。
+每份 Attempt freeze + secret scan + artifact fsync 另受 120 秒 host wall-clock safety ceiling 约束；
+超时是 infrastructure abort，不能跳过 evidence 后继续 evaluator。standalone record append 位于异步
+signal ceiling 外，继续使用 RunRecorder 不可撕裂的原子 append/fsync boundary。这个 ceiling
+不是 Agent budget，也不改变 canonical AttemptPolicy；planner 的 maximum-duration estimate 必须把它
+计入每个允许的 Attempt，不能低报正式 manifest 的最坏持续时间。
+
+独立的 append-only `AttemptCandidateEvidence` record 先保存 schema version、task/Attempt identity、repository source
+revision、唯一排除项 `.git`、retention class，以及每个 artifact 的相对路径、SHA-256、byte count、
+base/result tree SHA-256 和 sorted changed paths；完成 evaluation 后，`AttemptRecord` 或
+`PartialAttemptRecord` 必须引用同一 evidence。这样 evaluator exception 也不会让 artifact 变成无记录的
+孤儿。公开 summary/report 不投影这些路径或 private test
+details，只继续输出聚合 counts/rates；完整 test observations 与 correctness verdict 留在 sealed
+private records。
+
+`memorylab replay-attempt` 必须先验证 run summary 对 exact `records.jsonl` bytes 的 source seal、末尾
+summary commitment 与 semantic hash，再按记录中的 size/SHA-256 读取 task-entry、本次两个 patch 和
+前一 Attempt cumulative patch。它从 task-entry 分别重建 cumulative chain 与相邻 Attempt chain，二者
+都必须得到记录的 evaluator tree SHA-256，随后才写出只读 replay tree。当时的 private test
+observations 与 correctness verdict（若 evaluation 已完成）由同一 records commitment 认证；v1 replay 默认不重新启动
+evaluator，因此“已认证的当时 verdict”与“在新 runtime 重新执行 hidden tests”必须明确区分。
+
+正式 BenchmarkRun 的 candidate evidence retention 是 `formal_indefinite`，无 expiry。普通 diagnostic
+记录 `diagnostic_90_days` 与 exact UTC expiry，但 90 天只是最早可处理时间，不是自动删除时间；当前
+没有 prune command，所以证据继续保留。未来若加入 pruning，必须先产生独立加密 archive 与可重放
+receipt，验证后才允许移除在线 artifact；不能因 TTL 到期直接删除。历史 D79 等在此 contract 上线前
+已经清理的 candidate snapshot 无法事后恢复代码级根因，replay 必须明确报告其 predates retained
+candidate evidence，而不能猜测。
 
 `records.jsonl` 必须以 `O_NOFOLLOW | O_APPEND` 打开并持有该 descriptor；初始化与每次 append
 前后都复核它仍是同一个 regular inode，且 mode/owner 未变化；初始 mode 不得包含 `0o077`。

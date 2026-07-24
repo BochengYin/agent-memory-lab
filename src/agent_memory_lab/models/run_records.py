@@ -20,6 +20,7 @@ from agent_memory_lab.models.audit import (
     MemoryAuditBoundaryEvidence,
     MemoryAuditVerdict,
 )
+from agent_memory_lab.models.candidate_evidence import AttemptCandidateEvidence
 from agent_memory_lab.models.evaluation import (
     EvaluationExecutionResult,
     EvaluationPhase,
@@ -32,9 +33,6 @@ from agent_memory_lab.models.execution import (
     FinalizationEvidence,
 )
 from agent_memory_lab.models.feedback import PublicFeedback
-from agent_memory_lab.models.run_record_canonical import (
-    is_canonical_persisted_record_graph,
-)
 from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
@@ -54,6 +52,9 @@ from agent_memory_lab.models.outcomes import (
 )
 from agent_memory_lab.models.policies import ResolvedPolicies
 from agent_memory_lab.models.regressions import ScenarioRegressionLedger
+from agent_memory_lab.models.run_record_canonical import (
+    is_canonical_persisted_record_graph,
+)
 
 
 @dataclass(frozen=True)
@@ -340,6 +341,7 @@ class AttemptRecord:
     agent_result: AgentPhaseResult
     evaluation: EvaluationExecutionResult
     published_feedback: PublicFeedback | None
+    candidate_evidence: AttemptCandidateEvidence | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -373,6 +375,13 @@ class AttemptRecord:
             and type(self.published_feedback) is not PublicFeedback
         ):
             raise ValueError("published_feedback must be PublicFeedback or None")
+        if self.candidate_evidence is not None and (
+            type(self.candidate_evidence) is not AttemptCandidateEvidence
+            or self.candidate_evidence.task_position != self.task_position
+            or self.candidate_evidence.attempt_number != self.attempt_number
+            or self.candidate_evidence.attempt_id != self.attempt_id
+        ):
+            raise ValueError("candidate evidence identity does not match AttemptRecord")
         if self.phase_evidence.attempt_id != self.attempt_id:
             raise ValueError("Agent phase evidence attempt id does not match AttemptRecord")
         if self.agent_result.attempt_id != self.attempt_id:
@@ -421,6 +430,7 @@ class PartialAttemptRecord:
     phase_evidence: AgentPhaseEvidence
     agent_result: AgentPhaseResult
     guard_asset_divergence: GuardAssetDivergenceEvidence
+    candidate_evidence: AttemptCandidateEvidence | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -449,6 +459,13 @@ class PartialAttemptRecord:
             raise ValueError("agent_result must be AgentPhaseResult")
         if type(self.guard_asset_divergence) is not GuardAssetDivergenceEvidence:
             raise ValueError("guard_asset_divergence must be GuardAssetDivergenceEvidence")
+        if self.candidate_evidence is not None and (
+            type(self.candidate_evidence) is not AttemptCandidateEvidence
+            or self.candidate_evidence.task_position != self.task_position
+            or self.candidate_evidence.attempt_number != self.attempt_number
+            or self.candidate_evidence.attempt_id != self.attempt_id
+        ):
+            raise ValueError("candidate evidence identity does not match partial Attempt")
         if self.phase_evidence.attempt_id != self.attempt_id:
             raise ValueError("Agent phase evidence attempt id does not match partial Attempt")
         if self.agent_result.attempt_id != self.attempt_id:
@@ -502,6 +519,7 @@ RunRecordPayload: TypeAlias = (
     | AppliedMemorySetupRecord
     | EvaluationExecutionResult
     | AgentPhaseResult
+    | AttemptCandidateEvidence
     | AttemptRecord
     | PartialAttemptRecord
     | FinalizationEvidence

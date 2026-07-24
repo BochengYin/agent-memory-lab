@@ -837,6 +837,20 @@ def test_failed_attempt_publishes_feedback_and_continues_the_same_session(
         for attempt in attempts
     )
     assert [attempt.evaluation.snapshot.attempt_number for attempt in attempts] == [1, 2]
+    assert all(attempt.candidate_evidence is not None for attempt in attempts)
+    candidate_evidence = tuple(
+        attempt.candidate_evidence for attempt in attempts if attempt.candidate_evidence is not None
+    )
+    assert len(candidate_evidence) == 2
+    assert [evidence.attempt_number for evidence in candidate_evidence] == [1, 2]
+    assert all(
+        (recorder.root / evidence.task_cumulative.relative_path).is_file()
+        for evidence in candidate_evidence
+    )
+    assert all(
+        evidence.evaluator_snapshot_tree_sha256 == evidence.task_cumulative.result_tree_sha256
+        for evidence in candidate_evidence
+    )
     assert all(
         {observation.visibility for observation in attempt.evaluation.snapshot.observations}
         == {GuardVisibility.VISIBLE, GuardVisibility.HIDDEN}
@@ -1989,6 +2003,7 @@ def test_attempt_guard_divergence_is_a_scored_protocol_failure(tmp_path: Path) -
     assert len(partial_attempts) == 1
     assert partial_attempts[0].agent_result.agent_session_id == "continuing-session"
     assert partial_attempts[0].phase_evidence.evidence_segment_sealed is True
+    assert partial_attempts[0].candidate_evidence is not None
     assert (
         partial_attempts[0].guard_asset_divergence.origin
         is GuardAssetDivergenceOrigin.PROTECTED_VISIBLE_SURFACE

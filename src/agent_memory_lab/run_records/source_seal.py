@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, get_args
@@ -35,6 +35,7 @@ class VerifiedRunRecordSource:
     """The terminal semantic commitment from one safely verified records source."""
 
     summary_commitment: BenchmarkRunSummaryCommitment
+    encoded_records: bytes = field(default=b"", repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,11 @@ def verify_run_record_source(
         raise RunRecordSourceVerificationError(
             "records.jsonl SHA-256 does not match the summary source seal"
         )
-    return _verify_terminal_summary_commitment(parsed)
+    verified = _verify_terminal_summary_commitment(parsed)
+    return VerifiedRunRecordSource(
+        summary_commitment=verified.summary_commitment,
+        encoded_records=encoded,
+    )
 
 
 def _read_stable_regular_file(path: Path, expected_byte_count: int) -> bytes:

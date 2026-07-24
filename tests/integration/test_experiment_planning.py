@@ -157,7 +157,7 @@ def test_plan_experiment_expands_schedule_and_estimates_all_phase_ceilings(
     assert planned.resolved_run_count == 6
     assert len(planned.schedule.blocks) == 2
     assert planned.estimated_max_duration_seconds == 6 * 4 * (
-        600 + 2 * 1600 + 10 * (7200 + 120 + 1600) + 120 + 120 + 60
+        600 + 2 * 1600 + 10 * (7200 + 120 + 120 + 1600) + 120 + 120 + 60
     )
     assert tuple(run.planned_ordinal for run in planned.schedule.runs) == tuple(range(1, 7))
 

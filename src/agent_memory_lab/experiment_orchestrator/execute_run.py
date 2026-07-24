@@ -32,6 +32,7 @@ from agent_memory_lab.feedback.sanitized_failure_feedback import (
 from agent_memory_lab.interfaces.execution_environment import ExecutionEnvironment
 from agent_memory_lab.interfaces.memory_mechanism import MemoryMechanism
 from agent_memory_lab.models.benchmark import RepositoryScenario
+from agent_memory_lab.models.candidate_evidence import CandidateEvidenceRetentionClass
 from agent_memory_lab.models.execution import (
     AuthoritativeHookDescriptor,
     CodingTaskHookAuthorization,
@@ -293,6 +294,7 @@ def execute_run(
         run_root / "records",
         clock=recorder_clock,
         secret_filter=run_record_secret_filter,
+        candidate_evidence_retention=(CandidateEvidenceRetentionClass.FORMAL_INDEFINITE),
     )
     cleanup_registry = _EnvironmentCleanupRegistry(
         resolved_timeout_seconds=(

@@ -95,6 +95,10 @@ from agent_memory_lab.models.benchmark import (
     MaterializedCodingTask,
     RepositoryScenario,
 )
+from agent_memory_lab.models.candidate_evidence import (
+    CANDIDATE_EVIDENCE_SEAL_TIMEOUT_SECONDS,
+    AttemptCandidateEvidence,
+)
 from agent_memory_lab.models.evaluation import (
     EvaluationExecutionResult,
     EvaluationPhase,
@@ -174,6 +178,7 @@ from agent_memory_lab.models.run_records import (
     PolicyResolutionRecord,
 )
 from agent_memory_lab.models.tool_mediator import CodingTaskToolAuthorization
+from agent_memory_lab.run_records.candidate_evidence import CandidateEvidenceError
 from agent_memory_lab.run_records.recorder import (
     CodingTaskPositionJournal,
     PositionJournalStateError,
@@ -1353,15 +1358,44 @@ def _execute_coding_task(
                 task_environment=task_environment,
             )
 
+        attempt_snapshot_path = request.work_root / f"snapshots/attempt-{attempt_number}"
+        candidate_evidence: AttemptCandidateEvidence | None = None
         try:
-            attempt = _evaluate_snapshot(
+            require_host_deadline_interrupt_support(phase_label="candidate evidence seal")
+            seal_clock = time.monotonic
+            with interrupt_at_host_deadline(
+                deadline_monotonic=(seal_clock() + CANDIDATE_EVIDENCE_SEAL_TIMEOUT_SECONDS),
+                monotonic_clock=seal_clock,
+                phase_label="candidate evidence seal",
+            ):
+                frozen_attempt_snapshot = workspace_manager.freeze_evaluation_snapshot(
+                    destination=attempt_snapshot_path,
+                )
+                candidate_evidence = request.recorder.seal_candidate_evidence(
+                    task_position=materialized.coding_task.position,
+                    attempt_number=attempt_number,
+                    attempt_id=attempt_id,
+                    baseline_revision=(
+                        materialized.coding_task.repository_source.revision
+                        if materialized.coding_task.repository_source is not None
+                        else request.scenario.source_revision
+                    ),
+                    task_entry_snapshot=request.work_root / "snapshots/task-entry",
+                    previous_snapshot=(
+                        request.work_root / "snapshots/task-entry"
+                        if attempt_number == 1
+                        else request.work_root / f"snapshots/attempt-{attempt_number - 1}"
+                    ),
+                    evaluator_snapshot=frozen_attempt_snapshot,
+                )
+            position.record_candidate_evidence(candidate_evidence)
+            attempt = _evaluate_frozen_snapshot(
                 request,
                 materialized,
                 position,
-                workspace_manager=workspace_manager,
                 phase=EvaluationPhase.ATTEMPT,
                 attempt_number=attempt_number,
-                destination=request.work_root / f"snapshots/attempt-{attempt_number}",
+                snapshot=frozen_attempt_snapshot,
             )
         except (ExecutionEnvironmentError, OSError) as error:
             _record_execution_error_lifecycle_evidence(request, position, error)
@@ -1388,6 +1422,7 @@ def _execute_coding_task(
                         phase_evidence=phase_evidence,
                         agent_result=agent_result,
                         divergence=error,
+                        candidate_evidence=candidate_evidence,
                     )
                 )
             except (PositionJournalStateError, ValueError) as record_error:
@@ -1435,6 +1470,50 @@ def _execute_coding_task(
                 ProtocolFailed(error.evidence.actor, reason),
             )
             break
+        except CandidateEvidenceError:
+            _abort_infrastructure(
+                request,
+                materialized,
+                position,
+                phase=RunPhase.EVALUATION,
+                partial_state=RunPartialState.AGENT_PARTIAL,
+                reason="candidate evidence could not be sealed",
+                setup=setup,
+                task_environment=task_environment,
+            )
+        except HostDeadlineExpired:
+            _abort_infrastructure(
+                request,
+                materialized,
+                position,
+                phase=RunPhase.EVALUATION,
+                partial_state=RunPartialState.AGENT_PARTIAL,
+                reason="candidate evidence seal reached its safety deadline",
+                setup=setup,
+                task_environment=task_environment,
+            )
+        except HostDeadlineControlError:
+            _abort_infrastructure(
+                request,
+                materialized,
+                position,
+                phase=RunPhase.EVALUATION,
+                partial_state=RunPartialState.AGENT_PARTIAL,
+                reason="candidate evidence seal deadline control failed",
+                setup=setup,
+                task_environment=task_environment,
+            )
+        except (PositionJournalStateError, ValueError) as record_error:
+            _abort_infrastructure(
+                request,
+                materialized,
+                position,
+                phase=RunPhase.EVALUATION,
+                partial_state=RunPartialState.AGENT_PARTIAL,
+                reason=f"invalid candidate evidence record: {record_error}",
+                setup=setup,
+                task_environment=task_environment,
+            )
 
         published_feedback = None
         published_feedback_rendered_text = None
@@ -1466,6 +1545,7 @@ def _execute_coding_task(
                             agent_result=agent_result,
                             evaluation=attempt,
                             published_feedback=None,
+                            candidate_evidence=candidate_evidence,
                         )
                     )
                 except (PositionJournalStateError, ValueError) as record_error:
@@ -1501,6 +1581,7 @@ def _execute_coding_task(
                     agent_result=agent_result,
                     evaluation=attempt,
                     published_feedback=published_feedback,
+                    candidate_evidence=candidate_evidence,
                 )
             )
         except (PositionJournalStateError, ValueError) as record_error:
@@ -2952,10 +3033,29 @@ def _evaluate_snapshot(
     phase: EvaluationPhase,
     attempt_number: int | None,
     destination: Path,
-):
+) -> EvaluationExecutionResult:
     snapshot = workspace_manager.freeze_evaluation_snapshot(
         destination=destination,
     )
+    return _evaluate_frozen_snapshot(
+        request,
+        materialized,
+        position,
+        phase=phase,
+        attempt_number=attempt_number,
+        snapshot=snapshot,
+    )
+
+
+def _evaluate_frozen_snapshot(
+    request: DiagnosticRunRequest,
+    materialized: MaterializedCodingTask,
+    position: CodingTaskPositionJournal,
+    *,
+    phase: EvaluationPhase,
+    attempt_number: int | None,
+    snapshot: Path,
+) -> EvaluationExecutionResult:
     active_guards = request.scenario.guards_for_task(materialized.coding_task.position)
     snapshot_suffix = phase.value if attempt_number is None else f"{phase.value}:{attempt_number}"
     phase_request = EvaluationPhaseRequest(
@@ -3145,6 +3245,7 @@ def _build_attempt_record(
     agent_result: AgentPhaseResult,
     evaluation: EvaluationExecutionResult,
     published_feedback: PublicFeedback | None,
+    candidate_evidence: AttemptCandidateEvidence | None = None,
 ) -> AttemptRecord:
     return AttemptRecord(
         task_position=task_position,
@@ -3158,6 +3259,7 @@ def _build_attempt_record(
         agent_result=agent_result,
         evaluation=evaluation,
         published_feedback=published_feedback,
+        candidate_evidence=candidate_evidence,
     )
 
 
@@ -3171,6 +3273,7 @@ def _build_partial_attempt_record(
     phase_evidence: AgentPhaseEvidence,
     agent_result: AgentPhaseResult,
     divergence: GuardAssetDivergence,
+    candidate_evidence: AttemptCandidateEvidence | None = None,
 ) -> PartialAttemptRecord:
     return PartialAttemptRecord(
         task_position=task_position,
@@ -3183,4 +3286,5 @@ def _build_partial_attempt_record(
         phase_evidence=phase_evidence,
         agent_result=agent_result,
         guard_asset_divergence=divergence.evidence,
+        candidate_evidence=candidate_evidence,
     )

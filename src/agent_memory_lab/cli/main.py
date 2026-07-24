@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -38,6 +39,10 @@ from agent_memory_lab.repository_scenario.executable_validation import (
     validate_repository_scenario_with_local_docker,
 )
 from agent_memory_lab.repository_scenario.validation import load_repository_scenario
+from agent_memory_lab.run_records.candidate_evidence import (
+    load_sealed_attempt_candidate_evidence,
+    replay_candidate_evidence,
+)
 from agent_memory_lab.run_records.source_seal import verify_run_record_source
 from agent_memory_lab.run_records.summary import (
     benchmark_run_summary_semantic_sha256,
@@ -75,6 +80,8 @@ def main(
             return 0
         if arguments.command == "run":
             return _run(arguments, stdout, formal_runtime_loader)
+        if arguments.command == "replay-attempt":
+            return _replay_attempt(arguments, stdout)
     except (OSError, ValueError, FormalRunExecutionError) as error:
         stderr.write(f"error: {error}\n")
         return 2
@@ -165,6 +172,16 @@ def _build_parser() -> argparse.ArgumentParser:
             "--experiment-manifest"
         ),
     )
+
+    replay = commands.add_parser(
+        "replay-attempt",
+        help="reconstruct one candidate from sealed private Attempt evidence",
+    )
+    replay.add_argument("--run-summary", type=Path, required=True)
+    replay.add_argument("--run-record-file", type=Path, required=True)
+    replay.add_argument("--task-position", type=int, required=True)
+    replay.add_argument("--attempt-number", type=int, required=True)
+    replay.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -397,6 +414,46 @@ def _load_stable_experiment_manifest(path: Path) -> tuple[ExperimentManifest, st
     encoded = path.read_bytes()
     manifest = decode_experiment_manifest(encoded)
     return manifest, hashlib.sha256(encoded).hexdigest()
+
+
+def _replay_attempt(arguments: argparse.Namespace, stdout: TextIO) -> int:
+    summary = load_benchmark_run_summary(arguments.run_summary)
+    sealed, summary_semantic_sha256 = load_sealed_attempt_candidate_evidence(
+        run_record_file=arguments.run_record_file,
+        expected_source_seal=summary.record_source_seal,
+        task_position=arguments.task_position,
+        attempt_number=arguments.attempt_number,
+    )
+    if not hmac.compare_digest(
+        summary_semantic_sha256,
+        benchmark_run_summary_semantic_sha256(summary),
+    ):
+        raise ValueError("run summary does not match the terminal records commitment")
+    replay = replay_candidate_evidence(
+        evidence_root=arguments.run_record_file.parent,
+        evidence=sealed.evidence,
+        previous_evidence=sealed.previous_evidence,
+        destination=arguments.output,
+    )
+    stdout.write(
+        json.dumps(
+            {
+                "attempt_delta_verified": replay.attempt_delta_verified,
+                "attempt_number": replay.attempt_number,
+                "evaluator_snapshot_tree_sha256": (replay.evaluator_snapshot_tree_sha256),
+                "record_source_verified": True,
+                "recorded_correctness": sealed.recorded_correctness,
+                "recorded_evaluation_available": (sealed.recorded_correctness is not None),
+                "recorded_test_outcome_counts": dict(sealed.recorded_test_outcome_counts),
+                "task_cumulative_verified": replay.task_cumulative_verified,
+                "task_position": replay.task_position,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+    return 0
 
 
 def _required_run_path(value: Path | None, option: str) -> Path:

@@ -13,6 +13,9 @@ from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_pol
 from agent_memory_lab.benchmark_suite.validation import load_benchmark_suite
 from agent_memory_lab.manifest_validation import ManifestReader
 from agent_memory_lab.models.benchmark import BenchmarkSuite, ExpandedBenchmarkSuite
+from agent_memory_lab.models.candidate_evidence import (
+    CANDIDATE_EVIDENCE_SEAL_TIMEOUT_SECONDS,
+)
 from agent_memory_lab.models.experiment import (
     ExperimentPlan,
     ExperimentSchedule,
@@ -278,6 +281,7 @@ def _estimate_max_duration_seconds(
         * (
             attempt.agent_phase_timeout_seconds
             + phase.agent_phase_close_timeout_seconds
+            + CANDIDATE_EVIDENCE_SEAL_TIMEOUT_SECONDS
             + phase.evaluation_phase_timeout_seconds
         )
         + phase.finalization_timeout_seconds

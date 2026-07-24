@@ -44,7 +44,7 @@ experiment-level summary or score and does not add a mechanism-comparison result
 The D77 fix raises both bounded Codex response-event observation limits from 64 KiB
 to 1 MiB so a legitimate large `response.completed` event can retain exact model and
 usage evidence; events above 1 MiB still poison terminal observation and fail closed.
-The complete repository suite passes with 3235 tests and 88 expected environment-dependent skips.
+The complete repository suite passes with 3253 tests and 88 expected environment-dependent skips.
 
 Useful free local commands include:
 
@@ -71,6 +71,13 @@ uv run memorylab score \
   --experiment-manifest /tmp/resolved-experiment.json \
   --run-summary path/to/run-1-summary.json \
   --run-record-file path/to/run-1/records.jsonl
+
+uv run memorylab replay-attempt \
+  --run-summary path/to/run-1-summary.json \
+  --run-record-file path/to/run-1/records.jsonl \
+  --task-position 3 \
+  --attempt-number 7 \
+  --output /tmp/replayed-candidate
 ```
 
 The two validation commands fail closed unless the evaluator image is an exact
@@ -108,6 +115,17 @@ to its append-only `records.jsonl` by a source seal and exactly one terminal sum
 commitment. Scoring verifies the commitment's exact record prefix and recomputes the
 summary semantic SHA-256, so records remain the sole fact source; missing, unsafe,
 malformed, mismatched, or summary-tampered evidence fails closed.
+
+Every newly frozen Attempt snapshot also seals private candidate evidence before private evaluation
+and mutable runtime cleanup:
+the task-entry source snapshot, adjacent-Attempt delta, task-cumulative patch, artifact seals,
+changed paths, source revision, and exact evaluator tree hash. `replay-attempt` verifies the same
+summary/record commitment plus both patch chains before reconstructing a read-only candidate. It
+reports only aggregate recorded outcomes and the committed verdict when available; it does not expose or re-run
+hidden tests. Formal evidence is retained indefinitely. Diagnostics have a 90-day minimum retention
+gate, but no artifact is pruned without a future independently encrypted replay archive. See
+[`docs/candidate-evidence.md`](docs/candidate-evidence.md) for the complete contract and the explicit
+limitation for historical runs whose candidate snapshots were already cleaned.
 
 The deterministic local image/runtime gate is closed at current Agent image
 `sha256:a05d78d918297768482e968ab7cb8d729c28f14d69fe2d141a9f3d56c87c15f9`,

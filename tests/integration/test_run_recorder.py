@@ -4,6 +4,7 @@ import json
 import os
 import stat
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -21,6 +22,13 @@ from agent_memory_lab.models.agent import (
     CodingTaskSessionSummary,
 )
 from agent_memory_lab.models.benchmark import GuardVisibility
+from agent_memory_lab.models.candidate_evidence import (
+    AttemptCandidateEvidence,
+    CandidateEvidenceRetention,
+    CandidateEvidenceRetentionClass,
+    CandidatePatchArtifact,
+    CandidateSnapshotArtifact,
+)
 from agent_memory_lab.models.evaluation import (
     EvaluationExecutionResult,
     EvaluationPhase,
@@ -564,6 +572,53 @@ def attempt_record(
             if publish_feedback
             else None
         ),
+    )
+
+
+def invented_candidate_evidence(attempt: AttemptRecord) -> AttemptCandidateEvidence:
+    baseline_tree = "a" * 64
+    evaluator_tree = "b" * 64
+    return AttemptCandidateEvidence(
+        schema_version=1,
+        task_position=attempt.task_position,
+        attempt_number=attempt.attempt_number,
+        attempt_id=attempt.attempt_id,
+        baseline_revision="baseline-revision",
+        excluded_control_paths=(PurePosixPath(".git"),),
+        retention=CandidateEvidenceRetention(
+            retention_class=CandidateEvidenceRetentionClass.FORMAL_INDEFINITE,
+            sealed_at_utc=datetime(2026, 7, 25, tzinfo=UTC),
+            expires_at_utc=None,
+        ),
+        task_entry_snapshot=CandidateSnapshotArtifact(
+            relative_path=PurePosixPath(
+                "private-candidate-evidence/position-1/task-entry.snapshot.json.gz"
+            ),
+            sha256="c" * 64,
+            byte_count=1,
+            tree_sha256=baseline_tree,
+        ),
+        attempt_delta=CandidatePatchArtifact(
+            relative_path=PurePosixPath(
+                "private-candidate-evidence/position-1/attempt-1/attempt-delta.patch.json.gz"
+            ),
+            sha256="d" * 64,
+            byte_count=1,
+            base_tree_sha256=baseline_tree,
+            result_tree_sha256=evaluator_tree,
+            changed_paths=(PurePosixPath("app.py"),),
+        ),
+        task_cumulative=CandidatePatchArtifact(
+            relative_path=PurePosixPath(
+                "private-candidate-evidence/position-1/attempt-1/task-cumulative.patch.json.gz"
+            ),
+            sha256="e" * 64,
+            byte_count=1,
+            base_tree_sha256=baseline_tree,
+            result_tree_sha256=evaluator_tree,
+            changed_paths=(PurePosixPath("app.py"),),
+        ),
+        evaluator_snapshot_tree_sha256=evaluator_tree,
     )
 
 
@@ -1235,6 +1290,20 @@ def test_attempt_must_reference_the_run_policy_resolution(tmp_path: Path) -> Non
         record_attempt(position, attempt_record(policy_resolution_id="another-policy"))
 
 
+def test_attempt_cannot_invent_an_unsealed_candidate_evidence_reference(
+    tmp_path: Path,
+) -> None:
+    position = prepared_position(tmp_path)
+    attempt = attempt_record()
+    invented = replace(
+        attempt,
+        candidate_evidence=invented_candidate_evidence(attempt),
+    )
+
+    with pytest.raises(PositionJournalStateError, match="not sealed independently"):
+        record_attempt(position, invented)
+
+
 def test_partial_attempt_must_reference_the_run_policy_resolution(tmp_path: Path) -> None:
     position = prepared_position(tmp_path)
     complete = attempt_record()
@@ -1250,6 +1319,27 @@ def test_partial_attempt_must_reference_the_run_policy_resolution(tmp_path: Path
     )
 
     with pytest.raises(PositionJournalStateError, match="policy resolution"):
+        position.record_partial_attempt(partial)
+
+
+def test_partial_attempt_cannot_invent_an_unsealed_candidate_evidence_reference(
+    tmp_path: Path,
+) -> None:
+    position = prepared_position(tmp_path)
+    complete = attempt_record()
+    partial = PartialAttemptRecord(
+        task_position=complete.task_position,
+        attempt_number=complete.attempt_number,
+        attempt_id=complete.attempt_id,
+        policy_resolution_id=complete.policy_resolution_id,
+        input_feedback_source_attempt_id=complete.input_feedback_source_attempt_id,
+        phase_evidence=complete.phase_evidence,
+        agent_result=complete.agent_result,
+        guard_asset_divergence=GuardAssetDivergence("pristine guard mismatch").evidence,
+        candidate_evidence=invented_candidate_evidence(complete),
+    )
+
+    with pytest.raises(PositionJournalStateError, match="not sealed independently"):
         position.record_partial_attempt(partial)
 
 
