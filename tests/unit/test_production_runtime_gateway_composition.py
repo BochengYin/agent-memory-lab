@@ -27,6 +27,7 @@ from agent_memory_lab.cli.production_runtime import (
     _LockedMechanism,
     _LockedRuntime,
     _parse_locked_gateway_profiles,
+    _SupportedPlanKind,
     load_production_formal_runtime,
 )
 from agent_memory_lab.execution.codex_workspace_write_seccomp import (
@@ -640,7 +641,7 @@ def test_composition_admits_one_shared_gateway_image_and_builds_exact_profiles(
     monkeypatch.setattr("agent_memory_lab.cli.production_runtime.PlannedExperiment", object)
     monkeypatch.setattr(
         "agent_memory_lab.cli.production_runtime._require_supported_plan",
-        lambda _planned: None,
+        lambda _planned: _SupportedPlanKind.CANONICAL_BATCH,
     )
     monkeypatch.setattr(
         "agent_memory_lab.cli.production_runtime._load_runtime_lock",
@@ -648,7 +649,7 @@ def test_composition_admits_one_shared_gateway_image_and_builds_exact_profiles(
     )
     monkeypatch.setattr(
         "agent_memory_lab.cli.production_runtime._require_lock_plan",
-        lambda _lock_plan, _planned: None,
+        lambda _lock_plan, _planned, *, plan_kind: None,
     )
     monkeypatch.setattr(
         "agent_memory_lab.cli.production_runtime._parse_locked_runtime",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -15,6 +15,7 @@ from agent_memory_lab.authentication import (
     CredentialBootstrapMethod,
     OfficialOAuthMaterializationContract,
 )
+from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
 from agent_memory_lab.cli.build_application import (
     ExecutionAgentImageBinding,
     ExecutionEnvironmentConstructionSpec,
@@ -105,6 +106,7 @@ from agent_memory_lab.models.experiment import (
     RuntimeContractPin,
 )
 from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
+from agent_memory_lab.scheduler.balanced import build_experiment_schedule
 
 DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH = Path(__file__).with_name("core_v1_batch_1.runtime-lock.json")
 _RUNTIME_LOCK_SCHEMA_VERSION = "agent-memory-lab.production-runtime-lock/v3"
@@ -218,6 +220,11 @@ class ProductionRuntimeGate(StrEnum):
     ENVIRONMENT_ADAPTER_UNAVAILABLE = "environment_adapter_unavailable"
 
 
+class _SupportedPlanKind(StrEnum):
+    CANONICAL_BATCH = "canonical_batch"
+    CLAUDE_D79_FORENSIC = "claude_d79_forensic"
+
+
 class ProductionRuntimeGateError(ValueError):
     """Production composition stopped before any formal run artifact was created."""
 
@@ -257,7 +264,7 @@ def load_production_formal_runtime(
         raise TypeError("planned_experiment must be a PlannedExperiment")
     if not isinstance(runtime_lock_path, Path):
         raise TypeError("runtime_lock_path must be a Path")
-    _require_supported_plan(planned_experiment)
+    plan_kind = _require_supported_plan(planned_experiment)
     if not runtime_lock_path.is_file():
         raise ProductionRuntimeGateError(
             ProductionRuntimeGate.RUNTIME_LOCK_UNAVAILABLE,
@@ -265,7 +272,7 @@ def load_production_formal_runtime(
             detail="the exact repo-owned runtime lock is unavailable",
         )
     lock = _load_runtime_lock(runtime_lock_path)
-    _require_lock_plan(lock["plan"], planned_experiment)
+    _require_lock_plan(lock["plan"], planned_experiment, plan_kind=plan_kind)
     missing = tuple(
         entry["pin_id"] for entry in lock["required_pins"] if entry["content_sha256"] is None
     )
@@ -277,7 +284,11 @@ def load_production_formal_runtime(
         )
     pins = {entry["pin_id"]: entry["content_sha256"] for entry in lock["required_pins"]}
     try:
-        runtime = _parse_locked_runtime(lock["runtime"], pins)
+        runtime = _select_locked_runtime(
+            _parse_locked_runtime(lock["runtime"], pins),
+            planned_experiment,
+            plan_kind=plan_kind,
+        )
     except (KeyError, TypeError, ValueError) as error:
         raise ProductionRuntimeGateError(
             ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
@@ -1411,6 +1422,109 @@ def _parse_contract_pin(value: object, label: str) -> RuntimeContractPin:
     )
 
 
+def _select_locked_runtime(
+    runtime: _LockedRuntime,
+    planned: PlannedExperiment,
+    *,
+    plan_kind: _SupportedPlanKind,
+) -> _LockedRuntime:
+    if plan_kind is _SupportedPlanKind.CANONICAL_BATCH:
+        return runtime
+    agent_ids = frozenset(planned.plan.coding_agent_ids)
+    mechanism_ids = frozenset(variant.mechanism_id for variant in planned.plan.variants)
+    agents = tuple(agent for agent in runtime.agents if agent.coding_agent_id in agent_ids)
+    mechanisms = tuple(
+        mechanism for mechanism in runtime.mechanisms if mechanism.mechanism_id in mechanism_ids
+    )
+    gateway_profiles = tuple(
+        profile for profile in runtime.gateway_profiles if profile.coding_agent_id in agent_ids
+    )
+    if (
+        tuple(agent.coding_agent_id for agent in agents) != tuple(sorted(agent_ids))
+        or {mechanism.mechanism_id for mechanism in mechanisms} != mechanism_ids
+        or tuple(profile.coding_agent_id for profile in gateway_profiles)
+        != tuple(sorted(agent_ids))
+    ):
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
+            detail="the approved forensic runtime subset is unavailable",
+        )
+    return replace(
+        runtime,
+        agents=agents,
+        mechanisms=mechanisms,
+        gateway_profiles=gateway_profiles,
+        execution_environment=_derive_subset_execution_environment(
+            runtime.execution_environment,
+            gateway_profiles,
+        ),
+    )
+
+
+def _derive_subset_execution_environment(
+    declaration: ExecutionEnvironmentRuntimeDeclaration,
+    profiles: tuple[_LockedGatewayProfile, ...],
+) -> ExecutionEnvironmentRuntimeDeclaration:
+    def canonical_pins(values: tuple[RuntimeContractPin, ...]) -> tuple[RuntimeContractPin, ...]:
+        return tuple(sorted(values, key=lambda value: value.contract_id))
+
+    model_gateway_contracts = canonical_pins(
+        tuple(profile.model_gateway_contract for profile in profiles)
+    )
+    oauth_gateway_contracts = canonical_pins(
+        tuple(profile.oauth_gateway_contract for profile in profiles)
+    )
+    gateway_profile_contracts = canonical_pins(
+        tuple(
+            RuntimeContractPin(
+                profile.profile_contract_id,
+                profile.profile_content_sha256,
+            )
+            for profile in profiles
+        )
+    )
+    attempt_gateway_policy_contracts = canonical_pins(
+        tuple(
+            RuntimeContractPin(
+                profile.attempt_gateway_policy.policy_id,
+                profile.attempt_gateway_policy.canonical_sha256,
+            )
+            for profile in profiles
+        )
+    )
+    oauth_bootstrap_gateway_policy_contracts = canonical_pins(
+        tuple(
+            RuntimeContractPin(
+                profile.oauth_bootstrap_gateway_policy.policy_id,
+                profile.oauth_bootstrap_gateway_policy.canonical_sha256,
+            )
+            for profile in profiles
+        )
+    )
+    credential_materialization_profiles = canonical_pins(
+        tuple(profile.credential_materialization_profile for profile in profiles)
+    )
+    configuration_sha256 = _canonical_content_sha256(
+        {
+            "parent_configuration_sha256": declaration.configuration_sha256,
+            "schema_version": "agent-memory-lab.production-runtime-subset/v1",
+            "selected_gateway_profile_contracts": [
+                (pin.contract_id, pin.content_sha256) for pin in gateway_profile_contracts
+            ],
+        }
+    )
+    return replace(
+        declaration,
+        configuration_sha256=configuration_sha256,
+        model_gateway_contracts=model_gateway_contracts,
+        oauth_gateway_contracts=oauth_gateway_contracts,
+        gateway_profile_contracts=gateway_profile_contracts,
+        attempt_gateway_policy_contracts=attempt_gateway_policy_contracts,
+        oauth_bootstrap_gateway_policy_contracts=(oauth_bootstrap_gateway_policy_contracts),
+        credential_materialization_profiles=credential_materialization_profiles,
+    )
+
+
 def _compose_runtime_bindings(
     runtime: _LockedRuntime,
 ) -> FormalRuntimeBindings:
@@ -1542,16 +1656,38 @@ def _build_agent(locked: _LockedAgent):
     raise AssertionError(f"unsupported admitted CodingAgent: {locked.coding_agent_id}")
 
 
-def _require_lock_plan(value: dict[str, Any], planned: PlannedExperiment) -> None:
-    expected = {
-        "plan_id": planned.plan.plan_id,
-        "suite_id": planned.plan.suite_id,
-        "suite_version": planned.plan.suite_version,
-        "suite_content_sha256": planned.plan.suite_content_sha256,
-        "scenario_ids": list(planned.plan.scenario_ids),
-        "coding_agent_ids": list(planned.plan.coding_agent_ids),
-        "mechanism_ids": [variant.mechanism_id for variant in planned.plan.variants],
-    }
+def _require_lock_plan(
+    value: dict[str, Any],
+    planned: PlannedExperiment,
+    *,
+    plan_kind: _SupportedPlanKind,
+) -> None:
+    if plan_kind is _SupportedPlanKind.CLAUDE_D79_FORENSIC:
+        expected = {
+            "plan_id": "core-v1-batch-1-preflight-proposal",
+            "suite_id": "core-v1",
+            "suite_version": "1.0.0",
+            "suite_content_sha256": (
+                "7ba29149fe70238a3c70290155a61b88e2184c36287f1039230cca382d21b51b"
+            ),
+            "scenario_ids": ["flask-extension-sequence"],
+            "coding_agent_ids": ["claude-code", "codex"],
+            "mechanism_ids": [
+                "none",
+                "ai_wiki_no_router@b6607b0-default-v1",
+                "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
+            ],
+        }
+    else:
+        expected = {
+            "plan_id": planned.plan.plan_id,
+            "suite_id": planned.plan.suite_id,
+            "suite_version": planned.plan.suite_version,
+            "suite_content_sha256": planned.plan.suite_content_sha256,
+            "scenario_ids": list(planned.plan.scenario_ids),
+            "coding_agent_ids": list(planned.plan.coding_agent_ids),
+            "mechanism_ids": [variant.mechanism_id for variant in planned.plan.variants],
+        }
     if value != expected:
         raise ProductionRuntimeGateError(
             ProductionRuntimeGate.UNSUPPORTED_PLAN,
@@ -1641,9 +1777,20 @@ def _is_sha256(value: object) -> bool:
     )
 
 
-def _require_supported_plan(planned: PlannedExperiment) -> None:
+def _require_supported_plan(planned: PlannedExperiment) -> _SupportedPlanKind:
     plan = planned.plan
-    expected_variants = (
+    expected_schedule = build_experiment_schedule(plan)
+    expected_policies = resolve_suite_policies(
+        planned.expanded_suite.suite,
+        attempt_policy_override=plan.attempt_policy_override,
+        phase_deadline_policy_override=plan.phase_deadline_policy_override,
+    )
+    if planned.schedule != expected_schedule or planned.resolved_policies != expected_policies:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.UNSUPPORTED_PLAN,
+            detail="the resolved schedule or policies differ from the exact plan and suite",
+        )
+    canonical_variants = (
         ("none-calibration", "none", "calibration"),
         (
             "ai-wiki-no-router",
@@ -1659,24 +1806,53 @@ def _require_supported_plan(planned: PlannedExperiment) -> None:
     observed_variants = tuple(
         (variant.variant_id, variant.mechanism_id, variant.role.value) for variant in plan.variants
     )
-    supported = (
-        plan.plan_id == "core-v1-batch-1-preflight-proposal"
-        and plan.suite_id == "core-v1"
+    common = (
+        plan.suite_id == "core-v1"
         and plan.suite_version == "1.0.0"
         and plan.suite_content_sha256
         == "7ba29149fe70238a3c70290155a61b88e2184c36287f1039230cca382d21b51b"
         and plan.scenario_ids == ("flask-extension-sequence",)
-        and plan.coding_agent_ids == ("claude-code", "codex")
-        and observed_variants == expected_variants
         and plan.repetitions == 1
-        and plan.scheduling_policy.value == "balanced_interleaved"
-        and plan.randomization_seed == 731
         and plan.max_replacement_blocks == 0
         and not plan.policy_overrides_present
+    )
+    canonical = (
+        common
+        and plan.plan_id == "core-v1-batch-1-preflight-proposal"
+        and plan.coding_agent_ids == ("claude-code", "codex")
+        and observed_variants == canonical_variants
+        and plan.scheduling_policy.value == "balanced_interleaved"
+        and plan.randomization_seed == 731
         and planned.resolved_run_count == 6
     )
-    if not supported:
-        raise ProductionRuntimeGateError(
-            ProductionRuntimeGate.UNSUPPORTED_PLAN,
-            detail="only the checked core-v1 batch-1 preflight plan is admitted",
-        )
+    if canonical:
+        return _SupportedPlanKind.CANONICAL_BATCH
+    forensic_variants = (
+        (
+            "self-improvement-loop",
+            "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
+            "diagnostic",
+        ),
+        (
+            "ai-wiki-no-router",
+            "ai_wiki_no_router@b6607b0-default-v1",
+            "diagnostic",
+        ),
+        ("none-calibration", "none", "diagnostic"),
+    )
+    forensic = (
+        common
+        and plan.plan_id == "core-v1-claude-d79-forensic-rerun-v1"
+        and plan.coding_agent_ids == ("claude-code",)
+        and observed_variants == forensic_variants
+        and plan.scheduling_policy.value == "sequential_diagnostic"
+        and plan.randomization_seed == 79
+        and planned.resolved_run_count == 3
+        and planned.schedule.comparative is False
+    )
+    if forensic:
+        return _SupportedPlanKind.CLAUDE_D79_FORENSIC
+    raise ProductionRuntimeGateError(
+        ProductionRuntimeGate.UNSUPPORTED_PLAN,
+        detail="only the checked core-v1 batch or exact Claude D79 forensic plan is admitted",
+    )

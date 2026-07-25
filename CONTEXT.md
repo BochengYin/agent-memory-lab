@@ -205,6 +205,14 @@ recorded private test observations and correctness verdict, when evaluation comp
 authenticated by the same records commitment; replay does not silently re-run hidden tests.
 _Avoid_: Re-running an Agent, trusting an unsealed patch, public hidden-test report
 
+**ForensicRerun**:
+A post-hoc, separately identified, non-comparative execution used to reacquire immutable evidence
+for a historical question. It preserves the original suite and policies but does not replace or
+amend historical scores. Provider-backed execution still requires a new exact-manifest
+authorization, and a successful or failed rerun is evidence about the new execution rather than a
+retroactive reconstruction of missing history.
+_Avoid_: Formal repetition, replacement run, D79 repair, historical replay
+
 **AuthoritativeGuardAsset**:
 A hash-pinned, harness-owned visible or hidden test asset used for correctness or regression
 evidence. Evaluation combines it with candidate product source; a writable candidate copy is never

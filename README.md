@@ -32,6 +32,9 @@ execution completed all six scheduled BenchmarkRuns:
   excluded from both core and long memory scores.
 - Deterministic experiment manifests, a balanced scheduler, outcome/regression/
   efficiency metrics, JSON and Markdown reports, and the `memorylab` CLI.
+- A separate three-run Claude D79 forensic plan that reacquires per-Attempt candidate
+  evidence without running Codex or changing the historical core-v1 score. See
+  [`docs/claude-d79-forensic-rerun.md`](docs/claude-d79-forensic-rerun.md).
 
 Steps 1 through 9 have passed repository-wide credential-free/local verification. The
 current Step 10 exact-manifest gate has also completed: all six D79 formal
@@ -44,7 +47,8 @@ experiment-level summary or score and does not add a mechanism-comparison result
 The D77 fix raises both bounded Codex response-event observation limits from 64 KiB
 to 1 MiB so a legitimate large `response.completed` event can retain exact model and
 usage evidence; events above 1 MiB still poison terminal observation and fail closed.
-The complete repository suite passes with 3253 tests and 88 expected environment-dependent skips.
+With Docker available, the complete repository suite passes with 3335 tests and 13 expected
+missing-fixture skips.
 
 Useful free local commands include:
 
@@ -66,6 +70,13 @@ uv run memorylab plan \
   --suite benchmarks/coding_agent_memory_continuity/suites/core-v1/suite.yaml \
   --scenario-store benchmarks/coding_agent_memory_continuity/repository_scenarios \
   --output-manifest /tmp/resolved-experiment.json
+
+uv run memorylab plan \
+  --plan experiment_plans/core-v1/claude-d79-forensic-rerun-v1.yaml \
+  --suite benchmarks/coding_agent_memory_continuity/suites/core-v1/suite.yaml \
+  --scenario-store benchmarks/coding_agent_memory_continuity/repository_scenarios \
+  --output-manifest .private-artifacts/manifests/claude-d79-forensic-v1.json \
+  --bind-production-runtime
 
 uv run memorylab score \
   --experiment-manifest /tmp/resolved-experiment.json \
