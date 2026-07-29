@@ -12,7 +12,11 @@ from typing import Any
 import pytest
 import yaml
 
-from agent_memory_lab.cli.main import _load_stable_experiment_manifest, main
+from agent_memory_lab.cli.main import (
+    _load_stable_experiment_manifest,
+    _required_run_path,
+    main,
+)
 from agent_memory_lab.experiment_orchestrator.manifest import (
     build_experiment_manifest,
     write_experiment_manifest,
@@ -110,6 +114,17 @@ def invoke(
         kwargs["formal_runtime_loader"] = formal_runtime_loader
     result = main(list(arguments), **kwargs)
     return result, stdout.getvalue(), stderr.getvalue()
+
+
+def test_formal_run_paths_are_resolved_before_harness_owned_surfaces_are_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    resolved = _required_run_path(Path("relative/artifacts"), "--artifact-root")
+
+    assert resolved == tmp_path / "relative/artifacts"
+    assert resolved.is_absolute()
 
 
 def run_identity(manifest: ExperimentManifest, ordinal: int) -> BenchmarkRunIdentity:

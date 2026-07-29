@@ -15,6 +15,7 @@ class BenchmarkSuiteValidationError(ValueError):
 
 
 MANIFEST = ManifestReader(BenchmarkSuiteValidationError)
+MAX_CANONICAL_AGENT_PHASE_TIMEOUT_SECONDS = 7200
 
 
 def load_benchmark_suite(manifest_path: Path) -> BenchmarkSuite:
@@ -23,13 +24,19 @@ def load_benchmark_suite(manifest_path: Path) -> BenchmarkSuite:
     phase = MANIFEST.required_mapping(manifest, "phase_deadline_policy")
     try:
         feedback_policy = FeedbackPolicy(MANIFEST.required_string(manifest, "feedback_policy"))
+        agent_phase_timeout_seconds = MANIFEST.required_positive_int(
+            attempt, "agent_phase_timeout_seconds"
+        )
+        if agent_phase_timeout_seconds > MAX_CANONICAL_AGENT_PHASE_TIMEOUT_SECONDS:
+            raise ValueError(
+                "agent_phase_timeout_seconds must be from 1 through "
+                f"{MAX_CANONICAL_AGENT_PHASE_TIMEOUT_SECONDS}"
+            )
         attempt_policy = AttemptPolicy(
             max_attempts_per_coding_task=MANIFEST.required_positive_int(
                 attempt, "max_attempts_per_coding_task"
             ),
-            agent_phase_timeout_seconds=MANIFEST.required_positive_int(
-                attempt, "agent_phase_timeout_seconds"
-            ),
+            agent_phase_timeout_seconds=agent_phase_timeout_seconds,
         )
         phase_deadline_policy = PhaseDeadlinePolicy(
             agent_phase_close_timeout_seconds=MANIFEST.required_positive_int(

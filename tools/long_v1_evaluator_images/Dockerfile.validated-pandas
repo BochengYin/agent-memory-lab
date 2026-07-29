@@ -1,0 +1,45 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++ gcc git pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m pip install --no-cache-dir \
+      "Cython==3.0.12" \
+      "hypothesis==6.131.9" \
+      "Jinja2==3.1.6" \
+      "meson==1.7.0" \
+      "meson-python==0.17.1" \
+      "ninja==1.11.1.4" \
+      "numpy==2.2.6" \
+      "pytest==8.3.5" \
+      "python-dateutil==2.9.0.post0" \
+      "pytz==2025.2" \
+      "tabulate==0.9.0" \
+      "tzdata==2025.2" \
+      "versioneer==0.29" \
+      "wheel==0.45.1"
+
+COPY . /opt/pandas-source
+RUN python -m pip wheel \
+      --no-build-isolation \
+      --no-deps \
+      --wheel-dir /opt/pandas-wheelhouse \
+      /opt/pandas-source \
+    && python -m pip install --no-cache-dir --no-deps /opt/pandas-wheelhouse/pandas-*.whl \
+    && mkdir -p /opt/pandas-runtime \
+    && cp -a /usr/local/lib/python3.11/site-packages/pandas /opt/pandas-runtime/pandas \
+    && cd / \
+    && python -c 'import pandas; assert pandas.__version__'
+
+COPY long-v1-evaluator-entrypoint /opt/agent-memory-lab/bin/long-v1-evaluator-entrypoint
+RUN chmod 0555 /opt/agent-memory-lab/bin/long-v1-evaluator-entrypoint
+
+LABEL org.agent-memory-lab.purpose="long-v1-featurebench-pandas-evaluator" \
+      org.agent-memory-lab.upstream-revision="82fa27153e5b646ecdb78cfc6ecf3e1750443892" \
+      org.agent-memory-lab.python="3.11.15"
+
+ENTRYPOINT ["/opt/agent-memory-lab/bin/long-v1-evaluator-entrypoint"]
+WORKDIR /workspace

@@ -41,6 +41,8 @@ from agent_memory_lab.models.agent_setup import (
 from agent_memory_lab.models.benchmark import RepositoryScenario
 from agent_memory_lab.models.experiment import (
     CodingAgentRuntimeDeclaration,
+    EvaluatorCatalogRouteRuntimeDeclaration,
+    EvaluatorCatalogRuntimeDeclaration,
     EvaluatorRuntimeDeclaration,
     ExecutionEnvironmentRuntimeDeclaration,
     FormalHookDispatchDeclaration,
@@ -54,6 +56,7 @@ from agent_memory_lab.models.experiment import (
     RuntimeToolPin,
     VariantRuntimeDeclaration,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.hook_dispatch import (
     HookDispatchAdmissionError,
     require_formal_hook_dispatch_admission,
@@ -149,16 +152,76 @@ class FormalMemoryMechanismFactory:
 
 
 @dataclass(frozen=True)
+class FormalEvaluatorCatalogRoute:
+    binding_id: str
+    scenario_id: str
+    repository_revisions: tuple[str, ...]
+    image: TrustedContainerImageAdmission
+    resources: EvaluatorResourceProfile
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("evaluator catalog binding_id", self.binding_id)
+        validate_stable_identifier("evaluator catalog scenario_id", self.scenario_id)
+        if (
+            type(self.repository_revisions) is not tuple
+            or not self.repository_revisions
+            or any(
+                len(value) != 40
+                or any(character not in "0123456789abcdef" for character in value)
+                for value in self.repository_revisions
+            )
+            or len(self.repository_revisions) != len(set(self.repository_revisions))
+        ):
+            raise ValueError("repository_revisions must be unique exact Git object ids")
+        if type(self.image) is not TrustedContainerImageAdmission:
+            raise ValueError("image must be a TrustedContainerImageAdmission")
+        if type(self.resources) is not EvaluatorResourceProfile:
+            raise ValueError("resources must be an EvaluatorResourceProfile")
+
+
+@dataclass(frozen=True)
+class FormalEvaluatorCatalog:
+    catalog_id: str
+    content_sha256: str
+    evaluator_id: str
+    configuration_sha256: str
+    routes: tuple[FormalEvaluatorCatalogRoute, ...]
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("evaluator catalog_id", self.catalog_id)
+        validate_stable_identifier("evaluator catalog evaluator_id", self.evaluator_id)
+        _require_sha256("evaluator catalog content_sha256", self.content_sha256)
+        _require_sha256(
+            "evaluator catalog configuration_sha256",
+            self.configuration_sha256,
+        )
+        _require_unique_typed_entries(
+            "evaluator catalog routes",
+            self.routes,
+            FormalEvaluatorCatalogRoute,
+            lambda entry: entry.binding_id,
+        )
+        identities = tuple(
+            (route.scenario_id, revision)
+            for route in self.routes
+            for revision in route.repository_revisions
+        )
+        if len(identities) != len(set(identities)):
+            raise ValueError("evaluator catalog routes must not overlap")
+
+
+@dataclass(frozen=True)
 class FormalExperimentAdmissionRequest:
     """All credential-free inputs required to admit one complete planned experiment."""
 
     planned_experiment: PlannedExperiment
     agents: tuple[FormalAgentRuntime, ...]
     memory_mechanisms: tuple[FormalMemoryMechanismFactory, ...]
-    evaluator_id: str
-    evaluator_configuration_sha256: str
-    evaluator_image: TrustedContainerImageAdmission
     execution_environment: ExecutionEnvironmentRuntimeDeclaration
+    evaluator_id: str | None = None
+    evaluator_configuration_sha256: str | None = None
+    evaluator_image: TrustedContainerImageAdmission | None = None
+    evaluator_catalog: FormalEvaluatorCatalog | None = None
 
     def __post_init__(self) -> None:
         if type(self.planned_experiment) is not PlannedExperiment:
@@ -175,17 +238,32 @@ class FormalExperimentAdmissionRequest:
             FormalMemoryMechanismFactory,
             lambda entry: entry.mechanism_id,
         )
-        validate_stable_identifier("evaluator_id", self.evaluator_id)
-        _require_sha256(
-            "evaluator_configuration_sha256",
-            self.evaluator_configuration_sha256,
-        )
-        if type(self.evaluator_image) is not TrustedContainerImageAdmission:
-            raise ValueError("evaluator_image must be a TrustedContainerImageAdmission")
         if type(self.execution_environment) is not ExecutionEnvironmentRuntimeDeclaration:
             raise ValueError(
                 "execution_environment must be an ExecutionEnvironmentRuntimeDeclaration"
             )
+        flat_present = any(
+            value is not None
+            for value in (
+                self.evaluator_id,
+                self.evaluator_configuration_sha256,
+                self.evaluator_image,
+            )
+        )
+        if flat_present == (self.evaluator_catalog is not None):
+            raise ValueError("request must declare exactly one evaluator or evaluator catalog")
+        if flat_present:
+            assert self.evaluator_id is not None
+            assert self.evaluator_configuration_sha256 is not None
+            validate_stable_identifier("evaluator_id", self.evaluator_id)
+            _require_sha256(
+                "evaluator_configuration_sha256",
+                self.evaluator_configuration_sha256,
+            )
+            if type(self.evaluator_image) is not TrustedContainerImageAdmission:
+                raise ValueError("evaluator_image must be a TrustedContainerImageAdmission")
+        elif type(self.evaluator_catalog) is not FormalEvaluatorCatalog:
+            raise ValueError("evaluator_catalog must be a FormalEvaluatorCatalog")
 
 
 @dataclass(frozen=True)
@@ -195,8 +273,9 @@ class FormalExperimentAdmission:
     planned_experiment: PlannedExperiment
     agents: tuple[FormalAgentRuntime, ...]
     memory_mechanisms: tuple[FormalMemoryMechanismFactory, ...]
-    evaluator_image: TrustedContainerImageAdmission
+    evaluator_image: TrustedContainerImageAdmission | None
     runtime_declaration: FormalRuntimeDeclaration
+    evaluator_catalog: FormalEvaluatorCatalog | None = None
     _admission_token: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -205,6 +284,7 @@ class FormalExperimentAdmission:
             self.agents,
             self.memory_mechanisms,
             self.evaluator_image,
+            self.evaluator_catalog,
             self.runtime_declaration,
         ):
             raise TypeError("FormalExperimentAdmission must be created by admit_formal_experiment")
@@ -214,15 +294,17 @@ def _formal_admission_token(
     planned_experiment: PlannedExperiment,
     agents: tuple[FormalAgentRuntime, ...],
     memory_mechanisms: tuple[FormalMemoryMechanismFactory, ...],
-    evaluator_image: TrustedContainerImageAdmission,
+    evaluator_image: TrustedContainerImageAdmission | None,
+    evaluator_catalog: FormalEvaluatorCatalog | None,
     runtime_declaration: FormalRuntimeDeclaration,
-) -> tuple[object, int, tuple[int, ...], tuple[int, ...], int, int]:
+) -> tuple[object, int, tuple[int, ...], tuple[int, ...], int, int, int]:
     return (
         _FORMAL_ADMISSION_TOKEN,
         id(planned_experiment),
         tuple(id(agent) for agent in agents),
         tuple(id(mechanism) for mechanism in memory_mechanisms),
-        id(evaluator_image),
+       id(evaluator_image),
+        id(evaluator_catalog),
         id(runtime_declaration),
     )
 
@@ -256,6 +338,7 @@ def admit_formal_experiment(
         evaluator_id=request.evaluator_id,
         evaluator_configuration_sha256=request.evaluator_configuration_sha256,
         evaluator_image=request.evaluator_image,
+        evaluator_catalog=request.evaluator_catalog,
         execution_environment=request.execution_environment,
     )
 
@@ -265,11 +348,13 @@ def admit_formal_experiment(
         memory_mechanisms=request.memory_mechanisms,
         evaluator_image=request.evaluator_image,
         runtime_declaration=runtime_declaration,
+        evaluator_catalog=request.evaluator_catalog,
         _admission_token=_formal_admission_token(
             planned,
             request.agents,
             request.memory_mechanisms,
             request.evaluator_image,
+            request.evaluator_catalog,
             runtime_declaration,
         ),
     )
@@ -280,10 +365,11 @@ def describe_formal_runtime(
     *,
     agents: tuple[FormalAgentRuntime, ...],
     memory_mechanisms: tuple[FormalMemoryMechanismFactory, ...],
-    evaluator_id: str,
-    evaluator_configuration_sha256: str,
-    evaluator_image: TrustedContainerImageAdmission,
     execution_environment: ExecutionEnvironmentRuntimeDeclaration,
+    evaluator_id: str | None = None,
+    evaluator_configuration_sha256: str | None = None,
+    evaluator_image: TrustedContainerImageAdmission | None = None,
+    evaluator_catalog: FormalEvaluatorCatalog | None = None,
 ) -> FormalRuntimeDeclaration:
     """Derive canonical authorization data from the exact formal runtime bindings."""
 
@@ -301,12 +387,25 @@ def describe_formal_runtime(
         FormalMemoryMechanismFactory,
         lambda entry: entry.mechanism_id,
     )
-    validate_stable_identifier("evaluator_id", evaluator_id)
-    _require_sha256("evaluator_configuration_sha256", evaluator_configuration_sha256)
-    if type(evaluator_image) is not TrustedContainerImageAdmission:
-        raise ValueError("evaluator_image must be a TrustedContainerImageAdmission")
     if type(execution_environment) is not ExecutionEnvironmentRuntimeDeclaration:
         raise ValueError("execution_environment must be an ExecutionEnvironmentRuntimeDeclaration")
+    flat_present = any(
+        value is not None
+        for value in (evaluator_id, evaluator_configuration_sha256, evaluator_image)
+    )
+    if flat_present == (evaluator_catalog is not None):
+        raise ValueError("formal runtime must declare exactly one evaluator or catalog")
+    if flat_present:
+        assert evaluator_id is not None
+        assert evaluator_configuration_sha256 is not None
+        validate_stable_identifier("evaluator_id", evaluator_id)
+        _require_sha256("evaluator_configuration_sha256", evaluator_configuration_sha256)
+        if type(evaluator_image) is not TrustedContainerImageAdmission:
+            raise ValueError("evaluator_image must be a TrustedContainerImageAdmission")
+    else:
+        if type(evaluator_catalog) is not FormalEvaluatorCatalog:
+            raise ValueError("evaluator_catalog must be a FormalEvaluatorCatalog")
+        _require_exact_evaluator_catalog_coverage(planned, evaluator_catalog)
 
     mechanism_by_id = {mechanism.mechanism_id: mechanism for mechanism in memory_mechanisms}
     agent_by_id = {agent.coding_agent_id: agent for agent in agents}
@@ -342,10 +441,14 @@ def describe_formal_runtime(
             )
             for agent in sorted(agents, key=lambda value: value.coding_agent_id)
         ),
-        evaluator=EvaluatorRuntimeDeclaration(
-            evaluator_id=evaluator_id,
-            configuration_sha256=evaluator_configuration_sha256,
-            image=_runtime_image_declaration(evaluator_image),
+        evaluator=(
+            None
+            if evaluator_catalog is not None
+            else EvaluatorRuntimeDeclaration(
+                evaluator_id=evaluator_id,
+                configuration_sha256=evaluator_configuration_sha256,
+                image=_runtime_image_declaration(evaluator_image),
+            )
         ),
         execution_environment=execution_environment,
         mechanisms=tuple(
@@ -378,8 +481,53 @@ def describe_formal_runtime(
         ),
         hook_dispatches=tuple(sorted(hook_dispatches, key=lambda value: value.identity)),
         tool_mediators=tuple(sorted(tool_mediators, key=lambda value: value.identity)),
+        evaluator_catalog=(
+            None
+            if evaluator_catalog is None
+            else EvaluatorCatalogRuntimeDeclaration(
+                catalog_id=evaluator_catalog.catalog_id,
+                content_sha256=evaluator_catalog.content_sha256,
+                evaluator_id=evaluator_catalog.evaluator_id,
+                configuration_sha256=evaluator_catalog.configuration_sha256,
+                routes=tuple(
+                    EvaluatorCatalogRouteRuntimeDeclaration(
+                        binding_id=route.binding_id,
+                        scenario_id=route.scenario_id,
+                        repository_revisions=route.repository_revisions,
+                        image=_runtime_image_declaration(route.image),
+                        resources=route.resources,
+                    )
+                    for route in evaluator_catalog.routes
+                ),
+            )
+        ),
     )
     return runtime
+
+
+def _require_exact_evaluator_catalog_coverage(
+    planned: PlannedExperiment,
+    catalog: FormalEvaluatorCatalog,
+) -> None:
+    expected = {
+        (scenario.scenario_id, task.repository_source.revision)
+        for scenario in planned.expanded_suite.repository_scenarios
+        for task in scenario.coding_tasks
+        if task.repository_source is not None
+    }
+    task_count = sum(
+        len(scenario.coding_tasks)
+        for scenario in planned.expanded_suite.repository_scenarios
+    )
+    observed = {
+        (route.scenario_id, revision)
+        for route in catalog.routes
+        for revision in route.repository_revisions
+    }
+    if len(expected) != task_count or observed != expected:
+        raise FormalExperimentAdmissionError(
+            "evaluator catalog must exactly cover every planned CodingTask repository revision"
+        )
 
 
 def _runtime_image_declaration(

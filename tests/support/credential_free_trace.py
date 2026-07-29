@@ -217,11 +217,13 @@ class _TraceAgentLease(AgentPhaseLease):
         return self._evidence
 
     def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
-        solution = ReferenceSolutionAgent.decode_solution_environment(dict(request.environment))
-        for relative_path, content in solution:
-            destination = self._candidate_source / Path(*relative_path.parts)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(content, encoding="utf-8")
+        relative_path, content, append = ReferenceSolutionAgent.decode_solution_operation(
+            dict(request.environment)
+        )
+        destination = self._candidate_source / Path(*relative_path.parts)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("a" if append else "w", encoding="utf-8") as handle:
+            handle.write(content)
         return AgentProcessResult(0, "", "")
 
     def seal(self) -> None:

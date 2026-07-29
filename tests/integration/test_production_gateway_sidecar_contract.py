@@ -21,6 +21,7 @@ import pytest
 
 from agent_memory_lab.authentication import AgentProvider, CodingTaskGatewayIdentity
 from agent_memory_lab.model_gateway.attempt_grant import (
+    AgentPhaseCloseFailureReason,
     AgentPhaseCloseOperationFailed,
     ModelRuntimeDeclaration,
 )
@@ -172,6 +173,8 @@ class _SyntheticProviderState:
         self.claude_response_model = "claude-sonnet-4-5-20250929"
         self.codex_response_model = "gpt-5"
         self.codex_response_padding_bytes = 0
+        self.codex_response_trailing_bytes = b""
+        self.codex_response_data_override: bytes | None = None
         self.compress_model_response_when_accepted = False
 
 
@@ -290,9 +293,11 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
             }
             if state.codex_response_padding_bytes:
                 response["output"] = "x" * state.codex_response_padding_bytes
-            data = _canonical_json(
-                {"type": "response.completed", "response": response}
-            ).encode("utf-8")
+            data = state.codex_response_data_override
+            if data is None:
+                data = _canonical_json(
+                    {"type": "response.completed", "response": response}
+                ).encode("utf-8") + state.codex_response_trailing_bytes
             body = b"event: response.completed\n" + b"data: " + data + b"\n\n"
         response_is_gzip_encoded = (
             state.compress_model_response_when_accepted
@@ -1536,8 +1541,12 @@ def test_wrong_provider_response_model_poisons_the_terminal_usage_seal(
         with pytest.raises(
             AgentPhaseCloseOperationFailed,
             match="usage_sealed",
-        ):
+        ) as raised:
             _close(runtime, "grant-response-model-drift", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_MODEL_INEXACT
+        )
         assert runtime.poisoned is True
 
 
@@ -1744,7 +1753,7 @@ def test_codex_large_completed_event_still_seals_exact_usage(
         assert seal.model_usage.cache_read_input_tokens == 2
 
 
-def test_codex_completed_event_over_bound_fails_terminal_usage_seal(
+def test_codex_completed_event_over_one_mib_still_seals_exact_usage(
     tmp_path: Path,
 ) -> None:
     with (
@@ -1765,9 +1774,152 @@ def test_codex_completed_event_over_bound_fails_terminal_usage_seal(
         status, _body, _headers = _send_model_request(_codex_request_body())
 
         assert status == 200
-        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed"):
-            _close(runtime, "grant-completed-event-over-bound", late=False)
-        assert runtime.poisoned is True
+        closed = _close(runtime, "grant-completed-event-over-bound", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert seal.model_usage.input_tokens == 11
+        assert seal.model_usage.output_tokens == 3
+        assert seal.model_usage.cache_read_input_tokens == 2
+
+
+def test_codex_completed_event_over_four_mib_still_seals_exact_usage(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_padding_bytes = 8 * 1024 * 1024
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-completed-event-over-four-mib",
+            grant_id="grant-completed-event-over-four-mib",
+            policy=_attempt_policy(),
+        )
+
+        status, _body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        closed = _close(runtime, "grant-completed-event-over-four-mib", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert seal.model_usage.input_tokens == 11
+        assert seal.model_usage.output_tokens == 3
+        assert seal.model_usage.cache_read_input_tokens == 2
+
+
+def test_codex_streaming_observer_rejects_malformed_completed_event(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_padding_bytes = 8 * 1024 * 1024
+        upstream.codex_response_trailing_bytes = b"{}"
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-malformed-streamed-completed-event",
+            grant_id="grant-malformed-streamed-completed-event",
+            policy=_attempt_policy(),
+        )
+
+        status, _body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        with pytest.raises(AgentPhaseCloseOperationFailed) as raised:
+            _close(runtime, "grant-malformed-streamed-completed-event", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_EVENT_MALFORMED
+        )
+
+
+def test_codex_streaming_observer_does_not_collapse_nul_delimited_json_paths(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_data_override = _canonical_json(
+            {
+                "type": "response.completed",
+                "response": {},
+                "response\x00model": "gpt-5",
+                "response\x00usage": {},
+                "response\x00usage\x00input_tokens": 999,
+            }
+        ).encode("utf-8")
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-nul-path-collision",
+            grant_id="grant-nul-path-collision",
+            policy=_attempt_policy(),
+        )
+
+        status, _body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        closed = _close(runtime, "grant-nul-path-collision", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert seal.model_runtime_observation.response_model_observed_count == 0
+        assert seal.model_usage.input_tokens == 0
+
+
+@pytest.mark.parametrize(
+    "invalid_data",
+    [
+        (
+            b'{"response":{"model":"gpt-5","status":"completed",'
+            b'"usage":{"input_tokens":11,"output_tokens":3}},'
+            b'"type":\xc2\xa0"response.completed"}'
+        ),
+        (
+            b'{"response":{"model":"gpt-5","output":"\xff",'
+            b'"status":"completed","usage":{"input_tokens":11,'
+            b'"output_tokens":3}},"type":"response.completed"}'
+        ),
+    ],
+    ids=["non-json-whitespace", "invalid-utf8"],
+)
+def test_codex_streaming_observer_rejects_non_json_bytes(
+    tmp_path: Path,
+    invalid_data: bytes,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_data_override = invalid_data
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-non-json-response-bytes",
+            grant_id="grant-non-json-response-bytes",
+            policy=_attempt_policy(),
+        )
+
+        status, _body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        with pytest.raises(AgentPhaseCloseOperationFailed) as raised:
+            _close(runtime, "grant-non-json-response-bytes", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_EVENT_MALFORMED
+        )
 
 
 def test_revoking_cancels_a_request_still_buffering_before_provider_forward(

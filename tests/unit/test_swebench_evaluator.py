@@ -80,24 +80,129 @@ def test_swebench_pytest_uses_patch_paths_and_k_for_bare_names() -> None:
 
     assert arguments[-4:] == (
         "tests/test_feature.py",
-        "tests/test_regression.py",
+        "tests/test_regression.py::test_regression[param]",
         "-k",
         "test_feature or test_regression",
     )
+
+
+def test_swebench_pytest_partial_parameter_ids_select_the_complete_function() -> None:
+    base = _guard(RepositoryTestRunner.SWEBENCH_PYTEST)
+    guard = AuthoritativeGuardDescriptor(
+        guard_id=base.guard_id,
+        visibility=base.visibility,
+        source_path=base.source_path,
+        content_sha256=base.content_sha256,
+        evaluator_mount_path=base.evaluator_mount_path,
+        selector=base.selector,
+        role=base.role,
+        flaky_policy=base.flaky_policy,
+        expected_phase=base.expected_phase,
+        repository_test=RepositoryTestPlan(
+            runner=RepositoryTestRunner.SWEBENCH_PYTEST,
+            fail_to_pass=("tests/test_ast.py::test_unparse[(1,",),
+            pass_to_pass=("tests/test_ast.py::test_unparse[+",),
+            test_file_paths=(PurePosixPath("tests/fixtures/helper.py"),),
+        ),
+    )
+
+    arguments = SWEBenchEvaluator().build_process_arguments(guard)
+
+    assert "tests/fixtures/helper.py" not in arguments
+    assert arguments[-1:] == (
+        "tests/test_ast.py::test_unparse",
+    )
+
+
+def test_swebench_pytest_preserves_a_complete_parameterized_node_id() -> None:
+    base = _guard(RepositoryTestRunner.SWEBENCH_PYTEST)
+    guard = AuthoritativeGuardDescriptor(
+        guard_id=base.guard_id,
+        visibility=base.visibility,
+        source_path=base.source_path,
+        content_sha256=base.content_sha256,
+        evaluator_mount_path=base.evaluator_mount_path,
+        selector=base.selector,
+        role=base.role,
+        flaky_policy=base.flaky_policy,
+        expected_phase=base.expected_phase,
+        repository_test=RepositoryTestPlan(
+            runner=RepositoryTestRunner.SWEBENCH_PYTEST,
+            fail_to_pass=("tests/test_ast.py::test_unparse[value-with-dash]",),
+            pass_to_pass=(),
+        ),
+    )
+
+    arguments = SWEBenchEvaluator().build_process_arguments(guard)
+
+    assert arguments[-1] == "tests/test_ast.py::test_unparse[value-with-dash]"
+    assert "-k" not in arguments
+
+
+def test_swebench_pytest_preserves_a_valid_class_node_id() -> None:
+    base = _guard(RepositoryTestRunner.SWEBENCH_PYTEST)
+    guard = AuthoritativeGuardDescriptor(
+        guard_id=base.guard_id,
+        visibility=base.visibility,
+        source_path=base.source_path,
+        content_sha256=base.content_sha256,
+        evaluator_mount_path=base.evaluator_mount_path,
+        selector=base.selector,
+        role=base.role,
+        flaky_policy=base.flaky_policy,
+        expected_phase=base.expected_phase,
+        repository_test=RepositoryTestPlan(
+            runner=RepositoryTestRunner.SWEBENCH_PYTEST,
+            fail_to_pass=("tests/test_domain.py::TestDomain::test_value[param]",),
+            pass_to_pass=(),
+        ),
+    )
+
+    arguments = SWEBenchEvaluator().build_process_arguments(guard)
+
+    assert arguments[-1] == "tests/test_domain.py::TestDomain::test_value[param]"
+
+
+@pytest.mark.parametrize("marker", ("context", "having"))
+def test_swebench_pytest_strips_known_swe_context_pseudo_node_markers(
+    marker: str,
+) -> None:
+    base = _guard(RepositoryTestRunner.SWEBENCH_PYTEST)
+    guard = AuthoritativeGuardDescriptor(
+        guard_id=base.guard_id,
+        visibility=base.visibility,
+        source_path=base.source_path,
+        content_sha256=base.content_sha256,
+        evaluator_mount_path=base.evaluator_mount_path,
+        selector=base.selector,
+        role=base.role,
+        flaky_policy=base.flaky_policy,
+        expected_phase=base.expected_phase,
+        repository_test=RepositoryTestPlan(
+            runner=RepositoryTestRunner.SWEBENCH_PYTEST,
+            fail_to_pass=(f"tests/test_domain.py::{marker}::test_value",),
+            pass_to_pass=(),
+        ),
+    )
+
+    arguments = SWEBenchEvaluator().build_process_arguments(guard)
+
+    assert arguments[-1] == "tests/test_domain.py::test_value"
 
 def test_swebench_django_arguments_normalize_upstream_test_names() -> None:
     guard = _guard(RepositoryTestRunner.SWEBENCH_DJANGO)
 
     arguments = SWEBenchEvaluator().build_process_arguments(guard)
 
-    assert arguments[:7] == (
+    assert arguments == (
         "python",
         "tests/runtests.py",
         "--settings=test_sqlite",
         "--parallel=1",
         "-v",
         "1",
-        "tests.test_feature.test_feature",
+        "test_feature.test_feature",
+        "test_feature.test_regression",
     )
 
 

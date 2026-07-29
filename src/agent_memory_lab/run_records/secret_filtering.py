@@ -335,10 +335,35 @@ class RejectingExactValueRunRecordSecretFilter:
                 or not 0 <= after_generation <= current_generation
             ):
                 raise ValueError("after_generation must identify a completed secret scan")
-            batches = tuple(
-                batch for batch in self._byte_fingerprint_batches if batch[0] > after_generation
-            )
-        for _, keyed_batch, rolling_batch in batches:
+            if after_generation == 0:
+                keyed_batch = self._fingerprints_by_byte_length
+                rolling_batch = self._rolling_fingerprints_by_byte_length
+            else:
+                batches = tuple(
+                    batch
+                    for batch in self._byte_fingerprint_batches
+                    if batch[0] > after_generation
+                )
+                keyed_by_length: dict[int, set[bytes]] = {}
+                rolling_by_length: dict[int, set[int]] = {}
+                for _, keyed_fingerprints, rolling_fingerprints in batches:
+                    for byte_length, fingerprints in keyed_fingerprints:
+                        keyed_by_length.setdefault(byte_length, set()).update(fingerprints)
+                    for byte_length, fingerprints in rolling_fingerprints:
+                        rolling_by_length.setdefault(byte_length, set()).update(fingerprints)
+                keyed_batch = tuple(
+                    (byte_length, frozenset(fingerprints))
+                    for byte_length, fingerprints in sorted(
+                        keyed_by_length.items(), reverse=True
+                    )
+                )
+                rolling_batch = tuple(
+                    (byte_length, frozenset(fingerprints))
+                    for byte_length, fingerprints in sorted(
+                        rolling_by_length.items(), reverse=True
+                    )
+                )
+        if keyed_batch:
             self._reject_bytes_batch(content, keyed_batch, rolling_batch)
         with self._lock:
             if self._candidate_secret_generation != current_generation:

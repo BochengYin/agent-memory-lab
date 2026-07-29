@@ -6,10 +6,14 @@ order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
 The working tree implements Steps 1 through 10 as credential-free/local vertical
-slices plus retained evidence from two completed and one safely aborted,
-exactly authorized formal execution. The D76 abort root cause is repaired, the fresh
-D77/D78 production gates are closed, and the resulting D79 exact-manifest Step 10
-execution completed all six scheduled BenchmarkRuns:
+slices plus immutable retained evidence from completed and safely stopped,
+exactly authorized formal executions. The D79 core-v1 exact-manifest Step 10
+completed all six scheduled BenchmarkRuns. The later long-v1 attempts remain
+non-scoreable incident evidence. The exactly authorized D92 execution of the D91
+manifest safely stopped during the twenty-first BenchmarkRun and produced no audit,
+summary, or score. Its recurrence of the terminal `usage_sealed` surface is now
+repaired without another fixed-size Codex completed-event buffer, and the production
+evidence gates are intentionally open again pending fresh READY-reuse H2 evidence:
 
 - Disposable container and process feasibility checks that do not inspect host
   credentials.
@@ -23,10 +27,11 @@ execution completed all six scheduled BenchmarkRuns:
   `NoneMemoryMechanism`, seeded-readonly, and synthetic diagnostic mechanisms.
 - The four-task Flask `flask-extension-sequence` scenario and hash-pinned `core-v1`
   suite, validated with the local ReferenceSolutionAgent rather than a real model.
-- The separate hash-pinned `long-v1` authoring suite: 16 Django, 10 SymPy,
+- The separate hash-pinned `long-v1` suite: 16 Django, 10 SymPy,
   16 Sphinx, and three large FeatureBench/Pandas CodingTasks (45 total), with
-  per-task offline Git revisions and private authoritative SWE-bench test patches.
-  It leaves the completed `core-v1` suite unchanged. See
+  per-task offline Git revisions, private authoritative SWE-bench test patches,
+  and a 12-route digest-pinned evaluator catalog. It leaves the completed
+  `core-v1` suite unchanged. See
   [`docs/long-v1.md`](docs/long-v1.md).
 - A separately namespaced LongCodeBench context-pressure diagnostic, explicitly
   excluded from both core and long memory scores.
@@ -37,18 +42,25 @@ execution completed all six scheduled BenchmarkRuns:
   [`docs/claude-d79-forensic-rerun.md`](docs/claude-d79-forensic-rerun.md).
 
 Steps 1 through 9 have passed repository-wide credential-free/local verification. The
-current Step 10 exact-manifest gate has also completed: all six D79 formal
+historical core-v1 Step 10 exact-manifest gate completed: all six D79 formal
 BenchmarkRuns were sealed, audited, and scored without an infrastructure-invalid,
 benchmark-invalid, or experiment-contaminated disposition. This single repetition is
 execution evidence, not a statistically sufficient mechanism comparison. The older D71
 completed execution remains immutable historical evidence. The intervening D76
 current-runtime execution stopped safely at a reached `RunAbort`; it produced no
 experiment-level summary or score and does not add a mechanism-comparison result.
-The D77 fix raises both bounded Codex response-event observation limits from 64 KiB
-to 1 MiB so a legitimate large `response.completed` event can retain exact model and
-usage evidence; events above 1 MiB still poison terminal observation and fail closed.
-With Docker available, the complete repository suite passes with 3335 tests and 13 expected
-missing-fixture skips.
+The historical D77 fix raised both bounded Codex response-event observation limits
+from 64 KiB to 1 MiB. D92 reproduced the same terminal `usage_sealed` surface above
+the later fixed 4 MiB event buffer. Codex now uses bounded-state selective streaming
+JSON validation, so irrelevant large response fields are neither accumulated nor
+persisted; Claude retains its 4 MiB event bound. D90 H2 evidence, its runtime lock,
+and the executed D91/D92 manifest are historical because their gateway-program
+commitment predates this repair. The current formal gate is open pending fresh
+READY-reuse H2 evidence, two byte-identical runtime-lock/manifest builds, and a new
+exact-manifest authorization. Final post-repair repository verification is
+`3372 passed / 13 skipped`, including all 45 reference positions through their exact
+routed evaluators, both large-event streaming regressions, and the final exact-byte/
+JSON/UTF-8 review regressions.
 
 Useful free local commands include:
 
@@ -105,8 +117,12 @@ For schema/hash checks when Docker is intentionally unavailable, replace
 executable baseline UNVERIFIED` and must not be treated as executable validation.
 The same structural command can target
 `benchmarks/coding_agent_memory_continuity/suites/long-v1/suite.yaml`. Executable
-`long-v1` validation still requires new digest-pinned dependency images for its four
-repositories; it does not reuse, rebuild, or retag the frozen `core-v1` image.
+`long-v1` validation and production composition use its checked 12-route evaluator
+catalog and image build lock. All 45 reference solutions and all 12 exact image
+admissions pass locally, including exact dependency-version checks. Production
+artifact creation also pins the exact catalog and build-lock file bytes. These
+images do not reuse, rebuild, or retag the frozen
+`core-v1` image; readiness and manifest generation still do not authorize a formal run.
 
 `memorylab plan` validates and displays the resolved run count, balanced order,
 independent Agent/close deadlines, and maximum-duration estimate without starting a
@@ -137,6 +153,9 @@ hidden tests. Formal evidence is retained indefinitely. Diagnostics have a 90-da
 gate, but no artifact is pruned without a future independently encrypted replay archive. See
 [`docs/candidate-evidence.md`](docs/candidate-evidence.md) for the complete contract and the explicit
 limitation for historical runs whose candidate snapshots were already cleaned.
+Pending append-only secret-registry generations are merged by byte length before new or modified
+candidate bytes are scanned, avoiding one full traversal per historical registration while retaining
+the exact registered-byte guarantee and the fixed 120-second seal deadline.
 
 The deterministic local image/runtime gate is closed at current Agent image
 `sha256:a05d78d918297768482e968ab7cb8d729c28f14d69fe2d141a9f3d56c87c15f9`,
@@ -148,10 +167,26 @@ and evaluator image
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`;
 local verification combines exact image admission with topology inspection of the
 relay, tool surface, isolation, and provider-aware Codex workspace-write seccomp
-contract. The current project-owned Claude/Codex OAuth sources are `READY`.
-Fresh D78 READY-reuse envelopes passed through the declared gateways, and the
-D78 H2 v12 provider-native hook live result passed with cleanup proven and the
-exact gateway-program commitment in its canonical preimage.
+contract. The retained D78 evidence proves both project-owned OAuth sources were
+`READY` at that gate. A later D87 formal preflight found Claude `UNCERTAIN` and
+Codex `READY`; separately authorized Claude repair restored the source to
+`READY` generation 1. A fresh exact-manifest invocation then sealed thirteen raw BenchmarkRun
+outcomes before a fourteenth run safely stopped on the candidate-evidence
+deadline. No experiment audit or score was produced. The scan-complexity fix is
+covered by unit/integration and retained-snapshot performance evidence; formal
+retry still requires fresh exact-manifest authorization.
+The next authorized invocation retained 20 journals: 19 raw `FailedAt` outcomes,
+then a reached-position-6 infrastructure `RunAbort` in Codex / Django / None
+calibration when terminal `usage_sealed` failed. The remaining four runs did not
+start and no audit, summary, score, or report was produced. Cleanup was safe and
+no Agent Memory Lab Docker resource remained. A credential-free integration
+regression reproduces the exact failure above the former 1 MiB response-event
+bound; the current bounded fix and its new H2 commitment are documented in
+[`docs/long-v1.md`](docs/long-v1.md).
+Historical D90 READY-reuse envelopes passed through the declared gateways, and the
+D90 H2 v12 provider-native hook live result passed with cleanup proven and its then
+exact 4 MiB gateway-program commitment in the canonical preimage. The READY-reuse
+commands used two tool-free turns per provider and neither enrolled nor repaired OAuth.
 Enrollment is the only path allowed to display provider OAuth UI; later H2 and formal
 runs can only reuse pre-existing READY project Keychain items. Current retained OAuth
 evidence requires `agent-memory-lab.claude-oauth-refresh-live/v5` for Claude and
@@ -160,20 +195,39 @@ Codex v2 envelopes are historical evidence only and are rejected by the current
 runtime lock. The pre-D51 live-login entrypoints are retired as current gates; only
 the explicit project enrollment command may start provider login or OAuth UI.
 The current H2 v12 contract SHA-256 is
-`e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`;
+`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`;
 its sanitized capture/live result/provider evidence/project OAuth lifecycle/model
 observation schemas are v8/v10/v8/v1/v3. The live result and contract both bind the
 exact production gateway sidecar source SHA-256, so a pre-D73 H2 artifact is rejected.
 The current production gateway sidecar
 program SHA-256 is
-`79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`.
-The D78 runtime lock was regenerated twice from the fresh live evidence with
-byte-identical output; its SHA-256 is
-`6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`.
+`c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`.
+Codex completed events are now validated by a bounded-state selective streaming JSON
+observer: nesting, selected strings, and numeric tokens remain bounded, but irrelevant
+large response fields are never accumulated or persisted. Fatal streaming UTF-8,
+component-array path identity, and exact JSON whitespace rules close byte/path
+ambiguity; malformed events still fail closed. Terminal seal rejections retain only an allowlisted reason code in the partial
+record, so future incidents can distinguish malformed response evidence, model drift,
+incomplete streams, and other exactness failures without provider bodies.
+
+The D90 runtime lock was regenerated twice from its fresh live evidence with
+byte-identical output; its historical SHA-256 is
+`e9cafe6d27437d011e22cc3e2f1ee77019feddb3436caf064bf98a6525529bb4`.
 Two independently resolved, production-bound manifests were also byte-identical;
-the exact D79 Step 10 manifest SHA-256 is
-`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`.
-It was exactly authorized and completed all six scheduled runs. Every disposition is
+the resulting D91/D92 long-v1 Step 10 manifest SHA-256 was
+`3d854dc05b8e1c9b10e042e09aa6cccb106dd8fbcc6a4f958d53050af3b595d6`.
+It was exactly authorized and executed once. Twenty BenchmarkRuns sealed raw
+`FailedAt` outcomes; the twenty-first, Codex / Django / AI Wiki No Router, completed
+positions 1 through 6 on Attempt 1 and reached position 7 before Agent close failed at
+`usage_sealed`. The 165-record journal SHA-256 is
+`2220fb6b847933069645922d0d26a637b82b3f76804e767fbe23dab498a3c5f7`.
+The remaining three runs did not start, cleanup was proven safe, and no experiment
+audit, summary, score, or report was produced. The D90 H2 result, runtime lock, and
+D91 manifest are now historical evidence only because the current gateway source and
+H2 contract commitments changed. No new exact manifest can be formed until fresh H2
+evidence and two byte-identical runtime-lock/manifest builds exist. The historical D79 manifest
+`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`
+was exactly authorized and completed all six scheduled core-v1 runs. Every disposition is
 `Scored`, every audit is `clean`, every terminal summary commitment re-scores from its
 sealed record source, and the counts for `InfrastructureInvalid`, `BenchmarkInvalid`,
 and `ExperimentContaminated` are all zero. Codex completed 4/4 positions on Self
@@ -216,7 +270,8 @@ AI Wiki No Router, and the none calibration respectively; each later failure was
 clean benchmark outcome rather than an evidence or infrastructure failure.
 These D71/D72 hashes remain immutable historical evidence. Their old or absent
 gateway-program binding could not close the then-current D73 gates and cannot bind the
-current D77/D78 gateway/runtime evidence.
+historical D77/D78 gateway/runtime evidence; the D90 commitments above supersede
+them for any new formal execution.
 
 The separate credential-free D53 proof runs the current production image with
 `--cap-drop ALL` and adds exactly `CHOWN`, `DAC_READ_SEARCH`, `KILL`, `SETGID`,

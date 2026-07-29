@@ -27,6 +27,7 @@ from agent_memory_lab.authentication.official_oauth import (
 from agent_memory_lab.cli.build_application import (
     ExecutionAgentImageBinding,
     ExecutionEnvironmentConstructionSpec,
+    ExecutionEvaluatorCatalogBinding,
     ExecutionEvaluatorBinding,
 )
 from agent_memory_lab.cli.production_runtime import (
@@ -48,7 +49,12 @@ from agent_memory_lab.execution.hook_dispatch_relay import (
 )
 from agent_memory_lab.execution.tool_mediator import build_authoritative_tool_descriptor
 from agent_memory_lab.experiment_orchestrator.execute_run import FormalRunEnvironmentRequest
+from agent_memory_lab.experiment_orchestrator.formal_admission import (
+    FormalEvaluatorCatalog,
+    FormalEvaluatorCatalogRoute,
+)
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
+from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBenchEvaluator
 from agent_memory_lab.implementations.execution import production_docker
 from agent_memory_lab.implementations.execution.production_docker import (
     PRODUCTION_AI_WIKI_ARTIFACT_PATH,
@@ -93,6 +99,7 @@ from agent_memory_lab.models.experiment import (
     RuntimeContractPin,
     ScheduledBenchmarkRun,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.hook_dispatch import (
     HookCadenceEffectEvidence,
@@ -740,6 +747,88 @@ def test_formal_runtime_selects_the_exact_admitted_images_and_registers_run_clea
     assert cleanup_commands[0].cleanup_id == "production-docker-run-resources"
     assert environment.agent_image_content_id == selected_agent.image_content_id
     assert environment.evaluator_image_content_id == evaluator_image.image_content_id
+
+
+def test_formal_runtime_selects_only_the_scenario_evaluator_catalog_routes(
+    tmp_path: Path,
+) -> None:
+    selected_agent = _trusted_image(
+        tmp_path,
+        label="catalog-agent",
+        content_character="a",
+    )
+    selected_evaluator = _trusted_image(
+        tmp_path,
+        label="catalog-evaluator-selected",
+        content_character="d",
+    )
+    other_evaluator = _trusted_image(
+        tmp_path,
+        label="catalog-evaluator-other",
+        content_character="e",
+    )
+    catalog = FormalEvaluatorCatalog(
+        catalog_id="long-v1-evaluators",
+        content_sha256="1" * 64,
+        evaluator_id="swebench",
+        configuration_sha256="2" * 64,
+        routes=(
+            FormalEvaluatorCatalogRoute(
+                binding_id="selected",
+                scenario_id="scenario-1",
+                repository_revisions=("3" * 40,),
+                image=selected_evaluator,
+                resources=EvaluatorResourceProfile(
+                    memory="4g",
+                    tmpfs_size="1g",
+                    pids_limit=512,
+                ),
+            ),
+            FormalEvaluatorCatalogRoute(
+                binding_id="other",
+                scenario_id="scenario-2",
+                repository_revisions=("4" * 40,),
+                image=other_evaluator,
+                resources=EvaluatorResourceProfile(),
+            ),
+        ),
+    )
+    runtime = ProductionDockerExecutionEnvironmentRuntime(
+        construction_spec=ExecutionEnvironmentConstructionSpec(
+            declaration=_declaration(),
+            agent_images=(ExecutionAgentImageBinding("codex", selected_agent),),
+            evaluator=ExecutionEvaluatorCatalogBinding(
+                catalog=catalog,
+                evaluator=SWEBenchEvaluator(),
+            ),
+        )
+    )
+    cleanup_commands = []
+    scenario = type("Scenario", (), {"scenario_id": "scenario-1"})()
+
+    environment = runtime.create(
+        FormalRunEnvironmentRequest(
+            scheduled_run=ScheduledBenchmarkRun(
+                run_id="run-catalog",
+                block_id="block-catalog",
+                coding_agent_id="codex",
+                scenario_id="scenario-1",
+                repetition=1,
+                variant_id="none",
+                planned_ordinal=1,
+            ),
+            scenario=scenario,  # type: ignore[arg-type]
+            agent_image=selected_agent,
+            evaluator_image=None,
+            evaluator_catalog=catalog,
+            run_root=tmp_path / "run-catalog",
+            register_run_record_secret_values=lambda _: None,
+            register_environment_cleanup=cleanup_commands.append,
+        )
+    )
+
+    assert environment.evaluator_image_content_ids == (selected_evaluator.image_content_id,)
+    assert len(cleanup_commands) == 1
 
 
 def test_descriptor_drift_is_rejected_before_any_docker_resource_is_created(

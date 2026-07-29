@@ -46,7 +46,11 @@ from agent_memory_lab.authentication.project_oauth_keychain_store import (
     ProjectOAuthKeychainStoreFailed,
     ProjectOAuthRotationCommitReceipt,
 )
-from agent_memory_lab.cli.build_application import ExecutionEnvironmentConstructionSpec
+from agent_memory_lab.cli.build_application import (
+    ExecutionEnvironmentConstructionSpec,
+    ExecutionEvaluatorBinding,
+    ExecutionEvaluatorCatalogBinding,
+)
 from agent_memory_lab.execution.bounded_subprocess import run_bounded_subprocess
 from agent_memory_lab.execution.codex_workspace_write_seccomp import (
     codex_workspace_write_seccomp_security_opt,
@@ -66,6 +70,9 @@ from agent_memory_lab.execution.tool_mediator import (
     HARNESS_TOOL_MEDIATOR_IMPLEMENTATION_VERSION,
 )
 from agent_memory_lab.experiment_orchestrator.execute_run import FormalRunEnvironmentRequest
+from agent_memory_lab.experiment_orchestrator.formal_admission import (
+    FormalEvaluatorCatalogRoute,
+)
 from agent_memory_lab.implementations.agents.codex.declared_gateway import (
     build_codex_declared_gateway_global_arguments,
     validate_codex_declared_gateway_process_arguments,
@@ -86,6 +93,7 @@ from agent_memory_lab.implementations.execution.docker import (
     CommandRunner,
     DockerExecutionEnvironment,
     DockerExecutionError,
+    RepositoryRevisionEvaluatorBinding,
     _DockerAgentPhaseLease,
     _DockerCodingTaskEnvironment,
     _LeaseState,
@@ -1032,8 +1040,9 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         *,
         run_id: str,
         agent_image: TrustedContainerImageAdmission,
-        evaluator_image: TrustedContainerImageAdmission,
-        evaluator: Evaluator,
+        evaluator_image: TrustedContainerImageAdmission | None = None,
+        evaluator: Evaluator | None = None,
+        evaluator_catalog_routes: tuple[FormalEvaluatorCatalogRoute, ...] = (),
         command_runner: CommandRunner | None = None,
         absolute_deadline_command_runner: AbsoluteDeadlineCommandRunner | None = None,
         agent_process_runner: AgentProcessRunner | None = None,
@@ -1051,6 +1060,24 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         self._run_id = run_id
         self._agent_image_admission = agent_image
         self._evaluator_image_admission = evaluator_image
+        self._evaluator_catalog_routes = evaluator_catalog_routes
+        if evaluator_catalog_routes:
+            if evaluator_image is not None or not isinstance(evaluator, Evaluator):
+                raise ValueError(
+                    "catalog routes require one evaluator and no default evaluator image"
+                )
+            if any(
+                type(route) is not FormalEvaluatorCatalogRoute
+                for route in evaluator_catalog_routes
+            ):
+                raise ValueError(
+                    "evaluator_catalog_routes must contain FormalEvaluatorCatalogRoute values"
+                )
+        elif (
+            type(evaluator_image) is not TrustedContainerImageAdmission
+            or not isinstance(evaluator, Evaluator)
+        ):
+            raise ValueError("a default admitted evaluator image and evaluator are required")
         self._gateway_profile = gateway_profile
         self._credential_materializer = (
             credential_materializer or FailClosedCredentialMaterializer()
@@ -1090,10 +1117,23 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 raise ValueError("project OAuth dependencies require the project-source profile")
         arguments: dict[str, object] = {
             "agent_image": agent_image.image_content_id,
-            "evaluator_image": evaluator_image.image_content_id,
-            "evaluator": evaluator,
             "production_run_id": run_id,
         }
+        if evaluator_catalog_routes:
+            arguments["evaluator_bindings"] = tuple(
+                RepositoryRevisionEvaluatorBinding(
+                    repository_revision=revision,
+                    evaluator_image=route.image.image_content_id,
+                    evaluator=evaluator,
+                    resources=route.resources,
+                )
+                for route in evaluator_catalog_routes
+                for revision in route.repository_revisions
+            )
+        else:
+            assert evaluator_image is not None
+            arguments["evaluator_image"] = evaluator_image.image_content_id
+            arguments["evaluator"] = evaluator
         if command_runner is not None:
             arguments["command_runner"] = command_runner
         if agent_process_runner is not None:
@@ -1135,7 +1175,16 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
 
     @property
     def evaluator_image_content_id(self) -> str:
+        if self._evaluator_image_admission is None:
+            raise ValueError("catalog-backed runtime has no single evaluator image")
         return self._evaluator_image_admission.image_content_id
+
+    @property
+    def evaluator_image_content_ids(self) -> tuple[str, ...]:
+        if self._evaluator_catalog_routes:
+            return tuple(route.image.image_content_id for route in self._evaluator_catalog_routes)
+        assert self._evaluator_image_admission is not None
+        return (self._evaluator_image_admission.image_content_id,)
 
     def _run_gateway_command_at_deadline(
         self,
@@ -1690,8 +1739,24 @@ class ProductionDockerExecutionEnvironmentRuntime:
         if request.agent_image != selected_agent_image:
             raise ValueError("request agent image differs from construction spec")
         evaluator = self.construction_spec.evaluator
-        if request.evaluator_image != evaluator.image:
-            raise ValueError("request evaluator image differs from construction spec")
+        if type(evaluator) is ExecutionEvaluatorBinding:
+            if request.evaluator_image != evaluator.image or request.evaluator_catalog is not None:
+                raise ValueError("request evaluator image differs from construction spec")
+            selected_evaluator_image = evaluator.image
+            selected_catalog_routes: tuple[FormalEvaluatorCatalogRoute, ...] = ()
+        elif type(evaluator) is ExecutionEvaluatorCatalogBinding:
+            if request.evaluator_image is not None or request.evaluator_catalog != evaluator.catalog:
+                raise ValueError("request evaluator catalog differs from construction spec")
+            selected_catalog_routes = tuple(
+                route
+                for route in evaluator.catalog.routes
+                if route.scenario_id == request.scenario.scenario_id
+            )
+            if not selected_catalog_routes:
+                raise ValueError("scheduled scenario has no evaluator catalog routes")
+            selected_evaluator_image = None
+        else:
+            raise AssertionError("unsupported evaluator construction binding")
         request.register_environment_cleanup(_run_cleanup_command(request.scheduled_run.run_id))
         profile = next(
             (
@@ -1712,8 +1777,9 @@ class ProductionDockerExecutionEnvironmentRuntime:
         return ProductionDockerExecutionEnvironment(
             run_id=request.scheduled_run.run_id,
             agent_image=selected_agent_image,
-            evaluator_image=evaluator.image,
+            evaluator_image=selected_evaluator_image,
             evaluator=evaluator.evaluator,
+            evaluator_catalog_routes=selected_catalog_routes,
             gateway_profile=profile,
             credential_materializer=credential_materializer,
             credential_bootstrap_executor=credential_bootstrap_executor,

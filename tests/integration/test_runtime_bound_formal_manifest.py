@@ -48,10 +48,13 @@ from agent_memory_lab.implementations.authentication.project_oauth_source_runtim
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
 from agent_memory_lab.models.agent_setup import ResolvedToolArtifact
 from agent_memory_lab.models.experiment import (
+    EvaluatorCatalogRouteRuntimeDeclaration,
+    EvaluatorCatalogRuntimeDeclaration,
     ExecutionEnvironmentRuntimeDeclaration,
     ExecutionNetworkMode,
     ModelRequestParameter,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from tests.integration.test_formal_experiment_admission import (
     AdmissionAgent,
     DeclaredSetupMechanism,
@@ -355,6 +358,66 @@ def test_runtime_bound_manifest_round_trips_every_authorized_runtime_pin(
     assert wire["runtime"]["variants"][0]["variant_id"] == "declared-setup-variant"
     assert len(wire["runtime"]["variants"][0]["configuration_sha256"]) == 64
     assert wire["runtime"]["tool_mediators"] == []
+
+
+def test_schema_v4_runtime_manifest_round_trips_an_exact_evaluator_catalog(
+    tmp_path: Path,
+) -> None:
+    planned, bindings = _runtime_bindings(
+        tmp_path,
+        model_id="gpt-5.3-codex",
+        agent_content_digest_character="c",
+    )
+    runtime = build_formal_runtime_declaration(planned, bindings)
+    assert runtime.evaluator is not None
+    catalog_runtime = replace(
+        runtime,
+        evaluator=None,
+        evaluator_catalog=EvaluatorCatalogRuntimeDeclaration(
+            catalog_id="long-v1-evaluators-20260725",
+            content_sha256="1" * 64,
+            evaluator_id="swebench",
+            configuration_sha256="2" * 64,
+            routes=(
+                EvaluatorCatalogRouteRuntimeDeclaration(
+                    binding_id="pandas311",
+                    scenario_id="featurebench-pandas-large-3",
+                    repository_revisions=("3" * 40,),
+                    image=runtime.evaluator.image,
+                    resources=EvaluatorResourceProfile(
+                        memory="4g",
+                        tmpfs_size="1g",
+                        pids_limit=512,
+                    ),
+                ),
+            ),
+        ),
+    )
+    manifest = build_experiment_manifest(planned, runtime_declaration=catalog_runtime)
+    destination = tmp_path / "runtime-bound-manifest-v4.json"
+
+    write_experiment_manifest(manifest, destination)
+
+    assert manifest.schema_version == 4
+    assert load_experiment_manifest(destination) == manifest
+    wire = json.loads(destination.read_text(encoding="utf-8"))
+    assert wire["schema_version"] == 4
+    assert wire["runtime"]["evaluator"] is None
+    assert wire["runtime"]["evaluator_catalog"] == {
+        "catalog_id": "long-v1-evaluators-20260725",
+        "configuration_sha256": "2" * 64,
+        "content_sha256": "1" * 64,
+        "evaluator_id": "swebench",
+        "routes": [
+            {
+                "binding_id": "pandas311",
+                "image": wire["runtime"]["evaluator_catalog"]["routes"][0]["image"],
+                "repository_revisions": ["3" * 40],
+                "resources": {"memory": "4g", "pids_limit": 512, "tmpfs_size": "1g"},
+                "scenario_id": "featurebench-pandas-large-3",
+            }
+        ],
+    }
 
 
 @pytest.mark.parametrize(

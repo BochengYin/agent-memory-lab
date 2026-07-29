@@ -891,6 +891,25 @@ def test_frozen_snapshot_merges_registered_overlay_bytes_without_mutating_candid
     assert stat.S_IMODE((snapshot / relative_path).stat().st_mode) & 0o222 == 0
 
 
+def test_frozen_snapshot_omits_non_authoritative_candidate_git_metadata(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+
+    assert (materialized.candidate_source / ".git").is_dir()
+
+    snapshot = manager.freeze_evaluation_snapshot(
+        destination=tmp_path / "run/snapshots/gitless",
+    )
+
+    assert not (snapshot / ".git").exists()
+    assert (snapshot / "product.py").is_file()
+
+
 def test_freeze_rejects_a_replaced_candidate_root(tmp_path: Path) -> None:
     scenario = load_repository_scenario(
         _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")

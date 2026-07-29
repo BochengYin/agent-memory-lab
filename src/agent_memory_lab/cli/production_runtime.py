@@ -20,6 +20,7 @@ from agent_memory_lab.cli.build_application import (
     ExecutionAgentImageBinding,
     ExecutionEnvironmentConstructionSpec,
     ExecutionEvaluatorBinding,
+    ExecutionEvaluatorCatalogBinding,
     FormalRuntimeBindings,
 )
 from agent_memory_lab.cli.oauth_feasibility_binding import (
@@ -59,6 +60,8 @@ from agent_memory_lab.execution.tool_mediator import (
 )
 from agent_memory_lab.experiment_orchestrator.formal_admission import (
     FormalAgentRuntime,
+    FormalEvaluatorCatalog,
+    FormalEvaluatorCatalogRoute,
     FormalMemoryMechanismFactory,
 )
 from agent_memory_lab.experiment_orchestrator.plan_experiment import PlannedExperiment
@@ -76,6 +79,7 @@ from agent_memory_lab.implementations.authentication.project_oauth_source_runtim
     parse_project_oauth_source_runtime_configuration,
 )
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
+from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBenchEvaluator
 from agent_memory_lab.implementations.execution.production_docker import (
     ProductionDockerExecutionEnvironmentRuntime,
 )
@@ -105,10 +109,32 @@ from agent_memory_lab.models.experiment import (
     ModelRequestParameter,
     RuntimeContractPin,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorCatalog
 from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
+from agent_memory_lab.repository_scenario.evaluator_catalog import load_evaluator_catalog
 from agent_memory_lab.scheduler.balanced import build_experiment_schedule
 
 DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH = Path(__file__).with_name("core_v1_batch_1.runtime-lock.json")
+DEFAULT_LONG_V1_EVALUATOR_CATALOG_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "benchmarks"
+    / "coding_agent_memory_continuity"
+    / "suites"
+    / "long-v1"
+    / "evaluator-catalog.yaml"
+)
+DEFAULT_LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "tools"
+    / "long_v1_evaluator_images"
+    / "image-build.lock.json"
+)
+LONG_V1_EVALUATOR_CATALOG_CONTENT_SHA256 = (
+    "eb25f45917745a4c29b0dea0a3b9e6b3b4f1e6055ec87b5f08940d22ee4a6f74"
+)
+LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_CONTENT_SHA256 = (
+    "4ef30b653a3ba418bfce790397896065ef6bc6953b9398f437451f64805535da"
+)
 _RUNTIME_LOCK_SCHEMA_VERSION = "agent-memory-lab.production-runtime-lock/v3"
 _GATEWAY_PROFILE_AGGREGATE_SCHEMA_VERSION = (
     "agent-memory-lab.production-gateway-profile-aggregate/v1"
@@ -223,6 +249,7 @@ class ProductionRuntimeGate(StrEnum):
 class _SupportedPlanKind(StrEnum):
     CANONICAL_BATCH = "canonical_batch"
     CLAUDE_D79_FORENSIC = "claude_d79_forensic"
+    LONG_V1_BATCH = "long_v1_batch"
 
 
 class ProductionRuntimeGateError(ValueError):
@@ -283,6 +310,7 @@ def load_production_formal_runtime(
             detail="exact production inputs are not all pinned",
         )
     pins = {entry["pin_id"]: entry["content_sha256"] for entry in lock["required_pins"]}
+    evaluator_catalog = _load_long_v1_evaluator_catalog(planned_experiment, plan_kind)
     try:
         runtime = _select_locked_runtime(
             _parse_locked_runtime(lock["runtime"], pins),
@@ -294,7 +322,43 @@ def load_production_formal_runtime(
             ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
             detail=f"the production runtime declaration is invalid: {error}",
         ) from error
-    return _compose_runtime_bindings(runtime)
+    return _compose_runtime_bindings(runtime, evaluator_catalog=evaluator_catalog)
+
+
+def _load_long_v1_evaluator_catalog(
+    planned: PlannedExperiment,
+    plan_kind: _SupportedPlanKind,
+) -> EvaluatorCatalog | None:
+    if plan_kind is not _SupportedPlanKind.LONG_V1_BATCH:
+        return None
+    try:
+        catalog = load_evaluator_catalog(
+            DEFAULT_LONG_V1_EVALUATOR_CATALOG_PATH,
+            expanded_suite=planned.expanded_suite,
+        )
+        observed_build_lock_sha256 = hashlib.sha256(
+            DEFAULT_LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_PATH.read_bytes()
+        ).hexdigest()
+    except (OSError, ValueError) as error:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
+            detail=f"the long-v1 evaluator catalog is invalid: {error}",
+        ) from error
+    if (
+        catalog.content_sha256 != LONG_V1_EVALUATOR_CATALOG_CONTENT_SHA256
+        or observed_build_lock_sha256
+        != LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_CONTENT_SHA256
+        or catalog.catalog_id != "long-v1-evaluators-20260725"
+        or catalog.evaluator_id != "swebench"
+        or catalog.evaluator_configuration_sha256
+        != "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70"
+        or len(catalog.bindings) != 12
+    ):
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
+            detail="the long-v1 evaluator catalog identity differs from the admitted catalog",
+        )
+    return catalog
 
 
 def _load_runtime_lock(path: Path) -> dict[str, Any]:
@@ -1428,7 +1492,10 @@ def _select_locked_runtime(
     *,
     plan_kind: _SupportedPlanKind,
 ) -> _LockedRuntime:
-    if plan_kind is _SupportedPlanKind.CANONICAL_BATCH:
+    if plan_kind in (
+        _SupportedPlanKind.CANONICAL_BATCH,
+        _SupportedPlanKind.LONG_V1_BATCH,
+    ):
         return runtime
     agent_ids = frozenset(planned.plan.coding_agent_ids)
     mechanism_ids = frozenset(variant.mechanism_id for variant in planned.plan.variants)
@@ -1527,12 +1594,16 @@ def _derive_subset_execution_environment(
 
 def _compose_runtime_bindings(
     runtime: _LockedRuntime,
+    *,
+    evaluator_catalog: EvaluatorCatalog | None = None,
 ) -> FormalRuntimeBindings:
-    locked_images = tuple(agent.image for agent in runtime.agents) + (
-        runtime.evaluator.image,
-        runtime.gateway_image,
+    locked_images = (
+        tuple(agent.image for agent in runtime.agents)
+        + (() if evaluator_catalog is not None else (runtime.evaluator.image,))
+        + (runtime.gateway_image,)
     )
     admissions: dict[_LockedImage, TrustedContainerImageAdmission] = {}
+    catalog_admissions: dict[str, TrustedContainerImageAdmission] = {}
     try:
         with tempfile.TemporaryDirectory(prefix="agent-memory-lab-image-admission-") as directory:
             root = Path(directory)
@@ -1548,6 +1619,32 @@ def _compose_runtime_bindings(
                         "admitted image content ID differs from the exact runtime lock"
                     )
                 admissions[locked_image] = admission
+            if evaluator_catalog is not None:
+                for index, binding in enumerate(evaluator_catalog.bindings):
+                    admission = inspect_and_admit_container_image(
+                        ContainerImageAdmissionRequest(
+                            image_reference=binding.image_reference,
+                            expected_platform=binding.platform,
+                            expected_python_version=binding.python_version,
+                            expected_node_version=binding.node_version,
+                            expected_cli_versions=(),
+                            expected_dependency_versions=tuple(
+                                ContainerDependencyVersion(
+                                    name=value.name,
+                                    version=value.version,
+                                )
+                                for value in binding.dependencies
+                            ),
+                            expected_tools=(),
+                            image_role=ContainerImageRole.EVALUATOR,
+                        ),
+                        docker_client_root=root / f"catalog-image-{index}",
+                    )
+                    if admission.image_content_id != binding.image_content_id:
+                        raise ContainerImageAdmissionError(
+                            "admitted catalog image content ID differs from its exact binding"
+                        )
+                    catalog_admissions[binding.binding_id] = admission
     except (ContainerImageAdmissionError, OSError) as error:
         raise ProductionRuntimeGateError(
             ProductionRuntimeGate.IMAGE_ADMISSION_FAILED,
@@ -1578,12 +1675,33 @@ def _compose_runtime_bindings(
         )
         for locked in runtime.mechanisms
     )
-    evaluator = ExecutionEvaluatorBinding(
-        evaluator_id=runtime.evaluator.evaluator_id,
-        configuration_sha256=runtime.evaluator.configuration_sha256,
-        image=admissions[runtime.evaluator.image],
-        evaluator=PytestEvaluator(),
-    )
+    if evaluator_catalog is None:
+        evaluator = ExecutionEvaluatorBinding(
+            evaluator_id=runtime.evaluator.evaluator_id,
+            configuration_sha256=runtime.evaluator.configuration_sha256,
+            image=admissions[runtime.evaluator.image],
+            evaluator=PytestEvaluator(),
+        )
+    else:
+        evaluator = ExecutionEvaluatorCatalogBinding(
+            catalog=FormalEvaluatorCatalog(
+                catalog_id=evaluator_catalog.catalog_id,
+                content_sha256=evaluator_catalog.content_sha256,
+                evaluator_id=evaluator_catalog.evaluator_id,
+                configuration_sha256=(evaluator_catalog.evaluator_configuration_sha256),
+                routes=tuple(
+                    FormalEvaluatorCatalogRoute(
+                        binding_id=binding.binding_id,
+                        scenario_id=binding.scenario_id,
+                        repository_revisions=binding.repository_revisions,
+                        image=catalog_admissions[binding.binding_id],
+                        resources=binding.resources,
+                    )
+                    for binding in evaluator_catalog.bindings
+                ),
+            ),
+            evaluator=SWEBenchEvaluator(),
+        )
     locked_agents = {value.coding_agent_id: value for value in runtime.agents}
     sidecar_program = build_production_gateway_sidecar_program()
     try:
@@ -1662,7 +1780,10 @@ def _require_lock_plan(
     *,
     plan_kind: _SupportedPlanKind,
 ) -> None:
-    if plan_kind is _SupportedPlanKind.CLAUDE_D79_FORENSIC:
+    if plan_kind in (
+        _SupportedPlanKind.CLAUDE_D79_FORENSIC,
+        _SupportedPlanKind.LONG_V1_BATCH,
+    ):
         expected = {
             "plan_id": "core-v1-batch-1-preflight-proposal",
             "suite_id": "core-v1",
@@ -1852,7 +1973,35 @@ def _require_supported_plan(planned: PlannedExperiment) -> _SupportedPlanKind:
     )
     if forensic:
         return _SupportedPlanKind.CLAUDE_D79_FORENSIC
+    long_v1 = (
+        plan.suite_id == "long-v1"
+        and plan.suite_version == "1.0.0"
+        and plan.suite_content_sha256
+        == "351062e0b21e30979d25dfd40c5196efbbe573646dfe6ab99ebdc3968487c175"
+        and plan.scenario_ids
+        == (
+            "swe-context-django-16",
+            "swe-context-sympy-10",
+            "swe-context-sphinx-16",
+            "featurebench-pandas-large-3",
+        )
+        and plan.plan_id == "long-v1-batch-1-preflight-proposal"
+        and plan.coding_agent_ids == ("claude-code", "codex")
+        and observed_variants == canonical_variants
+        and plan.repetitions == 1
+        and plan.scheduling_policy.value == "balanced_interleaved"
+        and plan.randomization_seed == 1731
+        and plan.max_replacement_blocks == 0
+        and not plan.policy_overrides_present
+        and planned.resolved_run_count == 24
+        and planned.schedule.comparative is True
+    )
+    if long_v1:
+        return _SupportedPlanKind.LONG_V1_BATCH
     raise ProductionRuntimeGateError(
         ProductionRuntimeGate.UNSUPPORTED_PLAN,
-        detail="only the checked core-v1 batch or exact Claude D79 forensic plan is admitted",
+        detail=(
+            "only the checked core-v1 batch, exact Claude D79 forensic plan, "
+            "or checked long-v1 batch is admitted"
+        ),
     )

@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from agent_memory_lab.model_gateway.attempt_grant import (
+    AgentPhaseCloseDiagnosedFailure,
+    AgentPhaseCloseFailureReason,
     AgentPhaseClock,
     AgentPhaseCloseBarrier,
     AgentPhaseCloseEvidence,
@@ -1703,6 +1705,33 @@ class ProductionDeclaredGatewayRuntime:
             },
             timeout=timeout,
         )
+        if payload.get("command") == "seal_usage_rejected":
+            _require_exact_keys(
+                payload,
+                {
+                    "schema_version",
+                    "command",
+                    "binding",
+                    "reason_code",
+                    "raw_request_or_response_bodies_persisted",
+                    "raw_authorization_material_persisted",
+                },
+            )
+            _require_response_header(payload, "seal_usage_rejected")
+            binding = _require_binding(payload, grant.binding, "seal_usage_rejected")
+            if (
+                binding != grant.binding
+                or payload["raw_request_or_response_bodies_persisted"] is not False
+                or payload["raw_authorization_material_persisted"] is not False
+            ):
+                raise GatewayControlProtocolError("gateway usage rejection is not exact")
+            try:
+                reason = AgentPhaseCloseFailureReason(payload["reason_code"])
+            except (TypeError, ValueError):
+                raise GatewayControlProtocolError(
+                    "gateway usage rejection reason is invalid"
+                ) from None
+            raise AgentPhaseCloseDiagnosedFailure(reason)
         keys = {
             "schema_version",
             "command",

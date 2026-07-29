@@ -28,6 +28,11 @@ modified bytes are always scanned. Each verdict also records its append-only sec
 generation, so unchanged files are scanned against every secret registered by later rotations. A
 registry lease prevents registration from interleaving between scan and artifact fsync. This keeps
 long repository chains incremental without weakening the pre-seal check.
+When several registry generations remain to be checked, their keyed and rolling fingerprints are
+merged by byte length before the file is traversed. Each distinct secret length therefore requires
+one content pass rather than one pass per historical registration batch. A generation registered
+during an unlocked standalone scan is still detected by the existing generation check and a bounded
+follow-up scan; the production seal lease prevents that interleaving during artifact creation.
 Freeze, scan, and artifact fsync share a 120-second host wall-clock safety ceiling. Expiry aborts
 the run as infrastructure-invalid before evaluator execution. The standalone journal append occurs
 after the alarm is disarmed so an asynchronous signal cannot tear RunRecorder's atomic write/fsync

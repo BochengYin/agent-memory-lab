@@ -1,0 +1,268 @@
+{
+  "schema_version": "agent-memory-lab.long-v1-evaluator-image-build-lock/v1",
+  "platform": "linux/arm64",
+  "pandas_source_revision": "82fa27153e5b646ecdb78cfc6ecf3e1750443892",
+  "images": [
+    {
+      "binding_id": "django40",
+      "upstream_image": "swebench/sweb.eval.arm64.django_1776_django-14017@sha256:bbcda76fa6678908ba2c8703b06ab1ee48e5e917e072455063bd7d358abb473b",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-django40-probe:20260725",
+      "validated_base_content_id": "sha256:38240349fb21581d65c2e266be0e021e1600d877f60cec6a4c4e88e36b9c55eb",
+      "validated_base_purpose": "long-v1-django-4.0-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.8.20",
+      "admission_manifest": "admission-django40.json",
+      "admission_manifest_sha256": "381e96d647125259d13a17da53343bc8c49f52d103f76483e367856616dbb084",
+      "dependency_versions": [
+        {"name": "Django", "version": "4.0"},
+        {"name": "sqlparse", "version": "0.5.3"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-django40:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-django40@sha256:1a3a51c378f66eaa18973afc43906daede008a2e3f11ca60c2e19fc4c649c5db",
+      "output_content_id": "sha256:1a3a51c378f66eaa18973afc43906daede008a2e3f11ca60c2e19fc4c649c5db",
+      "output_purpose": "long-v1-django40-production-evaluator"
+    },
+    {
+      "binding_id": "django39",
+      "upstream_image": "swebench/sweb.eval.arm64.django_1776_django-16255@sha256:7eb27b351720d1a30577ef530056fbef0136c607357d8e98244a52a76ffd377c",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-django39-probe:20260725",
+      "validated_base_content_id": "sha256:f2383fa67dfc6e8e479e925f04e8e7b74e5181ff5eedd5ada8305de6e0a22b04",
+      "validated_base_purpose": "long-v1-django-4.1-4.2-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-django39.json",
+      "admission_manifest_sha256": "b912f6c12aefb52a3b161fe06bad5eb00d35f203b1c96a59747d429718b16c7f",
+      "dependency_versions": [
+        {"name": "Django", "version": "4.2.dev20221104112025"},
+        {"name": "sqlparse", "version": "0.5.3"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-django39:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-django39@sha256:75cab84c9f35c5ce3ecd39fa1e5a25852c29f421cfe2307e203c1611d629ebe4",
+      "output_content_id": "sha256:75cab84c9f35c5ce3ecd39fa1e5a25852c29f421cfe2307e203c1611d629ebe4",
+      "output_purpose": "long-v1-django39-production-evaluator"
+    },
+    {
+      "binding_id": "django311",
+      "upstream_image": "swebench/sweb.eval.arm64.django_1776_django-16801@sha256:acecce0d9c144f603ffab1151a7d8c36e33df1940fe9a89e6272288b7ae60b71",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-django311-probe:20260725",
+      "validated_base_content_id": "sha256:b84373e5c7a13085c6d59198ddd186a3cfb465c7f6e8e4ffb3c7ae8871356e02",
+      "validated_base_purpose": "long-v1-django-5.0-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.11.11",
+      "admission_manifest": "admission-django311.json",
+      "admission_manifest_sha256": "3531836ef469b8b8f117f5cf2f5a0a9dbaff1ad9c7e936615f34fdf8cb94aa21",
+      "dependency_versions": [
+        {"name": "Django", "version": "5.0.dev20230502184211"},
+        {"name": "sqlparse", "version": "0.5.3"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-django311:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-django311@sha256:03ab51e737602b0b83af8be07f484e327d912fbaf592e54b088543180a36d7be",
+      "output_content_id": "sha256:03ab51e737602b0b83af8be07f484e327d912fbaf592e54b088543180a36d7be",
+      "output_purpose": "long-v1-django311-production-evaluator"
+    },
+    {
+      "binding_id": "sympy",
+      "upstream_image": "swebench/sweb.eval.arm64.sympy_1776_sympy-18199@sha256:c3a81d6afde8de0ae88c8244fff0ac730650a74a17bad031ae3e360be701a329",
+      "validated_base_recipe": "sympy",
+      "validated_base_tag": "agent-memory-lab-long-v1-sympy:20260725",
+      "validated_base_content_id": "sha256:c112621464933cc059b2b653d9cf1f87f1a7611fcd5f041e0a37b7e8c203f01e",
+      "validated_base_purpose": "long-v1-sympy-1.6-1.9-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sympy.json",
+      "admission_manifest_sha256": "b3bc7e4afe2dae19633ceb602a51107a8df13eebbf6cc4846c9472e0cff12121",
+      "dependency_versions": [
+        {"name": "mpmath", "version": "1.3.0"},
+        {"name": "pytest", "version": "6.2.4"},
+        {"name": "sympy", "version": "1.6.dev0"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sympy:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sympy@sha256:6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "output_content_id": "sha256:6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "output_purpose": "long-v1-sympy-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx30",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-7440@sha256:fe693ad90e5e1e819ab4cd0056e1f4fc312d06836acf633d9bcd9be34788df40",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx30:20260725",
+      "validated_base_content_id": "sha256:8a624a3696b2f5456584093826d20b0c3a01fc7a707b52f390364e2a1645cc80",
+      "validated_base_purpose": "long-v1-sphinx-30-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx30.json",
+      "admission_manifest_sha256": "bed6d7e46e76c57ec6b3b99dc970cefbacf0986fa6e106e47ac2d369174f5bda",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.21.2"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "3.0.1.dev20250419"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx30:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx30@sha256:98b754b45044825c649f75b89891efd21148c6df12973ef9fbb3fd8182f75ed8",
+      "output_content_id": "sha256:98b754b45044825c649f75b89891efd21148c6df12973ef9fbb3fd8182f75ed8",
+      "output_purpose": "long-v1-sphinx30-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx33",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8265@sha256:943095ed7d38d6d8d56172e213244750220aacc9a6f00fe02f758c8c52e9e943",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx33:20260725",
+      "validated_base_content_id": "sha256:e06f87d1b2a54dd6beb59a6a3621913e608277cc9a91842e25c307531e3e5eb9",
+      "validated_base_purpose": "long-v1-sphinx-33-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx33.json",
+      "admission_manifest_sha256": "d9bb92baaec1740abb6a87c9d72d83c23fe5521641cae4540946055d66b6a5ff",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.21.2"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "3.3.0.dev20250419"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx33:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx33@sha256:f5ed0e5220c9ea3d41fac0e1d2a236361f1e71459ca41e486d37df9501b347c3",
+      "output_content_id": "sha256:f5ed0e5220c9ea3d41fac0e1d2a236361f1e71459ca41e486d37df9501b347c3",
+      "output_purpose": "long-v1-sphinx33-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx34",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8548@sha256:13eb34e644ef753836c4a741e1f76cd71fc45311b4836fa60f92558893402a44",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx34:20260725",
+      "validated_base_content_id": "sha256:bb97a49d7290494ed8b103248445a0682660335c469668f872f12fb9d2f063c1",
+      "validated_base_purpose": "long-v1-sphinx-34-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx34.json",
+      "admission_manifest_sha256": "f5b60a6fc0cf162821211e4b29a51094567151ed46661e6c53746e3b30e8f1de",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.21.2"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "3.4.0.dev20250419"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx34:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx34@sha256:b863b9281d5b1346017b592b00bed87f32324b52cfb1af2ed3ff7c4edad5de66",
+      "output_content_id": "sha256:b863b9281d5b1346017b592b00bed87f32324b52cfb1af2ed3ff7c4edad5de66",
+      "output_purpose": "long-v1-sphinx34-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx35",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8593@sha256:c95b374de6bdbc04722a7b83d3a818f91185a3d00aab1c6c1d477685d21ad5f5",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx35:20260725",
+      "validated_base_content_id": "sha256:af6c9a17fc8e42cbe7bed722320cb45f40275ce66a1b733d3c0d11b1693c05a9",
+      "validated_base_purpose": "long-v1-sphinx-35-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx35.json",
+      "admission_manifest_sha256": "d2c51e85abad1dd15c543e8ad7576d12e0781280a0eb3328817e5321fe2eed92",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.21.2"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "3.5.0.dev20250419"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx35:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx35@sha256:2735e3ac9e3a820ce0774815d240b8eb12660cf263654d6a88113b9a411c1181",
+      "output_content_id": "sha256:2735e3ac9e3a820ce0774815d240b8eb12660cf263654d6a88113b9a411c1181",
+      "output_purpose": "long-v1-sphinx35-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx40",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8638@sha256:044507d7eea94da265a5cb293c661dbe2e8c2d052b33c2bfb2accbb68cc796e6",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx40:20260725",
+      "validated_base_content_id": "sha256:bf25e46c3abb0b4d087df08d03ed916ff1c033d18a0b2e728d9cdfcff53a9a02",
+      "validated_base_purpose": "long-v1-sphinx-40-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx40.json",
+      "admission_manifest_sha256": "6b71d115e3ecd31fad1e11e89177608f700f185592220787035b1bdc279edada",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.21.2"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "4.0.0.dev20250419"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx40:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx40@sha256:2f8462519a9e724fbc73a95ed9fb07cca8b7ed68c791513d25fe18c2b95c30a1",
+      "output_content_id": "sha256:2f8462519a9e724fbc73a95ed9fb07cca8b7ed68c791513d25fe18c2b95c30a1",
+      "output_purpose": "long-v1-sphinx40-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx41",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-9230@sha256:e29c71fb7f1f577de4c14681688ed94d99b6ec2f8359e894d94761ad45894a7b",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx41:20260725",
+      "validated_base_content_id": "sha256:d6259424dd25e3e54b29f2582610b0025655eb298b6384034a42a5a6d40401c6",
+      "validated_base_purpose": "long-v1-sphinx-41-evaluator",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx41.json",
+      "admission_manifest_sha256": "f911bb0547177b6f49f0ac866fc681fdeaf9f2f6f30188c92bfdaecbd5de0ffa",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.17.1"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "4.1.0.dev20250419"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx41:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx41@sha256:90f8b21403fd0c5d181376f21e2bdfadb46326121f0a611d55f173a2b8abfba6",
+      "output_content_id": "sha256:90f8b21403fd0c5d181376f21e2bdfadb46326121f0a611d55f173a2b8abfba6",
+      "output_purpose": "long-v1-sphinx41-production-evaluator"
+    },
+    {
+      "binding_id": "sphinx72",
+      "upstream_image": "swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-10614@sha256:052b9b0af4fe1af1666ac314d61e70c3a8b49d36fc9f6331061b4162468350cb",
+      "validated_base_recipe": "swe",
+      "validated_base_tag": "agent-memory-lab-long-v1-sphinx-probe:20260725",
+      "validated_base_content_id": "sha256:45d6aead8260a4526c26899e8cb4c29fda9732c897d568d27578924d43a1259a",
+      "validated_base_purpose": "long-v1-sphinx-3.0-7.2-evaluator-probe",
+      "python_path": "/opt/miniconda3/envs/testbed/bin/python",
+      "python_version": "3.9.21",
+      "admission_manifest": "admission-sphinx72.json",
+      "admission_manifest_sha256": "f8a400d83f447d7b0e145100e02451c9737d156fec6e9d9463e9f2530a101094",
+      "dependency_versions": [
+        {"name": "docutils", "version": "0.20.1"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "Sphinx", "version": "7.2.0"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-sphinx72:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-sphinx72@sha256:fc948432b09dcba1a08e091e5216c2a57a3736edd4780eed319459b55467e921",
+      "output_content_id": "sha256:fc948432b09dcba1a08e091e5216c2a57a3736edd4780eed319459b55467e921",
+      "output_purpose": "long-v1-sphinx72-production-evaluator"
+    },
+    {
+      "binding_id": "pandas311",
+      "upstream_image": "python@sha256:20ec607c68642c64c73269ce245aa0f060913f4129d15d9687850aa158e6269c",
+      "validated_base_recipe": "pandas",
+      "validated_base_tag": "agent-memory-lab-long-v1-pandas:20260725",
+      "validated_base_content_id": "sha256:6d961f6b1f19630cee814220d505baa632efe8f2feb4d1cfa3150b1f02ae49dd",
+      "validated_base_purpose": "long-v1-featurebench-pandas-evaluator",
+      "python_path": "/usr/local/bin/python",
+      "python_version": "3.11.15",
+      "admission_manifest": "admission-pandas311.json",
+      "admission_manifest_sha256": "c391bee79f4cdf24480b88ea10c5ab261e49c5124e12e5c4e48d994c1fd1db58",
+      "dependency_versions": [
+        {"name": "Cython", "version": "3.0.12"},
+        {"name": "hypothesis", "version": "6.131.9"},
+        {"name": "Jinja2", "version": "3.1.6"},
+        {"name": "meson", "version": "1.7.0"},
+        {"name": "meson-python", "version": "0.17.1"},
+        {"name": "ninja", "version": "1.11.1.4"},
+        {"name": "numpy", "version": "2.2.6"},
+        {"name": "pandas", "version": "0+untagged.1.g82fa271"},
+        {"name": "pytest", "version": "8.3.5"},
+        {"name": "python-dateutil", "version": "2.9.0.post0"},
+        {"name": "pytz", "version": "2025.2"},
+        {"name": "tabulate", "version": "0.9.0"},
+        {"name": "tzdata", "version": "2025.2"},
+        {"name": "versioneer", "version": "0.29"},
+        {"name": "wheel", "version": "0.45.1"}
+      ],
+      "output_tag": "agent-memory-lab-long-v1-evaluator-pandas311:20260725",
+      "output_reference": "agent-memory-lab-long-v1-evaluator-pandas311@sha256:ec502fcb8d6db7cd037b0e23324f35422bd6eb12af777fb1220d21c74b49b24e",
+      "output_content_id": "sha256:ec502fcb8d6db7cd037b0e23324f35422bd6eb12af777fb1220d21c74b49b24e",
+      "output_purpose": "long-v1-pandas311-production-evaluator"
+    }
+  ]
+}

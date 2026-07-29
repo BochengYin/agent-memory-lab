@@ -82,18 +82,21 @@ byte-validates exactly one executable and these pins:
 Both probe hashes and the SessionEnd capability/lifecycle fields are covered by
 each strategy's canonical evidence hash and transitively by the provider
 cadence/effect digest. The v12 canonical live contract SHA-256 is
-`e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`.
+`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`.
 The production gateway sidecar program SHA-256 is
-`79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`.
+`c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`.
 The strict transport schemas are sanitized capture v8, live result v10,
 provider evidence v8, project OAuth provider lifecycle v1, and gateway model
 runtime observation v3. A request rejected locally for an exact model-runtime
 envelope mismatch records `model_runtime_mismatch`, performs no provider write,
 and seals exact zero usage without poisoning provider model observation. A
 provider response or response-body ambiguity still poisons that observation and
-fails closed. Model response-event and usage-line observation share one 1 MiB
-bound: a valid 128 KiB Codex completed event retains exact model/usage evidence,
-while an event above the bound still poisons the terminal seal.
+fails closed. Claude response-event and usage-line observation retain the 4 MiB
+bound. Codex uses bounded-state selective JSON validation with maximum nesting
+256, selected strings 4096 bytes, and number tokens 128 bytes; irrelevant large
+fields are never accumulated or persisted. Streaming UTF-8 is fatal, selected paths
+use JSON-stringified component arrays, only JSON's four whitespace code points are
+accepted, and malformed events fail closed.
 
 The explicit Codex enrollment relay keeps provider RPC and raw process streams
 inside the disposable Agent container. Its dedicated fixed envelope carries
@@ -224,12 +227,10 @@ SelfImprovementLoop handlers explicitly declare
 `context_only_read_only`. A future MemoryState- or workspace-mutating handler
 without a provider native event id fails during rendering.
 
-The current retained D78 Claude v5 and Codex v3 READY-reuse envelopes pass, and the
-D78 H2 v12 result supplies the pinned cadence and repeated-dispatch-effect evidence
-required for both provider CLI contracts. It binds D72's fail-closed stream-error
-hardening and D77's large-event observation bounds through the exact gateway program
-commitment and has closed the current
-runtime-lock input gate. The production image
+The retained D90 Claude v5 and Codex v3 READY-reuse envelopes passed, and the
+D90 H2 v12 result supplied the pinned cadence and repeated-dispatch-effect evidence
+required for both provider CLI contracts at its historical gateway-program
+commitment. The production image
 and runtime composition now install the exact relay profile at
 `/opt/agent-memory-lab/bin/hook-dispatch-relay`, prove its private ledger is not
 mounted into the candidate namespace, and are locally pinned to Agent image
@@ -241,14 +242,22 @@ and whose parent provenance is
 and evaluator image
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
 The current H2 semantic contract SHA-256 is
-`e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`;
-the current D78 passing H2 live result SHA-256 is
-`a28585aae5cd2463f668f6dbb5a6eb3700f0f4dbd267834f16ac07deff20c6ac`.
-The two current D78 runtime-lock builds were byte-identical with SHA-256
-`6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`;
+`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`;
+the historical D90 passing H2 live result SHA-256 is
+`7dfa26f42ae52eae0b63536d5a8bb05796ed518d512f34378ff85e7c8c9af1f2`.
+The two D90 runtime-lock builds were byte-identical with SHA-256
+`e9cafe6d27437d011e22cc3e2f1ee77019feddb3436caf064bf98a6525529bb4`;
 the two resulting production-bound manifests were byte-identical with SHA-256
-`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`.
-That digest was exactly authorized for D79 Step 10, which completed all six scheduled
+`3d854dc05b8e1c9b10e042e09aa6cccb106dd8fbcc6a4f958d53050af3b595d6`.
+That digest was exactly authorized and executed once as D92. It stopped safely
+during the twenty-first run's reached position 7 `usage_sealed` close; no audit,
+summary, score, or report was produced. The repaired sidecar source SHA-256 is
+`c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`.
+The source and contract change makes D90 H2, its runtime lock, and the D91/D92
+manifest historical evidence only. The current runtime-lock gate is open and
+requires fresh READY-reuse H2 evidence. The historical D78 manifest
+`05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`
+was exactly authorized for D79 Step 10, which completed all six scheduled
 runs with sealed source commitments, `Scored` dispositions, `clean` audits, and no
 infrastructure-invalid, benchmark-invalid, or contaminated outcome. Codex completed
 4/4 positions on all three variants; Claude completed prefix 2 on all three and then

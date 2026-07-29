@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "python_version": "3.9.21",
+  "node": null,
+  "cli_versions": [],
+  "dependency_versions": [
+    {"name": "docutils", "version": "0.20.1"},
+    {"name": "pytest", "version": "8.3.5"},
+    {"name": "Sphinx", "version": "7.2.0"}
+  ],
+  "tools": []
+}

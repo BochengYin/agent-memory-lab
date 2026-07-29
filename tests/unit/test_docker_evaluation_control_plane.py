@@ -13,6 +13,8 @@ from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBe
 from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionEnvironment,
     DockerExecutionError,
+    EvaluatorResourceProfile,
+    RepositoryRevisionEvaluatorBinding,
 )
 from agent_memory_lab.models.benchmark import (
     AuthoritativeGuardDescriptor,
@@ -294,6 +296,79 @@ def test_evaluator_uses_the_scenario_candidate_python_path(tmp_path: Path) -> No
     )
     assert "PYTHONPATH=/workspace/src" in environment_values
     assert execution.result.passed is True
+
+
+def test_repository_revision_selects_exact_evaluator_image_and_resources(
+    tmp_path: Path,
+) -> None:
+    request = replace(
+        evaluation_request(tmp_path),
+        repository_source=TaskRepositorySource(
+            bundle_path=PurePosixPath("private/repository_bundles/repository.bundle"),
+            content_sha256="a" * 64,
+            revision="1" * 40,
+            upstream_revision="2" * 40,
+        ),
+    )
+    runner = ScriptedDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_bindings=(
+            RepositoryRevisionEvaluatorBinding(
+                repository_revision="1" * 40,
+                evaluator_image="pandas-image@sha256:" + "b" * 64,
+                evaluator=PytestEvaluator(),
+                resources=EvaluatorResourceProfile(
+                    memory="4g",
+                    tmpfs_size="1g",
+                    pids_limit=512,
+                ),
+            ),
+        ),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    execution = environment.run_evaluation_phase(request)
+
+    create = next(call for call in runner.calls if call[1] == "create")
+    assert create[create.index("--memory") + 1] == "4g"
+    assert create[create.index("--pids-limit") + 1] == "512"
+    assert "/tmp:rw,noexec,nosuid,nodev,size=1g" in create
+    assert "pandas-image@sha256:" + "b" * 64 in create
+    assert execution.result.passed is True
+
+
+def test_repository_revision_without_an_exact_evaluator_binding_fails_closed(
+    tmp_path: Path,
+) -> None:
+    request = replace(
+        evaluation_request(tmp_path),
+        repository_source=TaskRepositorySource(
+            bundle_path=PurePosixPath("private/repository_bundles/repository.bundle"),
+            content_sha256="a" * 64,
+            revision="3" * 40,
+            upstream_revision="2" * 40,
+        ),
+    )
+    runner = ScriptedDockerRunner()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_bindings=(
+            RepositoryRevisionEvaluatorBinding(
+                repository_revision="1" * 40,
+                evaluator_image="evaluator-image@sha256:" + "b" * 64,
+                evaluator=PytestEvaluator(),
+            ),
+        ),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    with pytest.raises(DockerExecutionError, match="no exact evaluator binding"):
+        environment.run_evaluation_phase(request)
+
+    assert runner.calls == []
 
 
 def test_swebench_evaluation_mounts_a_private_authoritatively_patched_candidate(

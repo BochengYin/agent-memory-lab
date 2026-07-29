@@ -1,0 +1,13 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+RUN /opt/miniconda3/envs/testbed/bin/python -m pip install --no-cache-dir "pytest==6.2.4" \
+    && /opt/miniconda3/envs/testbed/bin/python -c 'import pytest; assert pytest.__version__ == "6.2.4"'
+
+ARG PURPOSE
+ARG UPSTREAM_IMAGE
+
+ENV PATH="/opt/miniconda3/envs/testbed/bin:/opt/miniconda3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+LABEL org.agent-memory-lab.purpose="${PURPOSE}" \
+      org.agent-memory-lab.upstream-image="${UPSTREAM_IMAGE}"

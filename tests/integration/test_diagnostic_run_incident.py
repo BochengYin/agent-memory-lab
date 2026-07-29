@@ -503,6 +503,63 @@ class CloseFailingEnvironment(ExecutionEnvironment):
         return evaluation_execution(request, passed=True)
 
 
+class AgentPhaseValueErrorTaskEnvironment(CodingTaskEnvironment):
+    def __init__(self) -> None:
+        self.open_request: OpenCodingTaskEnvironmentRequest | None = None
+
+    def bind_open_request(self, request: OpenCodingTaskEnvironmentRequest) -> None:
+        self.open_request = request
+
+    @contextmanager
+    def agent_phase(self, request: OpenAgentPhaseRequest):
+        del request
+        raise ValueError("synthetic Agent phase activation contract failure")
+        yield
+
+    @contextmanager
+    def finalization_phase(self, request: OpenFinalizationPhaseRequest):
+        del request
+        raise AssertionError("failed Agent phase activation must skip finalization")
+        yield
+
+    def close(self) -> EnvironmentCloseResult:
+        assert self.open_request is not None
+        phase_instance_id = "agent-phase-value-error:environment-close"
+        phase_evidence = lifecycle_evidence_for_request(
+            self.open_request,
+            evidence_id=f"{phase_instance_id}:evidence",
+            phase_instance_id=phase_instance_id,
+            policy_field=DeadlinePolicyField.ENVIRONMENT_CLOSE,
+            started_monotonic=300.0,
+            ended_monotonic=300.25,
+        )
+        return EnvironmentCloseResult(
+            EnvironmentCloseEvidence(
+                task_position=self.open_request.task_position,
+                environment_closed=True,
+                credential_state_destroyed=True,
+                evidence_integrity=True,
+                phase_evidence_id=phase_evidence.evidence_id,
+                resource_disposition=EnvironmentResourceDisposition.DESTROYED,
+            ),
+            phase_evidence,
+        )
+
+
+class AgentPhaseValueErrorEnvironment(ExecutionEnvironment):
+    def __init__(self) -> None:
+        self.task_environment = AgentPhaseValueErrorTaskEnvironment()
+
+    def open_coding_task_environment(
+        self, request: OpenCodingTaskEnvironmentRequest
+    ) -> CodingTaskEnvironment:
+        self.task_environment.bind_open_request(request)
+        return self.task_environment
+
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
+        return evaluation_execution(request, passed=True)
+
+
 class UntypedCloseFailingTaskEnvironment(CloseFailingTaskEnvironment):
     def close(self) -> EnvironmentCloseResult:
         raise ExecutionEnvironmentError("synthetic untyped close failure")
@@ -666,6 +723,43 @@ def test_reached_position_is_sealed_when_pre_setup_evaluator_fails(tmp_path: Pat
 
     assert recorder.position_reached(1) is True
     assert any(isinstance(envelope.payload, RunAbort) for envelope in recorder.envelopes)
+    assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
+    assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
+
+
+def test_agent_phase_activation_value_error_is_infrastructure_invalid_and_seals_position(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs()
+    recorder = RunRecorder(tmp_path / "records")
+
+    with pytest.raises(
+        DiagnosticRunError,
+        match="synthetic Agent phase activation contract failure",
+    ):
+        execute_diagnostic_run(
+            DiagnosticRunRequest(
+                "run-agent-phase-value-error",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                ReferenceSolutionAgent(scenario.bundle_root / "private/reference_solutions"),
+                NoneMemoryMechanism(),
+                AgentPhaseValueErrorEnvironment(),
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+            )
+        )
+
+    assert recorder.position_reached(1) is True
+    aborts = [
+        envelope.payload
+        for envelope in recorder.envelopes
+        if isinstance(envelope.payload, RunAbort)
+    ]
+    assert len(aborts) == 1
+    assert aborts[0].phase is RunPhase.AGENT
     assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
     assert recorder.envelopes[-1].payload is BenchmarkRunDisposition.INFRASTRUCTURE_INVALID
 

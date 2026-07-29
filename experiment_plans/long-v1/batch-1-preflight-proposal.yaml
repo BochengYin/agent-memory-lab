@@ -1,0 +1,31 @@
+# PROPOSED LONG-V1 PREFLIGHT PLAN ONLY.
+# This checked-in asset is not formal BenchmarkRun execution authorization.
+# It preserves core-v1 and requires a separately generated exact-manifest
+# authorization before any provider-backed execution.
+schema_version: 1
+plan_id: long-v1-batch-1-preflight-proposal
+suite_id: long-v1
+suite_version: 1.0.0
+suite_content_sha256: 351062e0b21e30979d25dfd40c5196efbbe573646dfe6ab99ebdc3968487c175
+scenario_ids:
+  - swe-context-django-16
+  - swe-context-sympy-10
+  - swe-context-sphinx-16
+  - featurebench-pandas-large-3
+coding_agent_ids:
+  - claude-code
+  - codex
+variants:
+  - variant_id: none-calibration
+    mechanism_id: none
+    role: calibration
+  - variant_id: ai-wiki-no-router
+    mechanism_id: ai_wiki_no_router@b6607b0-default-v1
+    role: production
+  - variant_id: self-improvement-loop
+    mechanism_id: pskoett_self_improvement_loop@20e64cec-full-hooks-v1
+    role: production
+repetitions: 1
+scheduling_policy: balanced_interleaved
+randomization_seed: 1731
+max_replacement_blocks: 0

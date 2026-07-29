@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "python_version": "3.11.15",
+  "node": null,
+  "cli_versions": [],
+  "dependency_versions": [
+    {"name": "Cython", "version": "3.0.12"},
+    {"name": "hypothesis", "version": "6.131.9"},
+    {"name": "Jinja2", "version": "3.1.6"},
+    {"name": "meson", "version": "1.7.0"},
+    {"name": "meson-python", "version": "0.17.1"},
+    {"name": "ninja", "version": "1.11.1.4"},
+    {"name": "numpy", "version": "2.2.6"},
+    {"name": "pandas", "version": "0+untagged.1.g82fa271"},
+    {"name": "pytest", "version": "8.3.5"},
+    {"name": "python-dateutil", "version": "2.9.0.post0"},
+    {"name": "pytz", "version": "2025.2"},
+    {"name": "tabulate", "version": "0.9.0"},
+    {"name": "tzdata", "version": "2025.2"},
+    {"name": "versioneer", "version": "0.29"},
+    {"name": "wheel", "version": "0.45.1"}
+  ],
+  "tools": []
+}

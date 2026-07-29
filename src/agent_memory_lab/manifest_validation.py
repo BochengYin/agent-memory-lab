@@ -22,11 +22,19 @@ class ManifestReader:
     def load_mapping(self, path: Path) -> dict[str, Any]:
         if not path.is_file():
             self._raise(f"missing manifest: {path}")
+        return self.load_mapping_bytes(path.read_bytes(), name=str(path))
+
+    def load_mapping_bytes(self, encoded: bytes, *, name: str) -> dict[str, Any]:
+        """Parse one already-read byte snapshot so callers can bind those exact bytes."""
+
+        if type(encoded) is not bytes:
+            self._raise(f"{name} must be supplied as exact bytes")
         try:
-            value = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as error:
-            raise self._error_type(f"invalid YAML in {path}") from error
-        return self.mapping(value, str(path))
+            decoded = encoded.decode("utf-8")
+            value = yaml.safe_load(decoded)
+        except (UnicodeDecodeError, yaml.YAMLError) as error:
+            raise self._error_type(f"invalid YAML in {name}") from error
+        return self.mapping(value, name)
 
     def mapping(self, value: Any, name: str) -> dict[str, Any]:
         if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):

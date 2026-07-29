@@ -1855,6 +1855,34 @@ class AgentPhaseCloseDeadlineExceeded(AttemptGrantError):
         super().__init__("agent-phase close barrier deadline exceeded")
 
 
+class AgentPhaseCloseFailureReason(str, Enum):
+    """Allowlisted, provider-data-free reason retained for a close rejection."""
+
+    CANCELLATION_INCOMPLETE = "cancellation_incomplete"
+    STREAM_DRAIN_UNPROVEN = "stream_drain_unproven"
+    QUIESCENCE_UNPROVEN = "quiescence_unproven"
+    ACTIVE_REQUESTS_PRESENT = "active_requests_present"
+    USAGE_SEGMENT_ALREADY_SEALED = "usage_segment_already_sealed"
+    USAGE_ATTRIBUTION_POISONED = "usage_attribution_poisoned"
+    UNKNOWN_LATE_USAGE = "unknown_late_usage"
+    MODEL_OBSERVATION_POISONED = "model_observation_poisoned"
+    MODEL_OBSERVATION_INEXACT = "model_observation_inexact"
+    RESPONSE_EVENT_MALFORMED = "response_event_malformed"
+    RESPONSE_EVENT_OVERSIZED = "response_event_oversized"
+    RESPONSE_MODEL_INEXACT = "response_model_inexact"
+    RESPONSE_STREAM_INCOMPLETE = "response_stream_incomplete"
+
+
+class AgentPhaseCloseDiagnosedFailure(AttemptGrantError):
+    """Internal signal carrying only one allowlisted safe reason code."""
+
+    def __init__(self, reason: AgentPhaseCloseFailureReason) -> None:
+        if type(reason) is not AgentPhaseCloseFailureReason:
+            raise ValueError("reason must be an AgentPhaseCloseFailureReason")
+        self.reason = reason
+        super().__init__(f"agent-phase close rejected: {reason.value}")
+
+
 class AgentPhaseCloseOperationFailed(AttemptGrantError):
     """One named close operation returned an invalid fail-closed result."""
 
@@ -1887,6 +1915,7 @@ class AgentPhaseClosePartialEvidence:
     grant_state: AttemptGrantState
     operations: tuple[str, ...]
     failed_operation: str
+    failure_reason: AgentPhaseCloseFailureReason | None = None
     gateway_revocation_started: GatewayRevocationStartedEvidence | None = None
     stopped_process_count: int | None = None
     gateway_cancellation: GatewayCancellationEvidence | None = None
@@ -1936,6 +1965,11 @@ class AgentPhaseClosePartialEvidence:
         if self.operations != full_prefix[: len(self.operations)]:
             raise ValueError("partial close operations must be an exact safe prefix")
         validate_stable_identifier("failed_operation", self.failed_operation)
+        if self.failure_reason is not None:
+            if type(self.failure_reason) is not AgentPhaseCloseFailureReason:
+                raise ValueError("failure_reason must be allowlisted or None")
+            if self.failed_operation != "usage_sealed":
+                raise ValueError("a safe failure reason is valid only for usage_sealed")
         expected_fields = (
             ("grant_revoke_started", "gateway_revocation_started"),
             ("agent_processes_stopped", "stopped_process_count"),
@@ -2125,7 +2159,11 @@ class AgentPhaseCloseBarrier:
         grant.begin_revoke()
         capture = _AgentPhaseCloseCapture(operations=[])
 
-        def partial(failed_operation: str, ended: float) -> AgentPhaseClosePartialEvidence:
+        def partial(
+            failed_operation: str,
+            ended: float,
+            failure_reason: AgentPhaseCloseFailureReason | None = None,
+        ) -> AgentPhaseClosePartialEvidence:
             return AgentPhaseClosePartialEvidence(
                 agent_phase=agent_phase,
                 resolved_close_timeout_seconds=close_timeout_seconds,
@@ -2135,6 +2173,7 @@ class AgentPhaseCloseBarrier:
                 grant_state=grant.state,
                 operations=tuple(capture.operations),
                 failed_operation=failed_operation,
+                failure_reason=failure_reason,
                 gateway_revocation_started=capture.gateway_revocation_started,
                 stopped_process_count=capture.stopped_process_count,
                 gateway_cancellation=capture.gateway_cancellation,
@@ -2144,7 +2183,10 @@ class AgentPhaseCloseBarrier:
                 usage_seal=capture.usage_seal,
             )
 
-        def fail(operation: str) -> None:
+        def fail(
+            operation: str,
+            failure_reason: AgentPhaseCloseFailureReason | None = None,
+        ) -> None:
             ended = _read_clock(self._clock)
             if ended >= close_deadline:
                 raise AgentPhaseCloseDeadlineExceeded(
@@ -2153,11 +2195,11 @@ class AgentPhaseCloseBarrier:
                     grant_state=grant.state,
                     close_started_monotonic=close_started,
                     close_deadline_monotonic=close_deadline,
-                    partial_evidence=partial(operation, ended),
+                    partial_evidence=partial(operation, ended, failure_reason),
                 )
             raise AgentPhaseCloseOperationFailed(
                 operation,
-                partial_evidence=partial(operation, ended),
+                partial_evidence=partial(operation, ended, failure_reason),
             )
 
         def ensure(operation: str) -> float:
@@ -2181,6 +2223,8 @@ class AgentPhaseCloseBarrier:
         def call(operation: str, callback: Callable[..., object], *args: object) -> object:
             try:
                 return callback(*args)
+            except AgentPhaseCloseDiagnosedFailure as error:
+                fail(operation, error.reason)
             except BaseException:
                 fail(operation)
 

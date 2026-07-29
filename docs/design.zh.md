@@ -680,7 +680,7 @@ ReferenceSolutionAgent 时，不需要修改 execute_run。
 | CodingAgent | claude_code / codex / reference_solution（diagnostic only） |
 | MemoryMechanism | none（calibration）/ seeded_readonly（diagnostic）/ AIWikiNoRouterMemory / SelfImprovementLoopMemory / 后续经验证的 Chat2Skill adapter（production） |
 | ExecutionEnvironment | local / docker |
-| Evaluator | PytestEvaluator / SWEBenchEvaluator（long-v1 authoring/validation；不注册、不进入 core-v1/batch-1） |
+| Evaluator | PytestEvaluator（core-v1）/ SWEBenchEvaluator + exact EvaluatorCatalog（long-v1；不改变 core-v1/batch-1） |
 | FeedbackProjector | sanitized_failure_feedback；后续可增加其他公开策略 |
 
 ## 目录
@@ -720,7 +720,7 @@ agent-memory-lab/
 │   │   │   ├── ai_wiki.py
 │   │   │   └── self_improvement_loop.py
 │   │   ├── execution/                # local / docker
-│   │   └── evaluators/               # PytestEvaluator；SWEBenchEvaluator 用于 long-v1 validation
+│   │   └── evaluators/               # PytestEvaluator；SWEBenchEvaluator 用于 long-v1 catalog routes
 │   ├── workspace/                    # 候选代码状态、reset、patch、checkpoint
 │   ├── feedback/                     # private evaluation -> public feedback
 │   ├── authentication/               # per-CodingTask 最小认证 + Attempt grants
@@ -740,7 +740,8 @@ agent-memory-lab/
 ├── experiment_plans/                 # 要比较的 variants 与重复次数
 ├── tools/
 │   ├── scenario_builders/             # 离线制作 RepositoryScenario
-│   └── feasibility_checks/           # OAuth、gateway、hook、session extraction 等验证
+│   ├── long_v1_evaluator_images/      # evaluator image recipes、admission assets 与 exact build lock
+│   └── feasibility_checks/            # OAuth、gateway、hook、session extraction 等验证
 └── tests/                             # unit / interface contract / integration / smoke
 ```
 
@@ -851,8 +852,9 @@ MemoryMechanism，也不会清空 mechanism-owned durable state。
 - `memory_mechanisms/`：none、seeded-readonly、AI Wiki、SelfImprovementLoop 等机制定义；每个实现只负责
   生成 `MemorySetupPlan`，不直接掌握 BenchmarkRun 的执行顺序。
 - `execution/`：LocalExecutionEnvironment 与 DockerExecutionEnvironment。
-- `evaluators/`：core-v1/batch-1 仍只注册 PytestEvaluator；SWEBenchEvaluator 服务于
-  long-v1 的结构/可执行验证，在新 evaluator images 与 exact formal manifest 获得独立准入前不进入正式 composition root。
+- `evaluators/`：core-v1/batch-1 仍只注册 PytestEvaluator；long-v1 的 production composition
+  通过 exact `(scenario_id, repository_revision)` catalog route 选择 SWEBenchEvaluator image 与
+  resource profile。两条 suite 的 evaluator declaration 互不替换；任何缺失或重叠 route 都 fail closed。
 
 所有 Evaluator implementations 必须把一个冻结代码状态归一化成 typed
 `EvaluationSnapshot`：每个 observation 包含稳定 test id、`visible | hidden`、outcome、执行状态和
@@ -1137,9 +1139,10 @@ replacement policy 决定是否补足。任何实现都禁止用字符串包含 
 - **下游**：experiment_orchestrator 和 implementations。
 - **为什么需要**：它是唯一同时知道 interface 和具体 implementation 的组装位置。
 
-`main.py` 只解析命令；`build_application.py` 在 core-v1 创建 Claude/Codex、none/seeded/AIWiki/
-SelfImprovementLoop、local/docker 与 PytestEvaluator 等对象并注入 execute_experiment/execute_run；
-SWEBenchEvaluator 已用于 long-v1 validation，但不注册到 core-v1/batch-1 composition root。
+`main.py` 只解析命令；`build_application.py` 创建 Claude/Codex、none/seeded/AIWiki/
+SelfImprovementLoop 与 local/docker 对象并注入 execute_experiment/execute_run。core-v1 绑定单一
+PytestEvaluator image；long-v1 绑定 SWEBenchEvaluator 与 12-route FormalEvaluatorCatalog，且该
+catalog 的 45 个 revision identities 必须精确覆盖 planned suite。
 
 `memorylab plan` 是只读操作：解析并验证 ExperimentPlan，展示 policy source、resolved
 AttemptPolicy/PhaseDeadlinePolicy、canonical/non-canonical verdict、完整 BenchmarkRun 数、平衡
@@ -2004,6 +2007,30 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 
 | D81 | D79 的 Claude 三个 Variant 都在 position 3 耗尽 10 Attempts，但历史 candidate workspace 已按旧协议清理，不能事后恢复代码级根因。新增 exact checked `core-v1-claude-d79-forensic-rerun-v1`：只包含 Claude Code × Self Improvement Loop / AI Wiki No Router / none 三个完整 RepositoryScenario chains，三个 Variant role 都是 `diagnostic`，schedule 是 `sequential_diagnostic`，因此不运行 Codex、不进入或改写 D79/core-v1 正式分数。production loader 仍先完整校验 repo-owned D78 runtime lock，再只派生 Claude Agent image、Claude gateway profile 及对应 contract pins；derived execution configuration hash 同时绑定 parent configuration digest 与 selected profile。任何 plan id、seed、role、policy、run count 或 source pin 近似值都 fail closed。执行仍使用 canonical AttemptPolicy、正式隔离/cleanup、READY-only project OAuth 和 `formal_indefinite` candidate evidence retention；无 implicit enrollment/repair/UI。必须先两次生成 byte-identical production-bound exact manifest，再取得该新 digest 的独立授权，旧 D79 authorization 不得复用。新 rerun 可以回答新 Attempts 的具体 patch/test trajectory；若未复现，不能把新成功倒推成旧 D79 根因 | 2026-07-25 |
 
+| D82 | D80 的 `long-v1` execution seam 已闭合且 `core-v1` 内容保持不变：新增 strict typed EvaluatorCatalog，以 exact `(scenario_id, synthetic repository revision)` 将全部 45 题 fail-closed 路由到 12 个 digest-pinned evaluator images，并把每条 route 的 memory/tmpfs/pids profile 纳入 formal schema-v4 runtime declaration。12 个 final images 均通过本地 capability admission，45/45 reference solutions 通过真实 evaluator；checked image-build lock 同时绑定 upstream image/revision、validated base、Python runtime、network-disabled admission layer 与 final content ID。production loader 只对 exact `long-v1-batch-1-preflight-proposal` 开放：2 Agents × 4 scenarios × 3 Variants = 24 BenchmarkRuns、270 scheduled CodingTask positions；它复用冻结 Agent/gateway/mechanism runtime lock，但不使用、不重建、不 retag core evaluator/Agent images 来制作 long-v1 evaluator。任何 catalog identity/config、route coverage、image digest、runtime version、resource、plan seed/order/role/policy/run-count drift 均在 artifact creation 前 fail closed。manifest generation 与 image/reference validation 均 credential-free，不构成 formal run 授权；正式执行仍必须等待最终 exact manifest SHA-256 的独立明确授权 | 2026-07-25 |
+
+| D83 | D82 的 final review 后将 evaluator artifact gate 从 semantic equality 收紧到 exact checked bytes：EvaluatorCatalog 与 image-build lock 的 SHA-256 分别固定为 `eb25f45917745a4c29b0dea0a3b9e6b3b4f1e6055ec87b5f08940d22ee4a6f74` 与 `4ef30b653a3ba418bfce790397896065ef6bc6953b9398f437451f64805535da`，任一换行或其他 byte drift 都在 manifest artifact creation 前 fail closed。12 条 binding 同时声明并由容器内 `importlib.metadata` 校验 exact evaluator-critical dependency versions；Pandas builder 从 checked lock 读取并验证 exact source revision `82fa27153e5b646ecdb78cfc6ecf3e1750443892` 与 clean tree。SWEBenchEvaluator 保留完整 parametrized/class node id，只把不完整 bracket id 降到完整 function selector，并显式处理 SWE-Context 的 `context`/`having` pseudo markers。ReferenceSolutionAgent diagnostic 对大文件改用每条编码后不超过 64 KiB 的有序 UTF-8 chunk，失败后从 overwrite chunk 重试；因此 Sphinx position 9 不再因单 environment entry 上限产生 transport failure。四条真实 evaluator reference chain 再次 45/45 通过，repository-wide suite 为 3359 passed / 13 skipped；双轴 review 无 documented-standard 或 spec finding。上述验证不运行 model/OAuth/BenchmarkRun，不构成 Step 10 授权，也不修改、重建或 retag frozen core-v1 image | 2026-07-25 |
+
+| D84 | 用户明确授权 D83 后生成的 exact long-v1 manifest `e038e025f247b3f9dfe6d836e2a58ba7417778d4651b55da061f6fcabc73a24d`，canonical Step 10 启动第一个 Claude / SymPy / Self Improvement Loop run。position 1 的 pristine evaluation 完成，但 memory setup 在 `self-improvement-skills` contribution 以 infrastructure attribution fail closed：CLI 接受了相对 `--artifact-root`，该相对路径继续成为 memory observation surface，随后被“absolute harness-owned Path”类型边界拒绝。run 封存 reached `RunAbort(phase=memory_setup, partial_state=setup_partial)`、`InfrastructureInvalid` 与 safe emergency cleanup；15 条 records 的 SHA-256 为 `c405f373c5f5edf1d0dc92bb82dd4dad11ff8d471423b8fdbcde3210b84cf6b6`。其余 23 个 BenchmarkRuns 未启动，未生成 experiment audit/summary/score/report，事后无 `aml-*` container/network/volume。TDD 回归先复现相对路径，再令 `_required_run_path` 在 admission 前 `.resolve()` 所有 required formal paths；修复后的 repository-wide suite 为 3360 passed / 13 skipped，45/45 long-v1 reference positions 再次通过，双轴 review 无 documented-standard 或 spec finding。修复不运行 OAuth repair、image build/pull/retag 或 push。正式重试前必须重新完成双份 deterministic manifest 与 fresh exact-manifest authorization | 2026-07-26 |
+
+| D85 | 用户重新明确授权 D84 的 exact manifest `e038e025f247b3f9dfe6d836e2a58ba7417778d4651b55da061f6fcabc73a24d` 后，以全部 required paths 的 absolute form 再次启动 canonical Step 10。第一个 Claude / SymPy / Self Improvement Loop run 的 position 1 已完成 pristine evaluation、memory setup 与 task-entry evaluation，但在打开首个 Agent phase 时拒绝 suite 的 `agent_phase_timeout_seconds=14400`，因为冻结 production gateway 的既有 contract 上限是 7200 秒；没有模型请求、OAuth repair 或 enrollment，也没有生成 score。formal wrapper 写下 safe emergency cleanup，但底层未分类的 `ValueError` 绕过 reached-position terminal sealing，留下 12 条不完整 records，SHA-256 为 `0e44883c6d80fe25777999c65ef46d67a714de0a9fb0c667b4b230ee92493ccb`，没有 `RunAbort`、`PositionSealed` 或 disposition；其余 23 runs 未启动。该 artifact 作为不可改写的 non-scoreable incident evidence 保留。TDD 修复在 canonical suite loader 中于 artifact creation 前拒绝大于 7200 秒的 Agent phase，`long-v1` 改为 7200 秒并重绑定 suite byte hash；Agent-phase activation 的未分类 contract `ValueError` 现在封存为 reached `RunAbort(phase=agent, partial_state=agent_partial)`、`PositionSealed` 与 `InfrastructureInvalid`。冻结 production image/source files 保持逐字节不变，不 rebuild/retag。45/45 reference positions 通过真实 evaluator，repository-wide suite 为 3362 passed / 13 skipped。旧 `e038…` manifest 因 suite bytes 改变已永久失效；只有完成双轴 review、双份 deterministic manifest 并取得新 exact digest 授权后才可再次启动 Step 10 | 2026-07-26 |
+
+| D86 | D85 修复后，完整 repository suite 为 3362 passed / 13 skipped，四条 long-v1 reference chains 的 45/45 positions 再次通过真实 evaluator；最终 Spec Compliance Review 为 0 actionable findings，Code Quality / documented-standards review 为 0 hard findings。两次独立 `memorylab plan --bind-production-runtime` 输出逐字节相同的 schema-v4 manifest，SHA-256 为 `9e65dc6eabc6a4eeb6da939600de21d55a1b76e800ce15a5a4e8511daceffc31`；它绑定 suite byte SHA `351062e0b21e30979d25dfd40c5196efbbe573646dfe6ab99ebdc3968487c175`、24 BenchmarkRuns、270 scheduled positions、canonical 5 Attempts 与 7200 秒 Agent phase。manifest generation 没有启动 model/OAuth/BenchmarkRun，也没有 build/pull/retag image 或 push。该 manifest 只是新的 Step 10 candidate；必须取得用户对这个 exact digest 的新明确授权后才能执行，任何 `e038…` 或更早 authorization 均不得复用 | 2026-07-26 |
+
+| D87 | 用户明确授权 D86 exact manifest `9e65dc6eabc6a4eeb6da939600de21d55a1b76e800ce15a5a4e8511daceffc31` 后，canonical Step 10 在 artifact creation 与任何 BenchmarkRun/model/evaluator 之前由 formal project OAuth readiness gate 拒绝：secret-free per-provider preflight 确认 Claude=`UNCERTAIN`、Codex=`READY` generation 233。没有创建 run artifact，也无 `aml-*` container/network/volume。结合 D85 已打开 Claude CodingTask environment、未分类 activation `ValueError` 又绕过正常 task-environment close 的事实，当前证据支持“D85 stale Claude lease 被下一次 `require_ready` 从 `IN_USE` 安全固化为 `UNCERTAIN`”这一推断；不能把它描述成已观察到的 provider/OAuth token failure。D85 的 reached-error sealing 修复会让同类错误进入标准 close/release 路径，但既有 `UNCERTAIN` item 只能在独立明确授权后用 exact Claude repair command 重新 enrollment；formal runner 禁止 implicit repair/UI。本次 authorization 已由失败的 CLI invocation 消耗；repair 成功后，Step 10 仍需对 current exact manifest 的新明确授权 | 2026-07-26 |
+
+| D88 | 用户独立授权的 exact Claude repair 完成五阶段 enrollment，source 回到 `READY` generation 1，disposable credential container destruction proven；随后 fresh authorization 启动 D86 exact manifest。前 13 个 BenchmarkRuns 均封存 raw `FailedAt`，第 14 个 Codex / FeatureBench Pandas / AI Wiki No Router 在 reached position 1 的 evaluation phase、首个 `AttemptRecord` 前因 candidate-evidence 120 秒 host deadline 中止：21-record journal SHA-256 为 `8ac7c64df4bd7b9eade061db3f4d530379e126cfee6e19bbc7344974c738e5e9`，终态是 `RunAbort(partial_state=agent_partial, evidence_integrity=false)`、`InfrastructureInvalid`、environment/credential destruction proven、`resource_cleanup_safe=true`、`batch_continuation_safe=false`；剩余 10 runs 未启动，未生成 audit/summary/score/report，前 13 个 raw outcomes 不得单独评分。只读元数据确认 attempt snapshot 新增 1,415 个 `.pyc`，apparent bytes 从 54,107,148 增至 85,310,660；secret filter 原先按每个历史 credential-registration generation 重复遍历新增 bytes，随长 batch 线性放大。修复把所有 pending generations 的 keyed/rolling fingerprints 按 byte length 合并后每种长度只遍历一次，保留 append-only generation、exact registered-byte rejection、完整 evaluator-visible tree 与既有 120 秒上限；既有 interleaved-generation 补检仍成立。相关 78 tests 与 repository-wide 3364 passed / 13 skipped 通过；同一 snapshot 在 64 个合成 generations × 3 种长度下 51.483 秒完成（empty registry 13.943 秒）。不修改 core-v1，不 rebuild/retag frozen production image；任何重试仍须双份 deterministic current manifest 与 fresh exact authorization，不得隐式续跑 | 2026-07-26 |
+
+| D89 | 用户再次明确授权 D86 exact manifest 后，canonical long-v1 Step 10 保留 20 份 journals：前 19 个 BenchmarkRuns 均封存 raw `FailedAt`，第 20 个 Codex / Django / None calibration 在 position 1–5 全部 Attempt 1 green 后，于 reached position 6 的 Agent close 失败。partial close 证明 revoke、process stop、inflight cancellation、两类 stream drain、process/gateway quiescence 与 `before_usage_seal_completed` 全部成功；`usage_sealed` 在 close 开始约 1.087 秒后返回 `operation_failed`，并非耗尽 120 秒 close budget。142-record journal SHA-256 为 `527d9e25ea4e6dddae562909f9ca117cc801ebfb9d2e9f67384ea76fdfaeea24`，终态为 `RunAbort(phase=agent, partial_state=agent_partial, evidence_integrity=false)`、`InfrastructureInvalid`、`resource_cleanup_safe=true`、`batch_continuation_safe=false`；其余 4 runs 未启动，未生成 MemoryAudit、summary、score 或 report，前 19 个 raw outcomes 不得单独发布为 formal comparison。累计 106 个已完成 Attempts 均有对应 `AttemptCandidateEvidence`；事后无 `aml-*` container/network/volume。fixed abort metadata 未保留 sidecar 内部 rejection predicate，因此不能把某个 exactness predicate 描述为 artifact 直接证明 | 2026-07-27 |
+
+| D90 | credential-free production-sidecar integration seam 用合法且略超 1 MiB 的 Codex `response.completed` 在 0.79 秒稳定复现与 D89 相同的 `usage_sealed` failure；这使旧 response-event bound 成为当前最强、可重复的根因解释，但因 D89 未保留内部 predicate，结论保持为 evidence-backed inference。TDD 将 usage-line 与 response-event 的同一 bounded limit 从 1 MiB 提到 4 MiB，与既有 4 MiB Agent process output envelope 对齐：1 MiB-plus event 必须封存 exact model identity 与 input/output/cache usage，4 MiB-plus event 仍 poison 并 fail closed，raw provider body 仍不持久化。current sidecar program SHA-256 为 `e0906a1422dea8adcf3170cb1468ca4fdf9bc0b5246adc0c08d8b49196ff330b`，H2 v12 semantic contract SHA-256 为 `c39d915185c1fe0f25115bfd65261b2918150f1ed58138a553fc2f634e13a25d`；gateway 邻域测试与 142 项纯本地 H2 contract/parser tests 通过。旧 retained H2 result 与 repo-owned runtime lock 因 exact host commitment 改变而按设计失效，current gate 为 OPEN；必须先取得独立授权的 Claude/Codex READY-reuse canonical H2 live evidence，再重建 byte-identical runtime lock/manifest 并为新的 exact manifest 单独授权。D60 frozen production image 不 rebuild/retag，core-v1 内容与历史分数不变 | 2026-07-27 |
+
+| D91 | 用户分别授权的 D90 live gates 均从既有 project-source `READY` 开始且没有 repair、enrollment 或 UI。Claude v5 与 Codex v3 READY-reuse envelopes SHA-256 分别为 `37a7bb41b52e5bfb51b8aa5af77fa000c77a16b9cca77359037d38cd1d88d2d1` 与 `1898e333dd53d6f5c1cd96058fd79dde447a37b7cb91cb712e9e3480c389a5fc`；canonical H2 v10 artifact SHA-256 为 `7dfa26f42ae52eae0b63536d5a8bb05796ed518d512f34378ff85e7c8c9af1f2`，四个 strategy 的 received/provider/denied 仍为 Claude `5/5/0`、`5/5/0` 与 Codex `10/5/5`、`8/5/3`，总模型轮次 14/16，cleanup 与 project-source destruction/release proven。两次独立 runtime-lock build 逐字节相同，SHA-256 为 `e9cafe6d27437d011e22cc3e2f1ee77019feddb3436caf064bf98a6525529bb4`；final review 修复 Pandas builder 的 clean-tree gate 后，又两次生成 production-bound long-v1 manifest，输出仍逐字节相同，SHA-256 为 `3d854dc05b8e1c9b10e042e09aa6cccb106dd8fbcc6a4f958d53050af3b595d6`，绑定 24 BenchmarkRuns 与 270 positions。该 review 发现旧 `--untracked-files=no` 会漏掉 untracked build inputs；TDD 改为 exact `--untracked-files=all` 并拒绝任意 porcelain output。最终 repository suite 为 3366 passed / 13 skipped，四条真实 evaluator reference chains 的 45/45 positions 通过。Step 10 尚未运行，该 manifest 只有在用户对 exact digest 新明确授权后才可执行。D60 frozen production image、core-v1 历史 artifacts 与分数不变，未 build/pull/retag image 或 push | 2026-07-28 |
+
+| D92 | 用户授权 D91 exact manifest `3d854dc05b8e1c9b10e042e09aa6cccb106dd8fbcc6a4f958d53050af3b595d6` 后，canonical long-v1 Step 10 只执行一次。前 20 个 BenchmarkRuns 封存 raw `FailedAt`；第 21 个 Codex / Django / AI Wiki No Router 在 positions 1–6 Attempt 1 green 后到达 position 7，Agent phase 约 740.265 秒。close 的 revoke、process stop、inflight cancellation、stream drain、process/gateway quiescence 与 `before_usage_seal_completed` 全部完成，`usage_sealed` 在独立 120 秒 close budget 开始约 1.352 秒后失败；165-record journal SHA-256 为 `2220fb6b847933069645922d0d26a637b82b3f76804e767fbe23dab498a3c5f7`。terminal 为 reached-position-7 `RunAbort`、`InfrastructureInvalid` 与 safe cleanup；其余 3 runs 未启动，未运行 MemoryAudit，未生成 summary/score/report。artifact 未保留内部 predicate，因此“大于 4 MiB 的 Codex completed event”仍是 evidence-backed inference。TDD 改为 bounded-state selective streaming JSON validation：nesting 256、selected string 4096 bytes、number token 128 bytes；irrelevant large fields 不累计或持久化，8 MiB-plus 合法 event 封存 exact model/usage，malformed event fail closed。terminal rejection 仅保留 binding-checked allowlisted reason enum，不含 raw provider data。current sidecar SHA-256 `9bcbe213c583358efc22796564c11f6a2752128300fa73a85fa374c3309208f5`，H2 v12 contract SHA-256 `752a2aa33a81ce3c4dbb260e92a2ce04724b3f09f67c3235304be5ba9a5dfbdc`；D90 H2/runtime lock 与 D91/D92 manifest 成为历史 evidence，current gate 重新 OPEN，必须 fresh READY-reuse H2、两次 byte-identical runtime-lock/manifest 与新的 exact-manifest authorization 后才能再跑 Step 10。frozen image 不 rebuild/retag，core-v1 分数不变，未 push | 2026-07-29 |
+
+| D93 | D92 修复后的最终双轴 review 发现并以 TDD 关闭四个 exactness 缺口：EvaluatorCatalog 现在只解析提供 content SHA-256 的同一 byte snapshot，不再按路径二次读取；Codex streaming observer 的 selected path 改为无 NUL collision 的 JSON-stringified component arrays；仅接受 JSON 标准四个 whitespace code points；每个 response 使用 fatal streaming UTF-8 decoder，invalid bytes 不再被替换字符掩盖。相应 red tests 均先复现旧行为，再验证 exact-byte、NUL-key、NBSP 与 invalid-UTF-8 边界 fail closed；两处非规范 Task 术语也改回 CodingTask。current sidecar SHA-256 为 `c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`，H2 v12 semantic contract SHA-256 为 `9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`。focused suite 86 passed，完整 repository suite 3372 passed / 13 skipped；最终 Standards 与 Spec review 均为 0 findings。D90–D92 live/runtime/manifest artifacts 仍为不可改写历史 evidence，current formal gate 保持 OPEN；fresh READY-reuse H2、两次 byte-identical runtime-lock/manifest 与新的 exact-manifest authorization 仍是下一次 Step 10 的必要条件。D60 frozen image、core-v1 历史分数不变，未 build/pull/retag image 或 push | 2026-07-29 |
+
 ## Container execution feasibility checks
 
 代码使用描述性目录名放在 `tools/feasibility_checks/container_execution_*`，结论写入对应
@@ -2036,9 +2063,9 @@ docs。每个检查只回答一个高风险问题：
    的五个 registrations，Codex pin 官方支持的四个 registrations，并把缺少 native `SessionEnd`
    固化为 capability finding；process/session close evidence 不得冒充 native hook cadence。当前 canonical
    contract SHA-256 为
-   `e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`，production gateway
+   `c39d915185c1fe0f25115bfd65261b2918150f1ed58138a553fc2f634e13a25d`，production gateway
    sidecar program SHA-256 为
-   `79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`；sanitized
+   `e0906a1422dea8adcf3170cb1468ca4fdf9bc0b5246adc0c08d8b49196ff330b`；sanitized
    capture/live result/provider evidence/project OAuth lifecycle/model observation schemas 为
    v8/v10/v8/v1/v3。H2 contract pins 与 passing live result 顶层都必须绑定上述 exact sidecar
    program digest，installed parser 与 runtime-lock builder 共同拒绝 pre-D73 artifact。Claude 2xx stream `error` 必须是唯一 terminal JSON event；其后任何
@@ -2125,7 +2152,8 @@ artifacts；禁止修改宿主原始凭证。
    + PytestEvaluator + MemoryAudit，使用 pristine guard overlay 与短 non-canonical deadlines 跑通一个
    CodingTask、一个 Attempt 和严格 local/network-free 的只读 finalization，并证明 candidate test
    tampering 无法制造 PASS、timeout attribution 正确且 finalize model usage 为零。此阶段
-   SWEBenchEvaluator 对 core-v1 保持 deferred；D80 后仅用于 long-v1 authoring/validation。
+   SWEBenchEvaluator 对 core-v1 保持 deferred；D82 后仅由 long-v1 的 exact evaluator catalog
+   在独立 production composition 中选择。
 4. 在同一个 CodingTask 增加失败后的第二 Attempt，验证 PublicFeedback 回到同一个
    CodingTaskSession、session id 不变、setup 不重复；同时覆盖正常、timeout、parser error
    和 transport exception，证明 phase exit 后 snapshot 稳定、旧 AttemptGrant 已撤销、

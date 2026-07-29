@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "python_version": "3.8.20",
+  "node": null,
+  "cli_versions": [],
+  "dependency_versions": [
+    {"name": "Django", "version": "4.0"},
+    {"name": "sqlparse", "version": "0.5.3"}
+  ],
+  "tools": []
+}

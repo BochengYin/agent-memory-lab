@@ -33,7 +33,7 @@ from agent_memory_lab.models.memory import validate_stable_identifier
 
 PROVIDER_HOOK_LIVE_RESULT_SCHEMA_VERSION = "agent-memory-lab.provider-native-hook-live-result/v10"
 PROVIDER_HOOK_LIVE_CONTRACT_SHA256 = (
-    "e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd"
+    "9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f"
 )
 PROVIDER_HOOK_PROVIDER_EVIDENCE_SCHEMA_VERSION = (
     "agent-memory-lab.provider-native-hook-provider-evidence/v8"

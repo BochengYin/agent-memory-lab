@@ -24,6 +24,7 @@ from agent_memory_lab.experiment_orchestrator.execute_run import (
 )
 from agent_memory_lab.experiment_orchestrator.formal_admission import (
     FormalAgentRuntime,
+    FormalEvaluatorCatalog,
     FormalExperimentAdmission,
     FormalExperimentAdmissionError,
     FormalExperimentAdmissionRequest,
@@ -85,12 +86,36 @@ class ExecutionEvaluatorBinding:
 
 
 @dataclass(frozen=True)
+class ExecutionEvaluatorCatalogBinding:
+    """A real immutable evaluator plus its exact admitted image catalog."""
+
+    catalog: FormalEvaluatorCatalog
+    evaluator: Evaluator
+
+    def __post_init__(self) -> None:
+        if type(self.catalog) is not FormalEvaluatorCatalog:
+            raise ValueError("catalog must be a FormalEvaluatorCatalog")
+        if not isinstance(self.evaluator, Evaluator):
+            raise ValueError("evaluator must implement Evaluator")
+        if not is_deeply_immutable(self.evaluator):
+            raise ValueError("evaluator must be deeply immutable")
+
+    @property
+    def evaluator_id(self) -> str:
+        return self.catalog.evaluator_id
+
+    @property
+    def configuration_sha256(self) -> str:
+        return self.catalog.configuration_sha256
+
+
+@dataclass(frozen=True)
 class ExecutionEnvironmentConstructionSpec:
     """All non-secret values a formal environment factory may retain and consume."""
 
     declaration: ExecutionEnvironmentRuntimeDeclaration
     agent_images: tuple[ExecutionAgentImageBinding, ...]
-    evaluator: ExecutionEvaluatorBinding
+    evaluator: ExecutionEvaluatorBinding | ExecutionEvaluatorCatalogBinding
     gateway_profiles: tuple[ProductionGatewayProfile, ...] = ()
     credential_materialization_contracts: tuple[OfficialOAuthMaterializationContract, ...] = ()
     official_oauth_user_interaction: OfficialOAuthUserInteraction | None = None
@@ -112,8 +137,11 @@ class ExecutionEnvironmentConstructionSpec:
             raise ValueError("agent image identities must be unique")
         if identities != tuple(sorted(identities)):
             raise ValueError("agent_images must use canonical coding_agent_id order")
-        if type(self.evaluator) is not ExecutionEvaluatorBinding:
-            raise ValueError("evaluator must be an ExecutionEvaluatorBinding")
+        if type(self.evaluator) not in (
+            ExecutionEvaluatorBinding,
+            ExecutionEvaluatorCatalogBinding,
+        ):
+            raise ValueError("evaluator must be an exact execution evaluator binding")
         if type(self.gateway_profiles) is not tuple or any(
             type(value) is not ProductionGatewayProfile for value in self.gateway_profiles
         ):
@@ -348,15 +376,24 @@ def admit_and_build_application(
         )
     construction_spec = runtime_bindings.execution_environment_runtime.construction_spec
     evaluator = construction_spec.evaluator
+    flat_evaluator = evaluator if type(evaluator) is ExecutionEvaluatorBinding else None
+    catalog_evaluator = (
+        evaluator if type(evaluator) is ExecutionEvaluatorCatalogBinding else None
+    )
     admission = admit_formal_experiment(
         FormalExperimentAdmissionRequest(
             planned_experiment=planned_experiment,
             agents=runtime_bindings.agents,
             memory_mechanisms=runtime_bindings.memory_mechanisms,
-            evaluator_id=evaluator.evaluator_id,
-            evaluator_configuration_sha256=evaluator.configuration_sha256,
-            evaluator_image=evaluator.image,
             execution_environment=observed_runtime_declaration.execution_environment,
+            evaluator_id=(None if flat_evaluator is None else flat_evaluator.evaluator_id),
+            evaluator_configuration_sha256=(
+                None if flat_evaluator is None else flat_evaluator.configuration_sha256
+            ),
+            evaluator_image=(None if flat_evaluator is None else flat_evaluator.image),
+            evaluator_catalog=(
+                None if catalog_evaluator is None else catalog_evaluator.catalog
+            ),
         )
     )
     if admission.runtime_declaration != observed_runtime_declaration:
@@ -386,12 +423,19 @@ def build_formal_runtime_declaration(
     if type(runtime_bindings) is not FormalRuntimeBindings:
         raise TypeError("runtime_bindings must be FormalRuntimeBindings")
     evaluator = runtime_bindings.execution_environment_runtime.construction_spec.evaluator
+    flat_evaluator = evaluator if type(evaluator) is ExecutionEvaluatorBinding else None
+    catalog_evaluator = (
+        evaluator if type(evaluator) is ExecutionEvaluatorCatalogBinding else None
+    )
     return describe_formal_runtime(
         planned_experiment,
         agents=runtime_bindings.agents,
         memory_mechanisms=runtime_bindings.memory_mechanisms,
-        evaluator_id=evaluator.evaluator_id,
-        evaluator_configuration_sha256=evaluator.configuration_sha256,
-        evaluator_image=evaluator.image,
         execution_environment=runtime_bindings.execution_environment_runtime.declaration,
+        evaluator_id=(None if flat_evaluator is None else flat_evaluator.evaluator_id),
+        evaluator_configuration_sha256=(
+            None if flat_evaluator is None else flat_evaluator.configuration_sha256
+        ),
+        evaluator_image=(None if flat_evaluator is None else flat_evaluator.image),
+        evaluator_catalog=(None if catalog_evaluator is None else catalog_evaluator.catalog),
     )

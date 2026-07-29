@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "python_version": "3.9.21",
+  "node": null,
+  "cli_versions": [],
+  "dependency_versions": [
+    {"name": "mpmath", "version": "1.3.0"},
+    {"name": "pytest", "version": "6.2.4"},
+    {"name": "sympy", "version": "1.6.dev0"}
+  ],
+  "tools": []
+}

@@ -152,7 +152,7 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
   `SessionEnd` remains an explicit hash-bound capability finding; observed Codex
   process/session close is lifecycle evidence, not native hook cadence. The
   current contract SHA-256 is
-  `e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd`;
+  `9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`;
   sanitized capture/live result/provider evidence/project OAuth lifecycle/model
   observation schemas are v8/v10/v8/v1/v3. The contract and live result both bind
   the exact production gateway sidecar source SHA-256.
@@ -195,9 +195,9 @@ runtime-lock, exact-manifest, and score/report JSON SHA-256 values are respectiv
 `5c2a849c5109071bef2091f59d6fd6e05810bdfa995d28c762e7213bf7d34723`,
 and `23184c223f79435dcddccc63f0bac514422da92a29c38a6fa6de0ada66ea9d50`.
 The D71–D76 H2, runtime-lock, manifest, and run values remain immutable historical
-evidence but cannot bind D77's current gateway program SHA-256
+evidence but cannot bind D77's then-current gateway program SHA-256
 `79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc`.
-Fresh D78 READY/H2 evidence produced two byte-identical current runtime locks with
+Fresh D78 READY/H2 evidence produced two byte-identical then-current runtime locks with
 SHA-256 `6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`;
 two production-bound manifests were likewise byte-identical with SHA-256
 `05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`,
@@ -209,6 +209,26 @@ then exhausted position 3's canonical 10-Attempt policy. The canonical score/rep
 SHA-256 is `e89d547a5fd4e5b82242a99c27441787b80561ff0cb98a8b9b0a77bd4a78b97c`,
 and the Markdown report SHA-256 is
 `4b86f3e4954a9cb30d78a7958a4bfced8735482ac2e60686399c10dd28f4e307`.
+Those D78 values are historical. Fresh D90 READY-reuse envelopes have SHA-256
+`37a7bb41b52e5bfb51b8aa5af77fa000c77a16b9cca77359037d38cd1d88d2d1`
+and `1898e333dd53d6f5c1cd96058fd79dde447a37b7cb91cb712e9e3480c389a5fc`;
+the passing D90 H2 artifact has SHA-256
+`7dfa26f42ae52eae0b63536d5a8bb05796ed518d512f34378ff85e7c8c9af1f2`
+and binds its then-current sidecar SHA-256
+`e0906a1422dea8adcf3170cb1468ca4fdf9bc0b5246adc0c08d8b49196ff330b`.
+Two D90 runtime-lock builds were byte-identical at
+`e9cafe6d27437d011e22cc3e2f1ee77019feddb3436caf064bf98a6525529bb4`;
+two long-v1 manifests were byte-identical at
+`3d854dc05b8e1c9b10e042e09aa6cccb106dd8fbcc6a4f958d53050af3b595d6`.
+The latter was exactly authorized and executed once as D92. It safely stopped at
+the twenty-first run's reached position 7 during `usage_sealed`; no audit, score,
+or report was produced. The repaired sidecar SHA-256 is
+`c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`.
+Its bounded-state Codex observer validates large events without accumulating
+irrelevant fields; fatal UTF-8, component-array path identity, and exact JSON
+whitespace rules fail closed, while Claude keeps its 4 MiB event bound. This source change
+makes the D90 H2 result, runtime lock, and D91/D92 manifest historical evidence;
+the current gate is open pending fresh READY-reuse H2 evidence.
 Post-run identity checks found no `aml-*` container, network, or volume. The historical D75 manifest
 `cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
 was authorized; Step 10 sealed the first scheduled Codex run and then

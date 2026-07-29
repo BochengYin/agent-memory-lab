@@ -64,3 +64,71 @@ def test_candidate_byte_filter_rechecks_a_generation_registered_during_scan(
 
     with pytest.raises(RuntimeError, match="registered secret"):
         secret_filter.reject_bytes_since(late_secret.encode("utf-8"), after_generation=0)
+
+
+def test_candidate_byte_filter_merges_prior_generations_into_one_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret_filter = RejectingExactValueRunRecordSecretFilter()
+    for secret in (
+        "synthetic-generation-one",
+        "synthetic-generation-two",
+        "synthetic-third-generation-value",
+    ):
+        secret_filter.register_secret_values((secret,))
+    original_reject_batch = secret_filter._reject_bytes_batch
+    scans = 0
+
+    def observed_reject_batch(
+        content: bytes,
+        keyed_fingerprints: tuple[tuple[int, frozenset[bytes]], ...],
+        rolling_fingerprints: tuple[tuple[int, frozenset[int]], ...],
+    ) -> None:
+        nonlocal scans
+        scans += 1
+        original_reject_batch(content, keyed_fingerprints, rolling_fingerprints)
+
+    monkeypatch.setattr(secret_filter, "_reject_bytes_batch", observed_reject_batch)
+
+    generation = secret_filter.reject_bytes_since(
+        b"candidate bytes that contain no registered value",
+        after_generation=0,
+    )
+
+    assert generation == 3
+    assert scans == 1
+
+
+def test_candidate_byte_filter_merges_only_generations_after_prior_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret_filter = RejectingExactValueRunRecordSecretFilter(("synthetic-initial-secret",))
+    prior_generation = secret_filter.reject_bytes_since(b"safe baseline", after_generation=0)
+    for secret in (
+        "synthetic-later-generation-one",
+        "synthetic-later-generation-two",
+        "synthetic-later-third-generation-value",
+    ):
+        secret_filter.register_secret_values((secret,))
+    original_reject_batch = secret_filter._reject_bytes_batch
+    scans = 0
+
+    def observed_reject_batch(
+        content: bytes,
+        keyed_fingerprints: tuple[tuple[int, frozenset[bytes]], ...],
+        rolling_fingerprints: tuple[tuple[int, frozenset[int]], ...],
+    ) -> None:
+        nonlocal scans
+        scans += 1
+        original_reject_batch(content, keyed_fingerprints, rolling_fingerprints)
+
+    monkeypatch.setattr(secret_filter, "_reject_bytes_batch", observed_reject_batch)
+
+    generation = secret_filter.reject_bytes_since(
+        b"candidate bytes that remain safe",
+        after_generation=prior_generation,
+    )
+
+    assert prior_generation == 1
+    assert generation == 4
+    assert scans == 1

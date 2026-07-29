@@ -69,6 +69,21 @@ def test_benchmark_suite_rejects_non_canonical_feedback_policy(tmp_path: Path) -
         load_benchmark_suite(manifest_path)
 
 
+def test_benchmark_suite_rejects_timeout_above_production_gateway_limit(
+    tmp_path: Path,
+) -> None:
+    manifest_path = write_suite_manifest(tmp_path / "suite.yaml")
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["attempt_policy"]["agent_phase_timeout_seconds"] = 7201
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(
+        BenchmarkSuiteValidationError,
+        match="agent_phase_timeout_seconds must be from 1 through 7200",
+    ):
+        load_benchmark_suite(manifest_path)
+
+
 def test_policy_resolution_marks_every_explicit_override_non_comparative(tmp_path: Path) -> None:
     suite = load_benchmark_suite(write_suite_manifest(tmp_path / "suite.yaml"))
 

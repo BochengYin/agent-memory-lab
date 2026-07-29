@@ -24,6 +24,7 @@ from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
 )
 from agent_memory_lab.experiment_orchestrator.formal_admission import (
     FormalAgentRuntime,
+    FormalEvaluatorCatalog,
     FormalExperimentAdmission,
 )
 from agent_memory_lab.feedback.sanitized_failure_feedback import (
@@ -81,7 +82,7 @@ class FormalRunEnvironmentRequest:
     scheduled_run: ScheduledBenchmarkRun
     scenario: RepositoryScenario
     agent_image: TrustedContainerImageAdmission
-    evaluator_image: TrustedContainerImageAdmission
+    evaluator_image: TrustedContainerImageAdmission | None
     run_root: Path
     register_run_record_secret_values: Callable[[tuple[str, ...]], None] = field(
         repr=False,
@@ -101,8 +102,11 @@ class FormalRunEnvironmentRequest:
         repr=False,
         compare=False,
     )
+    evaluator_catalog: FormalEvaluatorCatalog | None = None
 
     def __post_init__(self) -> None:
+        if (self.evaluator_image is None) == (self.evaluator_catalog is None):
+            raise ValueError("run request must declare exactly one evaluator or catalog")
         if not callable(self.register_run_record_secret_values):
             raise ValueError("register_run_record_secret_values must be callable")
         if not callable(self.register_environment_cleanup):
@@ -323,6 +327,7 @@ def execute_run(
                 scenario=scenario,
                 agent_image=runtime.image,
                 evaluator_image=admission.evaluator_image,
+                evaluator_catalog=admission.evaluator_catalog,
                 run_root=run_root,
                 register_run_record_secret_values=(run_record_secret_filter.register_secret_values),
                 register_environment_cleanup=cleanup_registry.register,

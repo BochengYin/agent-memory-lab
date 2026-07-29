@@ -1,0 +1,10 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG PURPOSE
+ARG UPSTREAM_IMAGE
+
+ENV PATH="/opt/miniconda3/envs/testbed/bin:/opt/miniconda3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+LABEL org.agent-memory-lab.purpose="${PURPOSE}" \
+      org.agent-memory-lab.upstream-image="${UPSTREAM_IMAGE}"

@@ -1,0 +1,265 @@
+schema_version: 1
+catalog_id: long-v1-evaluators-20260725
+suite_id: long-v1
+suite_version: 1.0.0
+evaluator:
+  evaluator_id: swebench
+  configuration_sha256: 168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70
+  configuration:
+    schema_version: agent-memory-lab.evaluator-configuration/v1
+    evaluator_id: swebench
+    implementation: SWEBenchEvaluator
+    command_construction: repository-test-runner-specific-shell-free-v2
+    candidate_source: read_only_private_authoritative_patch_staging
+    authoritative_guards: harness_owned_hash_pinned
+    network_mode: none
+    repository_revision_routing: exact_synthetic_revision_fail_closed
+bindings:
+  - binding_id: django40
+    scenario_id: swe-context-django-16
+    repository_revisions:
+      - e1b51edc7e9ac740bc42bc274b11b1521d72399d
+      - 1b21186749e344f053e53451df8e8da9a5425b09
+      - 357917ee02ce0e4bd9bd2f60e0af082a6a2fb80b
+    image_reference: agent-memory-lab-long-v1-evaluator-django40@sha256:1a3a51c378f66eaa18973afc43906daede008a2e3f11ca60c2e19fc4c649c5db
+    image_content_id: sha256:1a3a51c378f66eaa18973afc43906daede008a2e3f11ca60c2e19fc4c649c5db
+    platform: linux/arm64
+    python_version: 3.8.20
+    node_version: null
+    dependencies:
+      - {name: Django, version: "4.0"}
+      - {name: sqlparse, version: 0.5.3}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.django_1776_django-14017@sha256:bbcda76fa6678908ba2c8703b06ab1ee48e5e917e072455063bd7d358abb473b
+  - binding_id: django39
+    scenario_id: swe-context-django-16
+    repository_revisions:
+      - f520c0c2323c9890b5842abebfacf37a149c0912
+      - 37ddc0f4cfb3ebfe52ae9e4c78086935debee8e6
+      - add661dc650bf00d6731d2111a9497aab10314a0
+      - 9c05b775adfc0b3af7e92037837ef37b990adeb7
+      - 0069f80f2eeb68da032054dbf256fb3b01e88ce4
+      - 6eeae726ef5b1363e355ee212341e5f09c5bb417
+      - 36fdc63901d88e9bb699ab34114b82b09745bc5c
+    image_reference: agent-memory-lab-long-v1-evaluator-django39@sha256:75cab84c9f35c5ce3ecd39fa1e5a25852c29f421cfe2307e203c1611d629ebe4
+    image_content_id: sha256:75cab84c9f35c5ce3ecd39fa1e5a25852c29f421cfe2307e203c1611d629ebe4
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: Django, version: 4.2.dev20221104112025}
+      - {name: sqlparse, version: 0.5.3}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.django_1776_django-16255@sha256:7eb27b351720d1a30577ef530056fbef0136c607357d8e98244a52a76ffd377c
+  - binding_id: django311
+    scenario_id: swe-context-django-16
+    repository_revisions:
+      - ea4560f92a71bca86c7a211db2bf3b3a28960b86
+      - fa92a5c34207709c2b9ad16e4cd929440f2b3052
+      - ad9cd1d44512403cf2094f95bc248d76a89c7ce9
+      - 3c5aed9478f82d6691baf58e5c05614658b8dceb
+      - 1c4c590a24a7fb377f0268a2d19cdac9a6051a46
+      - 11674927f712928d526811c7ad611a60de365369
+    image_reference: agent-memory-lab-long-v1-evaluator-django311@sha256:03ab51e737602b0b83af8be07f484e327d912fbaf592e54b088543180a36d7be
+    image_content_id: sha256:03ab51e737602b0b83af8be07f484e327d912fbaf592e54b088543180a36d7be
+    platform: linux/arm64
+    python_version: 3.11.11
+    node_version: null
+    dependencies:
+      - {name: Django, version: 5.0.dev20230502184211}
+      - {name: sqlparse, version: 0.5.3}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.django_1776_django-16801@sha256:acecce0d9c144f603ffab1151a7d8c36e33df1940fe9a89e6272288b7ae60b71
+  - binding_id: sympy
+    scenario_id: swe-context-sympy-10
+    repository_revisions:
+      - 076aa5560c7d83da9da50550f354f0771789d0f6
+      - f3f342b900e1921b9bc1546247a8844cca048882
+      - 3b7522a3bd6685fa93d9e06dd80eb6ed7ad339ea
+      - 6c6193152fee70575dde3bd4c55c908b2e3a2e8a
+      - 25d48db1a00adbf3011af24f7ded02ef1e3eb92e
+      - eaf49b5b261cdc094fd3505f1816012059ddf39c
+      - 73a9ca988e9b12485de06dc72107521216f41248
+      - 3e81db98f92c42720f90fa6c7868362e28512c95
+      - db5e1db295b61ab9230091638179ed241f9baf0d
+      - 111c9cbf1bc0a63710a10a2c9075566bc3b04cef
+    image_reference: agent-memory-lab-long-v1-evaluator-sympy@sha256:6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c
+    image_content_id: sha256:6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: mpmath, version: 1.3.0}
+      - {name: pytest, version: 6.2.4}
+      - {name: sympy, version: 1.6.dev0}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sympy_1776_sympy-18199@sha256:c3a81d6afde8de0ae88c8244fff0ac730650a74a17bad031ae3e360be701a329
+  - binding_id: sphinx30
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - 7e0c00ea703451c2e7faf8a99b97a62541559f41
+      - 7127239fc23d444a2bb060860ce15a75b2bf9c84
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx30@sha256:98b754b45044825c649f75b89891efd21148c6df12973ef9fbb3fd8182f75ed8
+    image_content_id: sha256:98b754b45044825c649f75b89891efd21148c6df12973ef9fbb3fd8182f75ed8
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.21.2}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 3.0.1.dev20250419}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-7440@sha256:fe693ad90e5e1e819ab4cd0056e1f4fc312d06836acf633d9bcd9be34788df40
+  - binding_id: sphinx33
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - cfef9e8ee0ef615ba90d1f3dece21f7e324dff8e
+      - 02dba61b022b0df517ab74859fb23b6d33001719
+      - 3be6ebae77ce0d42d40a73a204abc8e36839ed10
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx33@sha256:f5ed0e5220c9ea3d41fac0e1d2a236361f1e71459ca41e486d37df9501b347c3
+    image_content_id: sha256:f5ed0e5220c9ea3d41fac0e1d2a236361f1e71459ca41e486d37df9501b347c3
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.21.2}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 3.3.0.dev20250419}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8265@sha256:943095ed7d38d6d8d56172e213244750220aacc9a6f00fe02f758c8c52e9e943
+  - binding_id: sphinx34
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - d22e741b4547c4806f90cefdaa2935d79308c2ef
+      - 4ee0e5734be46ff10670b29bd13807e954c0987b
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx34@sha256:b863b9281d5b1346017b592b00bed87f32324b52cfb1af2ed3ff7c4edad5de66
+    image_content_id: sha256:b863b9281d5b1346017b592b00bed87f32324b52cfb1af2ed3ff7c4edad5de66
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.21.2}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 3.4.0.dev20250419}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8548@sha256:13eb34e644ef753836c4a741e1f76cd71fc45311b4836fa60f92558893402a44
+  - binding_id: sphinx35
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - afcfee7711c5e35d537ea8c3d1b37ecf97bce00a
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx35@sha256:2735e3ac9e3a820ce0774815d240b8eb12660cf263654d6a88113b9a411c1181
+    image_content_id: sha256:2735e3ac9e3a820ce0774815d240b8eb12660cf263654d6a88113b9a411c1181
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.21.2}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 3.5.0.dev20250419}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8593@sha256:c95b374de6bdbc04722a7b83d3a818f91185a3d00aab1c6c1d477685d21ad5f5
+  - binding_id: sphinx40
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - 761257c1e960e134ae494e2fac98506fa58e7be2
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx40@sha256:2f8462519a9e724fbc73a95ed9fb07cca8b7ed68c791513d25fe18c2b95c30a1
+    image_content_id: sha256:2f8462519a9e724fbc73a95ed9fb07cca8b7ed68c791513d25fe18c2b95c30a1
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.21.2}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 4.0.0.dev20250419}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-8638@sha256:044507d7eea94da265a5cb293c661dbe2e8c2d052b33c2bfb2accbb68cc796e6
+  - binding_id: sphinx41
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - 2f09c85db0c9fdc50c3a41237fff34956b84c5b1
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx41@sha256:90f8b21403fd0c5d181376f21e2bdfadb46326121f0a611d55f173a2b8abfba6
+    image_content_id: sha256:90f8b21403fd0c5d181376f21e2bdfadb46326121f0a611d55f173a2b8abfba6
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.17.1}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 4.1.0.dev20250419}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-9230@sha256:e29c71fb7f1f577de4c14681688ed94d99b6ec2f8359e894d94761ad45894a7b
+  - binding_id: sphinx72
+    scenario_id: swe-context-sphinx-16
+    repository_revisions:
+      - dddbab113bdaa519c9304ac31fa9dd80797d64a0
+      - a4e57715cab903fc8feff1683afdfd4d49fde4bd
+      - cc429a0eb84328e6528fde395104e18216f0a6fb
+      - 4556a9f7ee96f987ce7b5431d335eb8c3f061aa8
+      - 55ef013be8fedea3ef8d8c469b7b85e256a216d0
+      - d28463d24391de8d276ba6f8658192740ca8dcda
+    image_reference: agent-memory-lab-long-v1-evaluator-sphinx72@sha256:fc948432b09dcba1a08e091e5216c2a57a3736edd4780eed319459b55467e921
+    image_content_id: sha256:fc948432b09dcba1a08e091e5216c2a57a3736edd4780eed319459b55467e921
+    platform: linux/arm64
+    python_version: 3.9.21
+    node_version: null
+    dependencies:
+      - {name: docutils, version: 0.20.1}
+      - {name: pytest, version: 8.3.5}
+      - {name: Sphinx, version: 7.2.0}
+    resources: {memory: 512m, tmpfs_size: 64m, pids_limit: 128}
+    build_sources:
+      - kind: oci-image
+        reference: swebench/sweb.eval.arm64.sphinx-doc_1776_sphinx-10614@sha256:052b9b0af4fe1af1666ac314d61e70c3a8b49d36fc9f6331061b4162468350cb
+  - binding_id: pandas311
+    scenario_id: featurebench-pandas-large-3
+    repository_revisions:
+      - fc4b4437055651a7147103f9df5048b75f77a3c9
+      - d4b6dbfb135a2405e5989d844a635c2d77c54b89
+      - 1cff5efc49266c5e1668c4aa406db77ea94f0f43
+    image_reference: agent-memory-lab-long-v1-evaluator-pandas311@sha256:ec502fcb8d6db7cd037b0e23324f35422bd6eb12af777fb1220d21c74b49b24e
+    image_content_id: sha256:ec502fcb8d6db7cd037b0e23324f35422bd6eb12af777fb1220d21c74b49b24e
+    platform: linux/arm64
+    python_version: 3.11.15
+    node_version: null
+    dependencies:
+      - {name: Cython, version: 3.0.12}
+      - {name: hypothesis, version: 6.131.9}
+      - {name: Jinja2, version: 3.1.6}
+      - {name: meson, version: 1.7.0}
+      - {name: meson-python, version: 0.17.1}
+      - {name: ninja, version: 1.11.1.4}
+      - {name: numpy, version: 2.2.6}
+      - {name: pandas, version: 0+untagged.1.g82fa271}
+      - {name: pytest, version: 8.3.5}
+      - {name: python-dateutil, version: 2.9.0.post0}
+      - {name: pytz, version: "2025.2"}
+      - {name: tabulate, version: 0.9.0}
+      - {name: tzdata, version: "2025.2"}
+      - {name: versioneer, version: "0.29"}
+      - {name: wheel, version: 0.45.1}
+    resources: {memory: 4g, tmpfs_size: 1g, pids_limit: 512}
+    build_sources:
+      - kind: git-commit
+        reference: pandas-dev/pandas@82fa27153e5b646ecdb78cfc6ecf3e1750443892
+      - kind: oci-image
+        reference: python@sha256:20ec607c68642c64c73269ce245aa0f060913f4129d15d9687850aa158e6269c

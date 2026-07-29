@@ -264,7 +264,17 @@ _CONTRACT: dict[str, Any] = {
             "type_or_budget_without_declaration_allowed": False,
         },
         "request_observation_bound_bytes": 1024 * 1024,
-        "response_event_observation_bound_bytes": 1024 * 1024,
+        "response_event_observation": {
+            "claude_max_event_bytes": 4 * 1024 * 1024,
+            "codex_selective_streaming": True,
+            "codex_maximum_json_nesting_depth": 256,
+            "codex_maximum_selected_string_bytes": 4096,
+            "codex_maximum_number_bytes": 128,
+            "codex_utf8_decoding": "fatal_streaming",
+            "codex_path_identity": "json_stringified_component_array",
+            "codex_json_whitespace_codepoints": [9, 10, 13, 32],
+            "raw_event_persisted": False,
+        },
         "request_envelope_observed_before_provider_write": True,
         "provider_forwarding_body": {
             "source": "json_stringify_of_validated_parsed_envelope",

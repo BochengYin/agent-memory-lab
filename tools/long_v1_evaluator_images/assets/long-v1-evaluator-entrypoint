@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -lt 3 ] || [ "$1" != "python" ] || [ "$2" != "-m" ] || [ "$3" != "pytest" ]; then
+    echo "unsupported evaluator command" >&2
+    exit 64
+fi
+
+runtime_root=/opt/pandas-runtime/pandas
+candidate_root=/tmp/workspace
+mkdir -p "$candidate_root"
+cp -a /workspace/. "$candidate_root/"
+
+find "$runtime_root" -type f \( -name '*.so' -o -name '_version_meson.py' \) -print | while IFS= read -r source; do
+    relative=${source#"$runtime_root"/}
+    destination="$candidate_root/pandas/$relative"
+    mkdir -p "$(dirname "$destination")"
+    case "$source" in
+        *.so) ln -s "$source" "$destination" ;;
+        *) cp "$source" "$destination" ;;
+    esac
+done
+
+cd "$candidate_root"
+shift
+export PYTHONPATH="$candidate_root"
+exec /usr/local/bin/python "$@"

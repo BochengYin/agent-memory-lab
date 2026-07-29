@@ -1325,6 +1325,17 @@ def _execute_coding_task(
                 task_environment=task_environment,
                 evidence_integrity=error.evidence_integrity,
             )
+        except ValueError as error:
+            _abort_infrastructure(
+                request,
+                materialized,
+                position,
+                phase=RunPhase.AGENT,
+                partial_state=RunPartialState.AGENT_PARTIAL,
+                reason=str(error),
+                setup=setup,
+                task_environment=task_environment,
+            )
 
         phase_evidence = _sealed_agent_phase_evidence(lease)
         if phase_evidence is None:

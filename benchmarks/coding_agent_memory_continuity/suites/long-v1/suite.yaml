@@ -6,7 +6,7 @@ scoring_protocol_id: ordered-progress-long-v1
 feedback_policy: sanitized_failure_feedback
 attempt_policy:
   max_attempts_per_coding_task: 5
-  agent_phase_timeout_seconds: 14400
+  agent_phase_timeout_seconds: 7200
 phase_deadline_policy:
   agent_phase_close_timeout_seconds: 120
   memory_setup_timeout_seconds: 900

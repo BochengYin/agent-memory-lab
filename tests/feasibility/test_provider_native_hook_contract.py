@@ -659,7 +659,17 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
             "type_or_budget_without_declaration_allowed": False,
         },
         "request_observation_bound_bytes": 1024 * 1024,
-        "response_event_observation_bound_bytes": 1024 * 1024,
+        "response_event_observation": {
+            "claude_max_event_bytes": 4 * 1024 * 1024,
+            "codex_selective_streaming": True,
+            "codex_maximum_json_nesting_depth": 256,
+            "codex_maximum_selected_string_bytes": 4096,
+            "codex_maximum_number_bytes": 128,
+            "codex_utf8_decoding": "fatal_streaming",
+            "codex_path_identity": "json_stringified_component_array",
+            "codex_json_whitespace_codepoints": [9, 10, 13, 32],
+            "raw_event_persisted": False,
+        },
         "request_envelope_observed_before_provider_write": True,
         "provider_forwarding_body": {
             "source": "json_stringify_of_validated_parsed_envelope",
@@ -765,7 +775,7 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
 
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(canonical).hexdigest() == (
-        "e6982e985beb6f7c33d7c6500393dfe4162cd820377b640b5e7065a0920327dd"
+        "9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f"
     )
 
     mutated = live_runner_contract.build_contract()

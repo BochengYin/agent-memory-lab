@@ -935,7 +935,12 @@ class WorkspaceManager:
         if unsafe_source is not None:
             _raise_candidate_surface_divergence(unsafe_source, source)
         try:
-            shutil.copytree(source, destination, symlinks=True)
+            shutil.copytree(
+                source,
+                destination,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
         except shutil.SpecialFileError as error:
             _raise_candidate_surface_divergence(Path(error.args[0]), source)
         self._merge_workspace_bindings_into_snapshot(destination)

@@ -28,6 +28,15 @@ A separately namespaced long-context stress measurement whose manifest must decl
 Coding Agent Memory Continuity Benchmark score.
 _Avoid_: LongCodeBench memory score, extra RepositoryScenario
 
+**EvaluatorCatalog**:
+An immutable suite-specific mapping from exact `(RepositoryScenario, repository revision)`
+identities to digest-pinned evaluator images and bounded resource profiles. `long-v1` has 12
+routes covering all 45 revisions; a missing, overlapping, or unadmitted route fails before formal
+execution. Production artifact creation also binds the exact catalog/build-lock bytes and the
+resolved evaluator dependency versions. It does not replace the suite, plan, or evaluator
+implementation.
+_Avoid_: Image tag map, dependency guess, core-v1 evaluator replacement
+
 **RepositoryScenario**:
 One repository evolution scenario containing a source revision, ordered CodingTasks, hash-pinned
 public/private authoritative evaluation assets, reusable facts, reference solutions, and code-state
@@ -43,7 +52,9 @@ _Avoid_: Experiment config, run config
 
 **AttemptPolicy**:
 The BenchmarkSuite-owned canonical limits applied uniformly to CodingTask Attempts. It bounds retry
-count and Agent-phase duration without acting as a cross-task scoring budget.
+count and Agent-phase duration without acting as a cross-task scoring budget. Canonical suite
+loading rejects Agent-phase durations above the production gateway's 7,200-second limit before
+formal artifact creation.
 _Avoid_: Run budget, cost score, provider timeout
 
 **PhaseDeadlinePolicy**:
@@ -194,7 +205,10 @@ evaluation and mutable runtime cleanup. It binds the task-entry source snapshot,
 state, the cumulative task delta, their artifact SHA-256/size/changed paths, the repository source
 revision, and the exact evaluator product-source tree hash. Deterministic `.git` control data is
 the only excluded path. Formal evidence is retained indefinitely; diagnostic evidence has a
-90-day minimum retention gate and cannot be pruned without a separately encrypted archive.
+90-day minimum retention gate and cannot be pruned without a separately encrypted archive. Pending
+secret-registry generations are merged by byte length before content traversal so scan cost does
+not grow once per historical registration batch; exact-byte rejection and generation rechecks
+remain unchanged.
 _Avoid_: Agent patch, public diff, Git working tree, cleanup log
 
 **CandidateEvidenceReplay**:
@@ -292,6 +306,12 @@ evidence-integrity verdict sealed when an excluded run stops before an honest te
 BenchmarkRunOutcome exists. A workspace-transition failure can target position k before it is
 reached; a reached unresolved task is never mislabeled NotReached.
 _Avoid_: CodingTaskOutcome for infrastructure failure, empty run result
+
+**AgentPhaseCloseFailureReason**:
+An allowlisted, provider-data-free reason retained only when the Agent close barrier diagnoses a
+terminal `usage_sealed` rejection. It may identify the safe close predicate that failed, but never
+stores a raw exception, provider response, stream content, credential, or candidate evidence.
+_Avoid_: Free-form error text, raw gateway output, inferring a reason not returned by the bound sidecar
 
 **BenchmarkRunIncident**:
 One append-only lifecycle or audit incident. A later infrastructure teardown incident does not erase

@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 
 from agent_memory_lab.models.agent_setup import ResolvedAgentHook
 from agent_memory_lab.models.benchmark import CodeStatePolicy
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.memory import validate_stable_identifier
 from agent_memory_lab.models.policies import (
     AttemptPolicy,
@@ -526,6 +527,68 @@ class EvaluatorRuntimeDeclaration:
 
 
 @dataclass(frozen=True)
+class EvaluatorCatalogRouteRuntimeDeclaration:
+    binding_id: str
+    scenario_id: str
+    repository_revisions: tuple[str, ...]
+    image: RuntimeContainerImageDeclaration
+    resources: EvaluatorResourceProfile
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("evaluator catalog binding_id", self.binding_id)
+        validate_stable_identifier("evaluator catalog scenario_id", self.scenario_id)
+        if (
+            type(self.repository_revisions) is not tuple
+            or not self.repository_revisions
+            or any(
+                len(value) != 40
+                or any(character not in "0123456789abcdef" for character in value)
+                for value in self.repository_revisions
+            )
+            or len(self.repository_revisions) != len(set(self.repository_revisions))
+        ):
+            raise ValueError(
+                "repository_revisions must be unique lowercase 40-character Git object ids"
+            )
+        if type(self.image) is not RuntimeContainerImageDeclaration:
+            raise ValueError("image must be a RuntimeContainerImageDeclaration")
+        if type(self.resources) is not EvaluatorResourceProfile:
+            raise ValueError("resources must be an EvaluatorResourceProfile")
+
+
+@dataclass(frozen=True)
+class EvaluatorCatalogRuntimeDeclaration:
+    catalog_id: str
+    content_sha256: str
+    evaluator_id: str
+    configuration_sha256: str
+    routes: tuple[EvaluatorCatalogRouteRuntimeDeclaration, ...]
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("evaluator catalog_id", self.catalog_id)
+        validate_stable_identifier("evaluator catalog evaluator_id", self.evaluator_id)
+        _validate_sha256("evaluator catalog content_sha256", self.content_sha256)
+        _validate_sha256(
+            "evaluator catalog configuration_sha256",
+            self.configuration_sha256,
+        )
+        _validate_unique_sorted_runtime_tuple(
+            "evaluator catalog routes",
+            self.routes,
+            EvaluatorCatalogRouteRuntimeDeclaration,
+            lambda value: value.binding_id,
+            allow_empty=False,
+        )
+        identities = tuple(
+            (route.scenario_id, revision)
+            for route in self.routes
+            for revision in route.repository_revisions
+        )
+        if len(identities) != len(set(identities)):
+            raise ValueError("evaluator catalog routes must not overlap")
+
+
+@dataclass(frozen=True)
 class MechanismRuntimeDeclaration:
     mechanism_id: str
     configuration_sha256: str
@@ -614,12 +677,13 @@ class FormalRuntimeDeclaration:
     """Exact immutable runtime values covered by formal execution authorization."""
 
     coding_agents: tuple[CodingAgentRuntimeDeclaration, ...]
-    evaluator: EvaluatorRuntimeDeclaration
+    evaluator: EvaluatorRuntimeDeclaration | None
     execution_environment: ExecutionEnvironmentRuntimeDeclaration
     mechanisms: tuple[MechanismRuntimeDeclaration, ...]
     variants: tuple[VariantRuntimeDeclaration, ...]
     hook_dispatches: tuple[FormalHookDispatchDeclaration, ...] = ()
     tool_mediators: tuple[FormalToolMediatorDeclaration, ...] = ()
+    evaluator_catalog: EvaluatorCatalogRuntimeDeclaration | None = None
 
     def __post_init__(self) -> None:
         _validate_unique_sorted_runtime_tuple(
@@ -629,8 +693,17 @@ class FormalRuntimeDeclaration:
             lambda value: value.coding_agent_id,
             allow_empty=False,
         )
-        if type(self.evaluator) is not EvaluatorRuntimeDeclaration:
-            raise ValueError("evaluator must be an EvaluatorRuntimeDeclaration")
+        if (self.evaluator is None) == (self.evaluator_catalog is None):
+            raise ValueError("formal runtime must declare exactly one evaluator or catalog")
+        if self.evaluator is not None and type(self.evaluator) is not EvaluatorRuntimeDeclaration:
+            raise ValueError("evaluator must be an EvaluatorRuntimeDeclaration or None")
+        if (
+            self.evaluator_catalog is not None
+            and type(self.evaluator_catalog) is not EvaluatorCatalogRuntimeDeclaration
+        ):
+            raise ValueError(
+                "evaluator_catalog must be an EvaluatorCatalogRuntimeDeclaration or None"
+            )
         if type(self.execution_environment) is not ExecutionEnvironmentRuntimeDeclaration:
             raise ValueError(
                 "execution_environment must be an ExecutionEnvironmentRuntimeDeclaration"
@@ -687,8 +760,16 @@ class ExperimentManifest:
     runtime_declaration: FormalRuntimeDeclaration | None = None
 
     def __post_init__(self) -> None:
-        if self.schema_version != 3:
-            raise ValueError("ExperimentManifest schema_version must be 3")
+        if self.schema_version not in (3, 4):
+            raise ValueError("ExperimentManifest schema_version must be 3 or 4")
+        if self.runtime_declaration is not None:
+            catalog_bound = self.runtime_declaration.evaluator_catalog is not None
+            if self.schema_version == 3 and catalog_bound:
+                raise ValueError("schema_version 3 cannot contain an evaluator catalog")
+            if self.schema_version == 4 and not catalog_bound:
+                raise ValueError("schema_version 4 requires an evaluator catalog")
+        elif self.schema_version != 3:
+            raise ValueError("an execution-neutral manifest must use schema_version 3")
         if self.schedule.plan_id != self.plan.plan_id:
             raise ValueError("schedule plan id must match ExperimentPlan")
         if self.schedule.randomization_seed != self.plan.randomization_seed:

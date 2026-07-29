@@ -1,0 +1,17 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG ADMISSION_MANIFEST
+ARG PYTHON_PATH
+ARG PYTHON_VERSION
+ARG PURPOSE
+ARG VALIDATED_BASE_IMAGE
+
+RUN mkdir -p /usr/local/bin /opt/agent-memory-lab \
+    && if [ ! -e /usr/local/bin/python ]; then ln -s "${PYTHON_PATH}" /usr/local/bin/python; fi \
+    && test "$(/usr/local/bin/python -c 'import platform; print(platform.python_version())')" = "${PYTHON_VERSION}"
+
+COPY ${ADMISSION_MANIFEST} /opt/agent-memory-lab/image-admission.json
+
+LABEL org.agent-memory-lab.purpose="${PURPOSE}" \
+      org.agent-memory-lab.validated-base-image="${VALIDATED_BASE_IMAGE}"

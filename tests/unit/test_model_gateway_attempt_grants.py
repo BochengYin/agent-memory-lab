@@ -12,7 +12,9 @@ from agent_memory_lab.model_gateway import (
     GATEWAY_MODEL_RUNTIME_OBSERVATION_SCHEMA_VERSION,
     AgentPhaseClock,
     AgentPhaseCloseBarrier,
+    AgentPhaseCloseDiagnosedFailure,
     AgentPhaseCloseDeadlineExceeded,
+    AgentPhaseCloseFailureReason,
     AgentPhaseCloseOperationFailed,
     AttemptGatewayPolicy,
     AttemptGatewayPolicyEvidence,
@@ -1399,6 +1401,47 @@ def test_close_callback_failure_is_typed_and_does_not_persist_callback_details()
             attempt_id="attempt-2",
             grant_id="grant-2",
         )
+
+
+def test_close_retains_only_an_allowlisted_usage_seal_rejection_reason() -> None:
+    registry = build_registry()
+    grant = activate_grant(registry, attempt_id="attempt-1", grant_id="grant-1")
+    clock = MutableClock(10.0)
+    agent_clock = agent_clock_for(grant, timeout_seconds=2, monotonic_clock=clock)
+    clock.value = 11.0
+
+    with pytest.raises(AgentPhaseCloseOperationFailed) as captured:
+        AgentPhaseCloseBarrier(monotonic_clock=clock).close(
+            registry=registry,
+            grant_id=grant.grant_id,
+            agent_phase=agent_clock.stop(),
+            close_timeout_seconds=5,
+            begin_gateway_revocation=lambda grant_id, remaining: revocation_started_for(grant),
+            stop_processes=lambda remaining: 0,
+            await_inflight_cancellation=lambda grant_id, remaining: cancellation_for(grant),
+            drain_streams=lambda remaining: stream_drain_for(grant),
+            observe_process_quiescence=lambda remaining: process_quiescence_for(grant),
+            observe_gateway_quiescence=lambda remaining: quiescence_for(grant),
+            before_usage_seal=lambda remaining: True,
+            seal_usage_segment=lambda grant_id, remaining: (_ for _ in ()).throw(
+                AgentPhaseCloseDiagnosedFailure(
+                    AgentPhaseCloseFailureReason.MODEL_OBSERVATION_POISONED
+                )
+            ),
+        )
+
+    partial = captured.value.partial_evidence
+    assert partial is not None
+    assert partial.failed_operation == "usage_sealed"
+    assert partial.failure_reason is AgentPhaseCloseFailureReason.MODEL_OBSERVATION_POISONED
+    assert partial.operations == (
+        "grant_revoke_started",
+        "agent_processes_stopped",
+        "inflight_requests_cancelled",
+        "streams_drained",
+        "quiescence_observed",
+        "before_usage_seal_completed",
+    )
 
 
 def test_close_callback_base_exception_preserves_the_completed_safe_prefix() -> None:

@@ -30,10 +30,13 @@ const MODEL_OBSERVATION_SCHEMA =
   'agent-memory-lab.gateway-model-runtime-observation/v3';
 const BOOTSTRAP_POLICY_SCHEMA = 'agent-memory-lab.oauth-bootstrap-policy/v1';
 const MAX_CONTROL_BYTES = 64 * 1024;
-const MAX_USAGE_LINE_BYTES = 1024 * 1024;
+const MAX_USAGE_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_MODEL_REQUEST_OBSERVATION_BYTES = 1024 * 1024;
-const MAX_MODEL_RESPONSE_EVENT_BYTES = 1024 * 1024;
+const MAX_MODEL_RESPONSE_EVENT_BYTES = 4 * 1024 * 1024;
 const MAX_STREAMED_REQUEST_BYTES = 32 * 1024 * 1024;
+const MAX_JSON_NESTING_DEPTH = 256;
+const MAX_SELECTED_JSON_STRING_BYTES = 4096;
+const MAX_JSON_NUMBER_BYTES = 128;
 const CODEX_LOCAL_CATALOG_TARGET =
   '/backend-api/codex/models?client_version=0.144.1';
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
@@ -408,6 +411,7 @@ function openAttemptSegment(binding, runtime, policy) {
     nextModelInferenceRequestArrivalSequence: 0,
     admittedModelInferenceRequestArrivals: [],
     modelObservationPoisoned: false,
+    modelObservationFailureReason: null,
     modelCancellationInitiatedRequestCount: 0,
     oauthCancellationInitiatedRequestCount: 0,
     modelCancelledInflightRequestCount: 0,
@@ -795,24 +799,24 @@ function forwardValidatedModelRequest(record, request, response, route) {
     if (!response.destroyed) response.writeHead(status, headers);
     providerResponse.on('data', chunk => consumeModelResponseChunk(record, chunk));
     providerResponse.on('end', () => {
-      consumeModelResponseChunk(record, Buffer.from('\n\n'));
+      consumeModelResponseChunk(record, Buffer.from('\n\n'), true);
       if (
         modelObservationProvider === 'claude_code' &&
         record.responseModelRequired &&
         !record.responseModelObserved &&
         !record.claudeStreamErrorObserved
-      ) record.segment.modelObservationPoisoned = true;
+      ) poisonModelObservation(record.segment, 'response_model_inexact');
       if (!response.destroyed && !response.writableEnded) response.end();
       finishActiveRequest(record, status, status);
     });
     providerResponse.on('error', () => {
-      record.segment.modelObservationPoisoned = true;
+      poisonModelObservation(record.segment, 'response_stream_incomplete');
       if (!response.destroyed) response.destroy();
       finishActiveRequest(record, status, status);
     });
     providerResponse.on('close', () => {
       if (!record.finished) {
-        record.segment.modelObservationPoisoned = true;
+        poisonModelObservation(record.segment, 'response_stream_incomplete');
         finishActiveRequest(record, 499, status);
       }
     });
@@ -869,6 +873,9 @@ function forwardModelRequest(
     forwardingBuffer: null, usageBuffer: '', usageSnapshot: emptyUsage(),
     responseModelObserved: false, responseModelRequired: false,
     claudeStreamErrorObserved: false,
+    codexResponseUtf8Decoder: new TextDecoder('utf-8', {fatal: true}),
+    codexSseLineMode: 'prefix', codexSseLinePrefix: '',
+    codexSseLinePreview: '', codexJsonObserver: null,
     arrivalSequence,
     catalogFallbackRequestCountAtArrival,
   };
@@ -904,7 +911,7 @@ function forwardModelRequest(
     if (record.upstreamRequest !== null) record.upstreamRequest.destroy();
     if (record.providerResponse !== null) record.providerResponse.destroy();
     if (!record.forwarded && attemptState !== 'revoking') {
-      record.segment.modelObservationPoisoned = true;
+      poisonModelObservation(record.segment, 'model_observation_poisoned');
     }
     finishActiveRequest(
       record,
@@ -987,6 +994,460 @@ function extractUsageSnapshot(payload) {
   };
 }
 
+function poisonModelObservation(segment, reason) {
+  segment.modelObservationPoisoned = true;
+  if (segment.modelObservationFailureReason === null) {
+    segment.modelObservationFailureReason = reason;
+  }
+}
+
+const CODEX_SELECTED_SCALAR_PATHS = new Set([
+  ['type'],
+  ['response', 'model'],
+  ['response', 'status'],
+  ['response', 'usage', 'input_tokens'],
+  ['response', 'usage', 'output_tokens'],
+  ['response', 'usage', 'cache_read_input_tokens'],
+  ['response', 'usage', 'cache_creation_input_tokens'],
+  ['response', 'usage', 'input_tokens_details', 'cached_tokens'],
+].map(jsonPathKey));
+const CODEX_SELECTED_CONTAINER_PATHS = new Set([
+  ['response'],
+  ['response', 'usage'],
+  ['response', 'usage', 'input_tokens_details'],
+].map(jsonPathKey));
+
+function jsonPathKey(path) {
+  return JSON.stringify(path);
+}
+
+const CODEX_PATHS = Object.freeze({
+  type: jsonPathKey(['type']),
+  response: jsonPathKey(['response']),
+  responseModel: jsonPathKey(['response', 'model']),
+  responseStatus: jsonPathKey(['response', 'status']),
+  responseUsage: jsonPathKey(['response', 'usage']),
+  responseUsageDetails: jsonPathKey(['response', 'usage', 'input_tokens_details']),
+  responseCachedTokens: jsonPathKey([
+    'response', 'usage', 'input_tokens_details', 'cached_tokens',
+  ]),
+});
+
+function openCodexJsonObserver() {
+  return {
+    stack: [],
+    rootStarted: false,
+    rootComplete: false,
+    token: null,
+    invalid: false,
+    selectedScalars: new Map(),
+    selectedContainers: new Map(),
+    oversizedKeyCount: 0,
+  };
+}
+
+function invalidateCodexJson(observer) {
+  observer.invalid = true;
+  observer.token = null;
+}
+
+function recordCodexSelectedContainer(observer, path, kind) {
+  const key = jsonPathKey(path);
+  if (!CODEX_SELECTED_CONTAINER_PATHS.has(key)) return;
+  if (observer.selectedContainers.has(key)) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  observer.selectedContainers.set(key, kind);
+}
+
+function recordCodexSelectedScalar(observer, path, value) {
+  const key = jsonPathKey(path);
+  if (!CODEX_SELECTED_SCALAR_PATHS.has(key)) return;
+  if (observer.selectedScalars.has(key)) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  observer.selectedScalars.set(key, value);
+}
+
+function codexValuePath(observer) {
+  if (observer.stack.length === 0) return [];
+  const frame = observer.stack[observer.stack.length - 1];
+  if (frame.kind === 'object') return [...frame.path, frame.key];
+  return [...frame.path, String(frame.index)];
+}
+
+function markCodexValueStarted(observer) {
+  if (observer.stack.length === 0) {
+    if (observer.rootStarted) {
+      invalidateCodexJson(observer);
+      return false;
+    }
+    observer.rootStarted = true;
+    return true;
+  }
+  const frame = observer.stack[observer.stack.length - 1];
+  if (frame.kind === 'object') {
+    if (frame.state !== 'value') {
+      invalidateCodexJson(observer);
+      return false;
+    }
+    frame.state = 'comma_or_end';
+    return true;
+  }
+  if (!['value_or_end', 'value'].includes(frame.state)) {
+    invalidateCodexJson(observer);
+    return false;
+  }
+  frame.state = 'comma_or_end';
+  frame.index += 1;
+  return true;
+}
+
+function finishCodexRootScalar(observer) {
+  if (observer.stack.length === 0) observer.rootComplete = true;
+}
+
+function startCodexJsonString(observer, role, path) {
+  const key = path === null ? null : jsonPathKey(path);
+  observer.token = {
+    kind: 'string',
+    role,
+    path,
+    capture: role === 'key' || CODEX_SELECTED_SCALAR_PATHS.has(key),
+    captureRequired: role !== 'key' && CODEX_SELECTED_SCALAR_PATHS.has(key),
+    raw: '"',
+    escaped: false,
+    unicodeRemaining: 0,
+    oversizedKey: false,
+  };
+}
+
+function finishCodexJsonString(observer) {
+  const token = observer.token;
+  let value = null;
+  if (token.capture) {
+    try {
+      value = JSON.parse(`${token.raw}"`);
+    } catch (_error) {
+      invalidateCodexJson(observer);
+      return;
+    }
+  }
+  observer.token = null;
+  if (token.role === 'key') {
+    const frame = observer.stack[observer.stack.length - 1];
+    if (frame === undefined || frame.kind !== 'object' ||
+        !['key_or_end', 'key'].includes(frame.state)) {
+      invalidateCodexJson(observer);
+      return;
+    }
+    frame.key = token.oversizedKey
+      ? `__oversized_ignored_key_${observer.oversizedKeyCount++}` : value;
+    frame.state = 'colon';
+    return;
+  }
+  recordCodexSelectedScalar(observer, token.path, value);
+  finishCodexRootScalar(observer);
+}
+
+function consumeCodexJsonStringCharacter(observer, character) {
+  const token = observer.token;
+  if (token.unicodeRemaining > 0) {
+    if (!/[0-9a-fA-F]/.test(character)) {
+      invalidateCodexJson(observer);
+      return;
+    }
+    if (token.capture) token.raw += character;
+    token.unicodeRemaining -= 1;
+    if (token.unicodeRemaining === 0) token.escaped = false;
+    return;
+  }
+  if (token.escaped) {
+    if (!['"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u'].includes(character)) {
+      invalidateCodexJson(observer);
+      return;
+    }
+    if (token.capture) token.raw += character;
+    if (character === 'u') token.unicodeRemaining = 4;
+    else token.escaped = false;
+    return;
+  }
+  if (character === '"') {
+    finishCodexJsonString(observer);
+    return;
+  }
+  if (character === '\\') {
+    if (token.capture) token.raw += character;
+    token.escaped = true;
+    return;
+  }
+  if (character.charCodeAt(0) < 0x20) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  if (!token.capture) return;
+  token.raw += character;
+  if (Buffer.byteLength(token.raw, 'utf8') <= MAX_SELECTED_JSON_STRING_BYTES) return;
+  if (token.captureRequired) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  token.capture = false;
+  token.raw = '';
+  token.oversizedKey = true;
+}
+
+function finishCodexJsonScalarToken(observer) {
+  const token = observer.token;
+  let value;
+  try {
+    value = JSON.parse(token.raw);
+  } catch (_error) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  if (token.kind === 'number' &&
+      (typeof value !== 'number' || !Number.isFinite(value))) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  observer.token = null;
+  recordCodexSelectedScalar(observer, token.path, value);
+  finishCodexRootScalar(observer);
+}
+
+function startCodexJsonValue(observer, character) {
+  const path = codexValuePath(observer);
+  if (!markCodexValueStarted(observer)) return;
+  if (character === '{' || character === '[') {
+    const kind = character === '{' ? 'object' : 'array';
+    recordCodexSelectedContainer(observer, path, kind);
+    if (observer.invalid) return;
+    if (observer.stack.length >= MAX_JSON_NESTING_DEPTH) {
+      invalidateCodexJson(observer);
+      return;
+    }
+    observer.stack.push({
+      kind,
+      path,
+      state: kind === 'object' ? 'key_or_end' : 'value_or_end',
+      key: null,
+      index: 0,
+    });
+    return;
+  }
+  if (character === '"') {
+    startCodexJsonString(observer, 'value', path);
+    return;
+  }
+  if (character === '-' || /[0-9]/.test(character)) {
+    observer.token = {kind: 'number', path, raw: character};
+    return;
+  }
+  if (['t', 'f', 'n'].includes(character)) {
+    observer.token = {kind: 'literal', path, raw: character};
+    return;
+  }
+  invalidateCodexJson(observer);
+}
+
+function closeCodexJsonContainer(observer, character) {
+  const frame = observer.stack[observer.stack.length - 1];
+  const expected = frame.kind === 'object' ? '}' : ']';
+  const closable = frame.kind === 'object'
+    ? ['key_or_end', 'comma_or_end'].includes(frame.state)
+    : ['value_or_end', 'comma_or_end'].includes(frame.state);
+  if (character !== expected || !closable) {
+    invalidateCodexJson(observer);
+    return;
+  }
+  observer.stack.pop();
+  if (observer.stack.length === 0) observer.rootComplete = true;
+}
+
+function consumeCodexJsonCharacter(observer, character) {
+  if (observer.invalid) return;
+  let reprocess = true;
+  while (reprocess && !observer.invalid) {
+    reprocess = false;
+    if (observer.token !== null) {
+      if (observer.token.kind === 'string') {
+        consumeCodexJsonStringCharacter(observer, character);
+        return;
+      }
+      const tokenCharacter = observer.token.kind === 'number'
+        ? /[0-9eE+.-]/.test(character)
+        : /[a-z]/.test(character);
+      if (tokenCharacter) {
+        observer.token.raw += character;
+        if (Buffer.byteLength(observer.token.raw, 'utf8') > MAX_JSON_NUMBER_BYTES) {
+          invalidateCodexJson(observer);
+        }
+        return;
+      }
+      finishCodexJsonScalarToken(observer);
+      reprocess = true;
+      continue;
+    }
+    if (' \t\r\n'.includes(character)) return;
+    if (observer.rootComplete) {
+      invalidateCodexJson(observer);
+      return;
+    }
+    if (observer.stack.length === 0) {
+      startCodexJsonValue(observer, character);
+      return;
+    }
+    const frame = observer.stack[observer.stack.length - 1];
+    if (frame.kind === 'object') {
+      if (frame.state === 'key_or_end' || frame.state === 'key') {
+        if (character === '}' && frame.state === 'key_or_end') {
+          closeCodexJsonContainer(observer, character);
+        } else if (character === '"') {
+          startCodexJsonString(observer, 'key', null);
+        } else {
+          invalidateCodexJson(observer);
+        }
+        return;
+      }
+      if (frame.state === 'colon') {
+        if (character !== ':') invalidateCodexJson(observer);
+        else frame.state = 'value';
+        return;
+      }
+      if (frame.state === 'value') {
+        startCodexJsonValue(observer, character);
+        return;
+      }
+      if (frame.state === 'comma_or_end') {
+        if (character === ',') {
+          frame.state = 'key';
+          frame.key = null;
+        } else {
+          closeCodexJsonContainer(observer, character);
+        }
+        return;
+      }
+    } else {
+      if (frame.state === 'value_or_end' || frame.state === 'value') {
+        if (character === ']' && frame.state === 'value_or_end') {
+          closeCodexJsonContainer(observer, character);
+        } else {
+          startCodexJsonValue(observer, character);
+        }
+        return;
+      }
+      if (frame.state === 'comma_or_end') {
+        if (character === ',') frame.state = 'value';
+        else closeCodexJsonContainer(observer, character);
+        return;
+      }
+    }
+    invalidateCodexJson(observer);
+  }
+}
+
+function finishCodexJsonObserver(observer) {
+  if (observer.invalid) return null;
+  if (observer.token !== null) {
+    if (observer.token.kind === 'string') return null;
+    finishCodexJsonScalarToken(observer);
+  }
+  if (observer.invalid || observer.stack.length !== 0 || !observer.rootComplete) return null;
+  const scalars = observer.selectedScalars;
+  const containers = observer.selectedContainers;
+  const payload = {};
+  if (scalars.has(CODEX_PATHS.type)) payload.type = scalars.get(CODEX_PATHS.type);
+  if (containers.get(CODEX_PATHS.response) === 'object') {
+    payload.response = {};
+    if (scalars.has(CODEX_PATHS.responseModel)) {
+      payload.response.model = scalars.get(CODEX_PATHS.responseModel);
+    }
+    if (scalars.has(CODEX_PATHS.responseStatus)) {
+      payload.response.status = scalars.get(CODEX_PATHS.responseStatus);
+    }
+    if (containers.get(CODEX_PATHS.responseUsage) === 'object') {
+      payload.response.usage = {};
+      for (const name of [
+        'input_tokens', 'output_tokens', 'cache_read_input_tokens',
+        'cache_creation_input_tokens',
+      ]) {
+        const key = jsonPathKey(['response', 'usage', name]);
+        if (scalars.has(key)) payload.response.usage[name] = scalars.get(key);
+      }
+      if (containers.get(CODEX_PATHS.responseUsageDetails) === 'object') {
+        const key = CODEX_PATHS.responseCachedTokens;
+        payload.response.usage.input_tokens_details = {};
+        if (scalars.has(key)) {
+          payload.response.usage.input_tokens_details.cached_tokens = scalars.get(key);
+        }
+      }
+    }
+  }
+  return payload;
+}
+
+function resetCodexSseLine(record) {
+  record.codexSseLineMode = 'prefix';
+  record.codexSseLinePrefix = '';
+  record.codexSseLinePreview = '';
+  record.codexJsonObserver = null;
+}
+
+function finishCodexSseLine(record) {
+  if (record.codexSseLineMode === 'data') {
+    const preview = record.codexSseLinePreview.trim();
+    if (preview !== '' && preview !== '[DONE]') {
+      const payload = finishCodexJsonObserver(record.codexJsonObserver);
+      if (payload === null) {
+        poisonModelObservation(record.segment, 'response_event_malformed');
+      }
+      else {
+        observeResponseModel(record, payload);
+        const snapshot = extractUsageSnapshot(payload);
+        if (snapshot !== null) recordUsageSnapshot(record, snapshot);
+      }
+    }
+  }
+  resetCodexSseLine(record);
+}
+
+function consumeCodexSseText(record, text) {
+  for (const character of text) {
+    if (character === '\n') {
+      finishCodexSseLine(record);
+      continue;
+    }
+    if (record.codexSseLineMode === 'prefix') {
+      record.codexSseLinePrefix += character;
+      if ('data:'.startsWith(record.codexSseLinePrefix)) {
+        if (record.codexSseLinePrefix === 'data:') {
+          record.codexSseLineMode = 'data_start';
+          record.codexJsonObserver = openCodexJsonObserver();
+        }
+      } else {
+        record.codexSseLineMode = 'ignored';
+        record.codexSseLinePrefix = '';
+      }
+      continue;
+    }
+    if (record.codexSseLineMode === 'ignored') continue;
+    if (record.codexSseLineMode === 'data_start') {
+      if (character === ' ') {
+        record.codexSseLineMode = 'data';
+        continue;
+      }
+      record.codexSseLineMode = 'data';
+    }
+    if (record.codexSseLinePreview.length < 16) {
+      record.codexSseLinePreview += character;
+    }
+    consumeCodexJsonCharacter(record.codexJsonObserver, character);
+  }
+}
+
 function recordUsageSnapshot(record, snapshot) {
   const delta = emptyUsage();
   let changed = false;
@@ -1008,7 +1469,7 @@ function observeResponseModel(record, payload) {
   if (modelObservationProvider === 'claude_code') {
     if (!record.responseModelRequired) return;
     if (record.claudeStreamErrorObserved) {
-      record.segment.modelObservationPoisoned = true;
+      poisonModelObservation(record.segment, 'response_model_inexact');
       return;
     }
     if (payload.type === 'error') {
@@ -1020,7 +1481,7 @@ function observeResponseModel(record, payload) {
         payload.error.type.length === 0 ||
         record.responseModelObserved
       ) {
-        record.segment.modelObservationPoisoned = true;
+        poisonModelObservation(record.segment, 'response_event_malformed');
         return;
       }
       record.claudeStreamErrorObserved = true;
@@ -1036,7 +1497,7 @@ function observeResponseModel(record, payload) {
       typeof payload.message.model !== 'string' ||
       payload.message.model !== record.segment.modelRuntime.resolved_model_id
     ) {
-      record.segment.modelObservationPoisoned = true;
+      poisonModelObservation(record.segment, 'response_model_inexact');
       return;
     }
     record.responseModelObserved = true;
@@ -1053,7 +1514,7 @@ function observeResponseModel(record, payload) {
     typeof payload.response.model !== 'string' ||
     payload.response.model !== record.segment.modelRuntime.resolved_model_id
   ) {
-    record.segment.modelObservationPoisoned = true;
+    poisonModelObservation(record.segment, 'response_model_inexact');
     return;
   }
   if (!record.responseModelObserved) {
@@ -1062,7 +1523,7 @@ function observeResponseModel(record, payload) {
   }
 }
 
-function consumeModelResponseChunk(record, chunk) {
+function consumeModelResponseChunk(record, chunk, final = false) {
   if (record.segment === null || record.segment.sealed) {
     unknownLateUsageEventCount += 1;
     usageAttributionPoisoned = true;
@@ -1072,12 +1533,23 @@ function consumeModelResponseChunk(record, chunk) {
     modelObservationProvider === 'claude_code' &&
     !record.responseModelRequired
   ) return;
+  if (modelObservationProvider === 'codex') {
+    let text;
+    try {
+      text = record.codexResponseUtf8Decoder.decode(chunk, {stream: !final});
+    } catch (_error) {
+      poisonModelObservation(record.segment, 'response_event_malformed');
+      return;
+    }
+    consumeCodexSseText(record, text);
+    return;
+  }
   record.usageBuffer += chunk.toString('utf8');
   if (
     Buffer.byteLength(record.usageBuffer, 'utf8') >
     MAX_MODEL_RESPONSE_EVENT_BYTES
   ) {
-    record.segment.modelObservationPoisoned = true;
+    poisonModelObservation(record.segment, 'response_event_oversized');
     record.usageBuffer = '';
     return;
   }
@@ -1095,7 +1567,7 @@ function consumeModelResponseChunk(record, chunk) {
       const snapshot = extractUsageSnapshot(payload);
       if (snapshot !== null) recordUsageSnapshot(record, snapshot);
     } catch (_error) {
-      record.segment.modelObservationPoisoned = true;
+      poisonModelObservation(record.segment, 'response_event_malformed');
     }
   }
 }
@@ -1478,13 +1950,25 @@ function modelRuntimeObservation(segment) {
   };
 }
 
+function usageSealRejectionReason(segment) {
+  if (!segment.cancellationComplete) return 'cancellation_incomplete';
+  if (!segment.drainObserved) return 'stream_drain_unproven';
+  if (!segment.quiescenceObserved) return 'quiescence_unproven';
+  if (segment.model.activeRequestCount !== 0 ||
+      segment.oauth.activeRequestCount !== 0) return 'active_requests_present';
+  if (segment.sealed) return 'usage_segment_already_sealed';
+  if (usageAttributionPoisoned) return 'usage_attribution_poisoned';
+  if (unknownLateUsageEventCount !== 0) return 'unknown_late_usage';
+  if (segment.modelObservationPoisoned) {
+    return segment.modelObservationFailureReason || 'model_observation_poisoned';
+  }
+  if (!modelRuntimeObservationIsExact(segment)) return 'model_observation_inexact';
+  return null;
+}
+
 function sealAttemptUsage() {
   const segment = currentAttemptSegment;
-  if (!segment.cancellationComplete || !segment.drainObserved ||
-      !segment.quiescenceObserved || segment.model.activeRequestCount !== 0 ||
-      segment.oauth.activeRequestCount !== 0 || segment.sealed ||
-      usageAttributionPoisoned || unknownLateUsageEventCount !== 0 ||
-      !modelRuntimeObservationIsExact(segment)) return null;
+  if (usageSealRejectionReason(segment) !== null) return null;
   attemptState = 'revoked';
   segment.sealed = true;
   return {
@@ -1796,9 +2280,19 @@ function handleControl(payload, response) {
         payload.attempt_gateway_policy_sha256 !== sha256Hex(canonicalJson(attemptPolicy))) {
       rejectControl(response); return;
     }
+    const segment = currentAttemptSegment;
+    const rejectionReason = usageSealRejectionReason(segment);
+    if (rejectionReason !== null) {
+      sendJson(response, {
+        ...responseHeader('seal_usage_rejected'), binding: attemptBinding,
+        reason_code: rejectionReason,
+        raw_request_or_response_bodies_persisted: false,
+        raw_authorization_material_persisted: false,
+      });
+      return;
+    }
     const policyEvidence = sealAttemptUsage();
     if (policyEvidence === null) { rejectControl(response); return; }
-    const segment = currentAttemptSegment;
     sendJson(response, {
       ...responseHeader(command), binding: attemptBinding, model_runtime: modelRuntime,
       model_runtime_observation: modelRuntimeObservation(segment),
@@ -1864,7 +2358,7 @@ controlServer.listen(controlPort, controlBindHost);
 """
 
 PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256 = (
-    "79fa9d98a10b203f20ea1ab1769bb9140e251b7c9d825b0c4a76ca25d6a811bc"
+    "c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933"
 )
 if hashlib.sha256(PRODUCTION_GATEWAY_SIDECAR_SOURCE.encode("utf-8")).hexdigest() != (
     PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256

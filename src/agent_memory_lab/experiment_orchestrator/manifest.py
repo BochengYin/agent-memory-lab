@@ -20,6 +20,8 @@ from agent_memory_lab.models.benchmark import CodeStatePolicy
 from agent_memory_lab.models.experiment import (
     CodingAgentRuntimeDeclaration,
     ComparisonBlock,
+    EvaluatorCatalogRouteRuntimeDeclaration,
+    EvaluatorCatalogRuntimeDeclaration,
     EvaluatorRuntimeDeclaration,
     ExecutionEnvironmentRuntimeDeclaration,
     ExecutionNetworkMode,
@@ -43,6 +45,7 @@ from agent_memory_lab.models.experiment import (
     VariantRole,
     VariantRuntimeDeclaration,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.hook_dispatch import (
     HookCadenceEffectEvidence,
@@ -90,7 +93,12 @@ def build_experiment_manifest(
         if reference.scenario_id in selected_ids
     )
     return ExperimentManifest(
-        schema_version=3,
+        schema_version=(
+            4
+            if runtime_declaration is not None
+            and runtime_declaration.evaluator_catalog is not None
+            else 3
+        ),
         plan=planned.plan,
         resolved_policies=planned.resolved_policies,
         schedule=planned.schedule,
@@ -151,8 +159,11 @@ def decode_experiment_manifest(encoded: bytes) -> ExperimentManifest:
             },
             "manifest",
         )
-        if raw.get("schema_version") != 3:
-            raise ExperimentManifestWireError("schema_version must be 3")
+        schema_version = raw.get("schema_version")
+        if schema_version not in (3, 4):
+            raise ExperimentManifestWireError(
+                "schema_version must be 3 or catalog-bound 4"
+            )
         plan = _decode_plan(raw.get("plan"))
         policies = _decode_resolved_policies(raw.get("policy_resolution"))
         schedule = _decode_schedule(raw.get("schedule"))
@@ -187,7 +198,7 @@ def decode_experiment_manifest(encoded: bytes) -> ExperimentManifest:
             for item in _decode_scenario_pins(raw.get("scenario_content_pins"))
         )
         return ExperimentManifest(
-            schema_version=3,
+            schema_version=schema_version,
             plan=plan,
             resolved_policies=policies,
             schedule=schedule,
@@ -197,7 +208,10 @@ def decode_experiment_manifest(encoded: bytes) -> ExperimentManifest:
                 raw.get("estimated_max_duration_seconds"),
                 "estimated_max_duration_seconds",
             ),
-            runtime_declaration=_decode_optional_runtime(raw.get("runtime")),
+            runtime_declaration=_decode_optional_runtime(
+                raw.get("runtime"),
+                schema_version=schema_version,
+            ),
         )
     except ExperimentManifestWireError:
         raise
@@ -218,7 +232,7 @@ def _require_deterministic_schedule(
 def _manifest_json(manifest: ExperimentManifest) -> dict[str, Any]:
     plan = manifest.plan
     return {
-        "schema_version": 3,
+        "schema_version": manifest.schema_version,
         "plan": {
             "plan_id": plan.plan_id,
             "suite_id": plan.suite_id,
@@ -284,7 +298,7 @@ def _optional_runtime_json(
 ) -> dict[str, Any] | None:
     if runtime is None:
         return None
-    return {
+    encoded = {
         "coding_agents": [
             {
                 "coding_agent_id": agent.coding_agent_id,
@@ -298,11 +312,15 @@ def _optional_runtime_json(
             }
             for agent in runtime.coding_agents
         ],
-        "evaluator": {
-            "evaluator_id": runtime.evaluator.evaluator_id,
-            "configuration_sha256": runtime.evaluator.configuration_sha256,
-            "image": _runtime_image_json(runtime.evaluator.image),
-        },
+        "evaluator": (
+            None
+            if runtime.evaluator is None
+            else {
+                "evaluator_id": runtime.evaluator.evaluator_id,
+                "configuration_sha256": runtime.evaluator.configuration_sha256,
+                "image": _runtime_image_json(runtime.evaluator.image),
+            }
+        ),
         "execution_environment": _execution_environment_runtime_json(runtime.execution_environment),
         "mechanisms": [
             {
@@ -339,6 +357,34 @@ def _optional_runtime_json(
                 "run_id": mediator.run_id,
             }
             for mediator in runtime.tool_mediators
+        ],
+    }
+    if runtime.evaluator_catalog is not None:
+        encoded["evaluator_catalog"] = _evaluator_catalog_json(runtime.evaluator_catalog)
+    return encoded
+
+
+def _evaluator_catalog_json(
+    catalog: EvaluatorCatalogRuntimeDeclaration,
+) -> dict[str, Any]:
+    return {
+        "catalog_id": catalog.catalog_id,
+        "content_sha256": catalog.content_sha256,
+        "evaluator_id": catalog.evaluator_id,
+        "configuration_sha256": catalog.configuration_sha256,
+        "routes": [
+            {
+                "binding_id": route.binding_id,
+                "scenario_id": route.scenario_id,
+                "repository_revisions": list(route.repository_revisions),
+                "image": _runtime_image_json(route.image),
+                "resources": {
+                    "memory": route.resources.memory,
+                    "tmpfs_size": route.resources.tmpfs_size,
+                    "pids_limit": route.resources.pids_limit,
+                },
+            }
+            for route in catalog.routes
         ],
     }
 
@@ -460,13 +506,14 @@ def _runtime_image_json(image: RuntimeContainerImageDeclaration) -> dict[str, An
     }
 
 
-def _decode_optional_runtime(value: Any) -> FormalRuntimeDeclaration | None:
+def _decode_optional_runtime(
+    value: Any,
+    *,
+    schema_version: int,
+) -> FormalRuntimeDeclaration | None:
     if value is None:
         return None
-    raw = _exact_mapping(
-        value,
-        "runtime",
-        {
+    runtime_fields = {
             "coding_agents",
             "evaluator",
             "execution_environment",
@@ -474,13 +521,28 @@ def _decode_optional_runtime(value: Any) -> FormalRuntimeDeclaration | None:
             "mechanisms",
             "tool_mediators",
             "variants",
-        },
+    }
+    if schema_version == 4:
+        runtime_fields.add("evaluator_catalog")
+    raw = _exact_mapping(
+        value,
+        "runtime",
+        runtime_fields,
     )
     coding_agents = tuple(
         _decode_coding_agent_runtime(item)
         for item in _list(raw["coding_agents"], "runtime coding_agents")
     )
-    evaluator = _decode_evaluator_runtime(raw["evaluator"])
+    if schema_version == 3:
+        evaluator = _decode_evaluator_runtime(raw["evaluator"])
+        evaluator_catalog = None
+    else:
+        if raw["evaluator"] is not None:
+            raise ExperimentManifestWireError(
+                "schema_version 4 runtime evaluator must be null"
+            )
+        evaluator = None
+        evaluator_catalog = _decode_evaluator_catalog(raw["evaluator_catalog"])
     mechanisms = tuple(
         MechanismRuntimeDeclaration(
             mechanism_id=_string(item["mechanism_id"], "mechanism_id"),
@@ -593,6 +655,65 @@ def _decode_optional_runtime(value: Any) -> FormalRuntimeDeclaration | None:
         variants=variants,
         hook_dispatches=hook_dispatches,
         tool_mediators=tool_mediators,
+        evaluator_catalog=evaluator_catalog,
+    )
+
+
+def _decode_evaluator_catalog(value: Any) -> EvaluatorCatalogRuntimeDeclaration:
+    raw = _exact_mapping(
+        value,
+        "evaluator catalog runtime",
+        {
+            "catalog_id",
+            "content_sha256",
+            "evaluator_id",
+            "configuration_sha256",
+            "routes",
+        },
+    )
+    routes = []
+    for entry in _list(raw["routes"], "evaluator catalog routes"):
+        route = _exact_mapping(
+            entry,
+            "evaluator catalog route",
+            {"binding_id", "scenario_id", "repository_revisions", "image", "resources"},
+        )
+        resources = _exact_mapping(
+            route["resources"],
+            "evaluator catalog route resources",
+            {"memory", "tmpfs_size", "pids_limit"},
+        )
+        routes.append(
+            EvaluatorCatalogRouteRuntimeDeclaration(
+                binding_id=_string(route["binding_id"], "evaluator catalog binding_id"),
+                scenario_id=_string(route["scenario_id"], "evaluator catalog scenario_id"),
+                repository_revisions=tuple(
+                    _string(item, "evaluator catalog repository revision")
+                    for item in _list(
+                        route["repository_revisions"],
+                        "evaluator catalog repository_revisions",
+                    )
+                ),
+                image=_decode_runtime_image(route["image"]),
+                resources=EvaluatorResourceProfile(
+                    memory=_string(resources["memory"], "evaluator memory"),
+                    tmpfs_size=_string(resources["tmpfs_size"], "evaluator tmpfs_size"),
+                    pids_limit=_positive_integer(
+                        resources["pids_limit"],
+                        "evaluator pids_limit",
+                    ),
+                ),
+            )
+        )
+    return EvaluatorCatalogRuntimeDeclaration(
+        catalog_id=_string(raw["catalog_id"], "evaluator catalog_id"),
+        content_sha256=_sha256(raw["content_sha256"], "evaluator catalog content_sha256"),
+        evaluator_id=_string(raw["evaluator_id"], "evaluator catalog evaluator_id"),
+        configuration_sha256=_sha256(
+            raw["configuration_sha256"],
+            "evaluator catalog configuration_sha256",
+        ),
+        routes=tuple(routes),
     )
 
 

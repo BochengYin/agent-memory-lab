@@ -29,12 +29,23 @@ class ReferenceSolutionError(CodingAgentError):
 
 class ReferenceSolutionAgent(CodingAgent):
     _ENVIRONMENT_KEY = "AGENT_MEMORY_LAB_REFERENCE_SOLUTION"
+    _MAX_ENCODED_OPERATION_BYTES = 64 * 1024
+    _MAX_CHUNK_CHARACTERS = 32 * 1024
     _APPLY_SCRIPT = (
-        "import json,os; from pathlib import Path, PurePosixPath; "
-        "items=json.loads(os.environ['AGENT_MEMORY_LAB_REFERENCE_SOLUTION']); "
-        "[(lambda p,c: (p.parent.mkdir(parents=True,exist_ok=True), "
-        "p.write_text(c,encoding='utf-8')))(Path(r),c) for r,c in items "
-        "if not PurePosixPath(r).is_absolute() and '..' not in PurePosixPath(r).parts]"
+        "import json, os\n"
+        "from pathlib import Path, PurePosixPath\n"
+        "item = json.loads(os.environ['AGENT_MEMORY_LAB_REFERENCE_SOLUTION'])\n"
+        "relative = item.get('path') if isinstance(item, dict) else None\n"
+        "content = item.get('content') if isinstance(item, dict) else None\n"
+        "append = item.get('append') if isinstance(item, dict) else None\n"
+        "path = PurePosixPath(relative) if isinstance(relative, str) else None\n"
+        "if (path is None or str(path) == '.' or path.is_absolute() or '..' in path.parts "
+        "or not isinstance(content, str) or not isinstance(append, bool)):\n"
+        "    raise ValueError('invalid reference solution operation')\n"
+        "target = Path(path)\n"
+        "target.parent.mkdir(parents=True, exist_ok=True)\n"
+        "with target.open('a' if append else 'w', encoding='utf-8') as handle:\n"
+        "    handle.write(content)\n"
     )
 
     def __init__(self, reference_solution_root: Path) -> None:
@@ -68,17 +79,72 @@ class ReferenceSolutionAgent(CodingAgent):
         return tuple(files)
 
     @classmethod
-    def decode_solution_environment(
+    def decode_solution_operation(
         cls, environment: dict[str, str]
-    ) -> tuple[tuple[PurePosixPath, str], ...]:
+    ) -> tuple[PurePosixPath, str, bool]:
         raw = json.loads(environment[cls._ENVIRONMENT_KEY])
-        decoded = []
-        for relative, content in raw:
-            path = PurePosixPath(relative)
-            if path.is_absolute() or ".." in path.parts or not isinstance(content, str):
-                raise ReferenceSolutionError("invalid reference solution environment")
-            decoded.append((path, content))
-        return tuple(decoded)
+        if not isinstance(raw, dict) or set(raw) != {"path", "content", "append"}:
+            raise ReferenceSolutionError("invalid reference solution environment")
+        relative = raw["path"]
+        content = raw["content"]
+        append = raw["append"]
+        if not isinstance(relative, str) or not isinstance(content, str):
+            raise ReferenceSolutionError("invalid reference solution environment")
+        path = PurePosixPath(relative)
+        if (
+            str(path) == "."
+            or path.is_absolute()
+            or ".." in path.parts
+            or not isinstance(append, bool)
+        ):
+            raise ReferenceSolutionError("invalid reference solution environment")
+        return path, content, append
+
+    @classmethod
+    def encode_solution_operations(
+        cls, solution: tuple[tuple[PurePosixPath, str], ...]
+    ) -> tuple[str, ...]:
+        operations = []
+        for path, content in solution:
+            if not content:
+                operations.append(cls._encode_operation(path, "", append=False))
+                continue
+            offset = 0
+            append = False
+            while offset < len(content):
+                remaining = min(cls._MAX_CHUNK_CHARACTERS, len(content) - offset)
+                low = 1
+                high = remaining
+                accepted: str | None = None
+                accepted_characters = 0
+                while low <= high:
+                    size = (low + high) // 2
+                    encoded = cls._encode_operation(
+                        path, content[offset : offset + size], append=append
+                    )
+                    if len(encoded.encode("utf-8")) <= cls._MAX_ENCODED_OPERATION_BYTES:
+                        accepted = encoded
+                        accepted_characters = size
+                        low = size + 1
+                    else:
+                        high = size - 1
+                if accepted is None:
+                    raise ReferenceSolutionError(
+                        f"reference solution path cannot fit transport limit: {path}"
+                    )
+                operations.append(accepted)
+                offset += accepted_characters
+                append = True
+        return tuple(operations)
+
+    @classmethod
+    def _encode_operation(
+        cls, path: PurePosixPath, content: str, *, append: bool
+    ) -> str:
+        return json.dumps(
+            {"path": str(path), "content": content, "append": append},
+            separators=(",", ":"),
+        )
 
 
 class _ReferenceSolutionSession(CodingTaskSession):
@@ -105,20 +171,21 @@ class _ReferenceSolutionSession(CodingTaskSession):
     ) -> AgentPhaseResult:
         if self._summary is not None:
             raise ReferenceSolutionError("cannot run an Agent phase after finalization")
-        performed_tool_action = False
+        tool_action_count = 0
         if not self._applied:
-            encoded = json.dumps(
-                [(str(path), content) for path, content in self._solution],
-                separators=(",", ":"),
-            )
-            performed_tool_action = True
-            process = transport.execute_agent_process(
-                AgentProcessRequest(
-                    arguments=("python", "-c", ReferenceSolutionAgent._APPLY_SCRIPT),
-                    environment=((ReferenceSolutionAgent._ENVIRONMENT_KEY, encoded),),
+            applied = True
+            for encoded in ReferenceSolutionAgent.encode_solution_operations(self._solution):
+                tool_action_count += 1
+                process = transport.execute_agent_process(
+                    AgentProcessRequest(
+                        arguments=("python", "-c", ReferenceSolutionAgent._APPLY_SCRIPT),
+                        environment=((ReferenceSolutionAgent._ENVIRONMENT_KEY, encoded),),
+                    )
                 )
-            )
-            self._applied = process.exit_code == 0
+                if process.exit_code != 0:
+                    applied = False
+                    break
+            self._applied = applied
             termination = (
                 AgentPhaseTerminationReason.COMPLETED
                 if self._applied
@@ -131,7 +198,7 @@ class _ReferenceSolutionSession(CodingTaskSession):
             attempt_id=request.attempt_id,
             termination_reason=termination,
             model_turn_count=0,
-            tool_action_count=1 if performed_tool_action else 0,
+            tool_action_count=tool_action_count,
             model_turn_count_observed=True,
             tool_action_count_observed=True,
             error_kind=(

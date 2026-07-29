@@ -76,6 +76,7 @@ from agent_memory_lab.models.evaluation import (
     TestObservation,
     TestOutcome,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
@@ -141,6 +142,26 @@ PRODUCTION_HOOK_DISPATCH_SOCKET_PATH = (
 PRODUCTION_HOOK_TERMINATION_TIMEOUT_SECONDS = 1.0
 PRODUCTION_HOOK_INPUT_LIMIT_BYTES = 64 * 1024
 PRODUCTION_HOOK_OUTPUT_LIMIT_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True)
+class RepositoryRevisionEvaluatorBinding:
+    """One exact synthetic repository revision's evaluator implementation."""
+
+    repository_revision: str
+    evaluator_image: str
+    evaluator: Evaluator
+    resources: EvaluatorResourceProfile = EvaluatorResourceProfile()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.repository_revision, str) or not self.repository_revision:
+            raise ValueError("repository_revision must be a non-empty string")
+        if not isinstance(self.evaluator_image, str) or not self.evaluator_image:
+            raise ValueError("evaluator_image must be a non-empty string")
+        if not isinstance(self.evaluator, Evaluator):
+            raise ValueError("evaluator must implement Evaluator")
+        if type(self.resources) is not EvaluatorResourceProfile:
+            raise ValueError("resources must be an EvaluatorResourceProfile")
 
 
 def _require_docker_bind_source(source: Path, *, label: str) -> None:
@@ -525,16 +546,34 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         self,
         *,
         agent_image: str,
-        evaluator_image: str,
-        evaluator: Evaluator,
+        evaluator_image: str | None = None,
+        evaluator: Evaluator | None = None,
+        evaluator_bindings: tuple[RepositoryRevisionEvaluatorBinding, ...] = (),
         command_runner: CommandRunner = _subprocess_runner,
         agent_process_runner: AgentProcessRunner = _bounded_agent_process_runner,
         agent_process_output_limit_bytes: int = _DEFAULT_AGENT_PROCESS_OUTPUT_LIMIT_BYTES,
         monotonic_clock: Callable[[], float] = time.monotonic,
         production_run_id: str | None = None,
     ) -> None:
-        if not agent_image or not evaluator_image:
-            raise ValueError("Docker image names must not be empty")
+        if not agent_image:
+            raise ValueError("Docker agent image name must not be empty")
+        if type(evaluator_bindings) is not tuple or any(
+            type(binding) is not RepositoryRevisionEvaluatorBinding
+            for binding in evaluator_bindings
+        ):
+            raise ValueError(
+                "evaluator_bindings must contain RepositoryRevisionEvaluatorBinding values"
+            )
+        if evaluator_bindings:
+            if evaluator_image is not None or evaluator is not None:
+                raise ValueError(
+                    "revision evaluator bindings cannot be combined with a default evaluator"
+                )
+            revisions = tuple(binding.repository_revision for binding in evaluator_bindings)
+            if len(revisions) != len(set(revisions)):
+                raise ValueError("repository revision evaluator bindings must be unique")
+        elif not evaluator_image or not isinstance(evaluator, Evaluator):
+            raise ValueError("a default evaluator image and implementation are required")
         if (
             type(agent_process_output_limit_bytes) is not int
             or agent_process_output_limit_bytes <= 0
@@ -545,6 +584,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         self._agent_image = agent_image
         self._evaluator_image = evaluator_image
         self._evaluator = evaluator
+        self._evaluator_bindings = evaluator_bindings
         self._run_command = command_runner
         self._run_agent_process = agent_process_runner
         self._agent_process_output_limit_bytes = agent_process_output_limit_bytes
@@ -719,6 +759,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         invocations = request.invocation_plan.invocations_for(request.phase)
         if not invocations:
             raise DockerExecutionError("evaluation phase has no required invocations")
+        evaluator_binding = self._resolve_evaluator_binding(request.repository_source)
         request.phase_deadline_policy.validate_sequential_evaluation(
             request.invocation_plan.required_invocation_count
         )
@@ -817,6 +858,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                                 candidate_python_path=request.candidate_python_path,
                                 guard_overlay=overlay,
                                 guard=guard,
+                                evaluator_binding=evaluator_binding,
                                 invocation_id=invocation.invocation_id,
                                 invocation_tracker=invocation_tracker,
                                 invocation_timeout=float(
@@ -919,6 +961,30 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 lifecycle_evidence=(*invocation_evidence, sealed_phase),
             ) from error
 
+    def _resolve_evaluator_binding(
+        self,
+        repository_source: TaskRepositorySource | None,
+    ) -> RepositoryRevisionEvaluatorBinding:
+        if not self._evaluator_bindings:
+            assert self._evaluator_image is not None
+            assert self._evaluator is not None
+            return RepositoryRevisionEvaluatorBinding(
+                repository_revision="default",
+                evaluator_image=self._evaluator_image,
+                evaluator=self._evaluator,
+            )
+        revision = None if repository_source is None else repository_source.revision
+        matches = tuple(
+            binding
+            for binding in self._evaluator_bindings
+            if binding.repository_revision == revision
+        )
+        if len(matches) != 1:
+            raise DockerExecutionError(
+                "CodingTask has no exact evaluator binding for its synthetic revision"
+            )
+        return matches[0]
+
     def _materialize_verified_guards(
         self,
         scenario_root: Path,
@@ -1006,6 +1072,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         candidate_python_path: PurePosixPath,
         guard_overlay: Path,
         guard: AuthoritativeGuardDescriptor,
+        evaluator_binding: RepositoryRevisionEvaluatorBinding,
         invocation_id: str,
         invocation_tracker: LifecycleDeadlineTracker,
         invocation_timeout: float,
@@ -1032,6 +1099,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         candidate_python_path,
                         guard_overlay,
                         guard,
+                        evaluator_binding,
                         container_name=container_name,
                     ),
                     self._remaining_invocation_seconds(invocation_tracker),
@@ -1102,7 +1170,10 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         logs.stderr.strip() or "evaluator logs were unavailable"
                     )
                 output = f"{logs.stdout}\n{logs.stderr}"
-                outcome = self._evaluator.classify_completed_process(exit_code, output)
+                outcome = evaluator_binding.evaluator.classify_completed_process(
+                    exit_code,
+                    output,
+                )
                 invocation_result = (
                     TestObservation(
                         invocation_id,
@@ -1212,6 +1283,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         candidate_python_path: PurePosixPath,
         guard_overlay: Path,
         guard: AuthoritativeGuardDescriptor,
+        evaluator_binding: RepositoryRevisionEvaluatorBinding,
         *,
         container_name: str,
     ) -> tuple[str, ...]:
@@ -1221,6 +1293,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         except ValueError as error:
             raise DockerExecutionError(str(error)) from error
         python_path = PurePosixPath("/workspace").joinpath(*candidate_python_path.parts)
+        resources = evaluator_binding.resources
         return (
             "docker",
             "create",
@@ -1239,11 +1312,11 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             "--security-opt",
             "no-new-privileges",
             "--pids-limit",
-            "128",
+            str(resources.pids_limit),
             "--memory",
-            "512m",
+            resources.memory,
             "--tmpfs",
-            "/tmp:rw,noexec,nosuid,nodev,size=64m",
+            f"/tmp:rw,noexec,nosuid,nodev,size={resources.tmpfs_size}",
             "--mount",
             f"type=bind,src={candidate},dst=/workspace,readonly",
             "--mount",
@@ -1256,8 +1329,8 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             "PYTHONDONTWRITEBYTECODE=1",
             "--env",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
-            self._evaluator_image,
-            *self._evaluator.build_process_arguments(guard),
+            evaluator_binding.evaluator_image,
+            *evaluator_binding.evaluator.build_process_arguments(guard),
         )
 
     def _infrastructure_invocation_result(

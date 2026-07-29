@@ -459,7 +459,7 @@ def _replay_attempt(arguments: argparse.Namespace, stdout: TextIO) -> int:
 def _required_run_path(value: Path | None, option: str) -> Path:
     if value is None:
         raise ValueError(f"{option} is required for formal execution")
-    return value
+    return value.resolve()
 
 
 def _is_sha256(value: object) -> bool:

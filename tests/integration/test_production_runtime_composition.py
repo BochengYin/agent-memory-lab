@@ -13,6 +13,8 @@ from agent_memory_lab.authentication import AgentProvider
 from agent_memory_lab.cli import production_runtime
 from agent_memory_lab.cli.main import main
 from agent_memory_lab.cli.production_runtime import (
+    DEFAULT_LONG_V1_EVALUATOR_CATALOG_PATH,
+    DEFAULT_LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_PATH,
     DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH,
     ProductionRuntimeGate,
     ProductionRuntimeGateError,
@@ -61,12 +63,23 @@ PLAN_MANIFEST = REPOSITORY_ROOT / "experiment_plans" / "core-v1" / "batch-1-pref
 CLAUDE_FORENSIC_PLAN_MANIFEST = (
     REPOSITORY_ROOT / "experiment_plans" / "core-v1" / "claude-d79-forensic-rerun-v1.yaml"
 )
+LONG_V1_PLAN_MANIFEST = (
+    REPOSITORY_ROOT / "experiment_plans" / "long-v1" / "batch-1-preflight-proposal.yaml"
+)
 SUITE_MANIFEST = (
     REPOSITORY_ROOT
     / "benchmarks"
     / "coding_agent_memory_continuity"
     / "suites"
     / "core-v1"
+    / "suite.yaml"
+)
+LONG_V1_SUITE_MANIFEST = (
+    REPOSITORY_ROOT
+    / "benchmarks"
+    / "coding_agent_memory_continuity"
+    / "suites"
+    / "long-v1"
     / "suite.yaml"
 )
 SCENARIO_STORE = (
@@ -86,6 +99,14 @@ def _planned_claude_forensic_experiment():
     return plan_experiment(
         plan_manifest_path=CLAUDE_FORENSIC_PLAN_MANIFEST,
         suite_manifest_path=SUITE_MANIFEST,
+        scenario_store=SCENARIO_STORE,
+    )
+
+
+def _planned_long_v1_experiment():
+    return plan_experiment(
+        plan_manifest_path=LONG_V1_PLAN_MANIFEST,
+        suite_manifest_path=LONG_V1_SUITE_MANIFEST,
         scenario_store=SCENARIO_STORE,
     )
 
@@ -205,12 +226,22 @@ def _admit_bundled_locked_image(
         runtime["evaluator"]["image"],
     ]
     locked_image = next(
-        image for image in locked_images if image["reference"] == request.image_reference
+        (
+            image
+            for image in locked_images
+            if image["reference"] == request.image_reference
+        ),
+        None,
+    )
+    content_id = (
+        locked_image["content_id"]
+        if locked_image is not None
+        else "sha256:" + request.image_reference.rsplit("@sha256:", 1)[1]
     )
     return _inspect_and_admit_container_image(
         request,
         docker_client_root=docker_client_root,
-        command_runner=_AdmissionRunner(request, locked_image["content_id"]),
+        command_runner=_AdmissionRunner(request, content_id),
         container_identity_factory=lambda: (
             "composition-bundled-lock-probe",
             "composition-bundled-lock-owner",
@@ -218,7 +249,7 @@ def _admit_bundled_locked_image(
     )
 
 
-def test_bundled_complete_runtime_lock_reaches_local_image_admission(
+def test_bundled_runtime_lock_is_stale_after_the_gateway_commitment_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -226,23 +257,15 @@ def test_bundled_complete_runtime_lock_reaches_local_image_admission(
         _admit_bundled_locked_image,
     )
 
-    bindings = load_production_formal_runtime(_planned_experiment())
-
     assert DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH.is_file()
-    assert tuple(agent.coding_agent_id for agent in bindings.agents) == (
-        "claude-code",
-        "codex",
-    )
-    assert tuple(mechanism.mechanism_id for mechanism in bindings.memory_mechanisms) == (
-        "none",
-        "ai_wiki_no_router@b6607b0-default-v1",
-        "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
-    )
-    assert bindings.execution_environment_runtime.implementation_id == "docker-pinned-production"
+    with pytest.raises(ProductionRuntimeGateError) as raised:
+        load_production_formal_runtime(_planned_experiment())
+
+    assert raised.value.gate is ProductionRuntimeGate.RUNTIME_LOCK_INVALID
     assert "SystemOfficialOAuthUserInteraction" not in vars(production_runtime)
 
 
-def test_bundled_runtime_lock_derives_only_the_exact_claude_forensic_subset(
+def test_stale_bundled_runtime_lock_cannot_bind_the_claude_forensic_subset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -250,34 +273,82 @@ def test_bundled_runtime_lock_derives_only_the_exact_claude_forensic_subset(
         _admit_bundled_locked_image,
     )
 
-    bindings = load_production_formal_runtime(_planned_claude_forensic_experiment())
+    with pytest.raises(ProductionRuntimeGateError) as raised:
+        load_production_formal_runtime(_planned_claude_forensic_experiment())
 
-    assert tuple(agent.coding_agent_id for agent in bindings.agents) == ("claude-code",)
-    assert tuple(mechanism.mechanism_id for mechanism in bindings.memory_mechanisms) == (
-        "none",
-        "ai_wiki_no_router@b6607b0-default-v1",
-        "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
-    )
-    construction = bindings.execution_environment_runtime.construction_spec
-    assert tuple(binding.coding_agent_id for binding in construction.agent_images) == (
-        "claude-code",
-    )
-    assert tuple(profile.coding_agent_id for profile in construction.gateway_profiles) == (
-        "claude-code",
-    )
-    profile = construction.gateway_profiles[0]
-    declaration = construction.declaration
-    assert declaration.model_gateway_contracts == (profile.model_gateway_contract,)
-    assert declaration.oauth_gateway_contracts == (profile.oauth_gateway_contract,)
-    assert tuple(
-        (pin.contract_id, pin.content_sha256) for pin in declaration.gateway_profile_contracts
-    ) == ((profile.profile_contract_id, profile.profile_content_sha256),)
-    assert declaration.credential_materialization_profiles == (
-        profile.credential_materialization_profile,
-    )
+    assert raised.value.gate is ProductionRuntimeGate.RUNTIME_LOCK_INVALID
 
 
-def test_installed_cli_uses_the_repo_owned_loader_without_test_injection(
+def test_stale_bundled_runtime_lock_cannot_bind_long_v1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "agent_memory_lab.cli.production_runtime.inspect_and_admit_container_image",
+        _admit_bundled_locked_image,
+    )
+
+    planned = _planned_long_v1_experiment()
+    assert planned.resolved_run_count == 24
+    assert sum(
+        len(scenario.coding_tasks)
+        for scenario in planned.expanded_suite.repository_scenarios
+        for _agent in planned.plan.coding_agent_ids
+        for _variant in planned.plan.variants
+    ) == 270
+    with pytest.raises(ProductionRuntimeGateError) as raised:
+        load_production_formal_runtime(planned)
+
+    assert raised.value.gate is ProductionRuntimeGate.RUNTIME_LOCK_INVALID
+
+
+def test_long_v1_production_plan_gate_rejects_a_near_miss_before_runtime_lock(
+    tmp_path: Path,
+) -> None:
+    planned = _planned_long_v1_experiment()
+    unsupported = replace(
+        planned,
+        plan=replace(planned.plan, randomization_seed=1732),
+    )
+
+    with pytest.raises(ProductionRuntimeGateError) as raised:
+        load_production_formal_runtime(
+            unsupported,
+            runtime_lock_path=tmp_path / "must-not-be-read.json",
+        )
+
+    assert raised.value.gate is ProductionRuntimeGate.UNSUPPORTED_PLAN
+
+
+@pytest.mark.parametrize(
+    ("attribute", "source"),
+    (
+        (
+            "DEFAULT_LONG_V1_EVALUATOR_CATALOG_PATH",
+            DEFAULT_LONG_V1_EVALUATOR_CATALOG_PATH,
+        ),
+        (
+            "DEFAULT_LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_PATH",
+            DEFAULT_LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_PATH,
+        ),
+    ),
+)
+def test_long_v1_production_gate_rejects_exact_catalog_or_build_lock_byte_drift(
+    attribute: str,
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    changed = tmp_path / source.name
+    changed.write_bytes(source.read_bytes() + b"\n")
+    monkeypatch.setattr(production_runtime, attribute, changed)
+
+    with pytest.raises(ProductionRuntimeGateError) as raised:
+        load_production_formal_runtime(_planned_long_v1_experiment())
+
+    assert raised.value.gate is ProductionRuntimeGate.RUNTIME_LOCK_INVALID
+
+
+def test_installed_cli_stops_before_manifest_when_repo_owned_lock_is_stale(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -306,16 +377,14 @@ def test_installed_cli_uses_the_repo_owned_loader_without_test_injection(
         stderr=stderr,
     )
 
-    assert result == 0
-    assert "Formal runtime binding: bound" in stdout.getvalue()
-    assert stderr.getvalue() == ""
-    manifest = json.loads(output_manifest.read_text(encoding="utf-8"))
-    assert manifest["runtime"] is not None
-    assert len(manifest["schedule"]["runs"]) == 6
+    assert result == 2
+    assert stdout.getvalue() == ""
+    assert "runtime_lock_invalid" in stderr.getvalue()
+    assert not output_manifest.exists()
     assert "SystemOfficialOAuthUserInteraction" not in vars(production_runtime)
 
 
-def test_installed_cli_builds_a_deterministic_three_run_claude_forensic_manifest(
+def test_installed_cli_does_not_build_a_forensic_manifest_from_a_stale_lock(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -328,7 +397,9 @@ def test_installed_cli_builds_a_deterministic_three_run_claude_forensic_manifest
         tmp_path / "claude-forensic-second.json",
     )
 
+    errors = []
     for output in outputs:
+        stderr = io.StringIO()
         result = main(
             [
                 "plan",
@@ -343,30 +414,18 @@ def test_installed_cli_builds_a_deterministic_three_run_claude_forensic_manifest
                 "--bind-production-runtime",
             ],
             stdout=io.StringIO(),
-            stderr=io.StringIO(),
+            stderr=stderr,
         )
 
-        assert result == 0
+        assert result == 2
+        assert not output.exists()
+        errors.append(stderr.getvalue())
 
-    first = outputs[0].read_bytes()
-    second = outputs[1].read_bytes()
-    assert first == second
-    manifest = json.loads(first)
-    assert manifest["plan"]["scheduling_policy"] == "sequential_diagnostic"
-    assert tuple(
-        (run["coding_agent_id"], run["variant_id"]) for run in manifest["schedule"]["runs"]
-    ) == (
-        ("claude-code", "self-improvement-loop"),
-        ("claude-code", "ai-wiki-no-router"),
-        ("claude-code", "none-calibration"),
-    )
-    assert tuple(agent["coding_agent_id"] for agent in manifest["runtime"]["coding_agents"]) == (
-        "claude-code",
-    )
-    assert hashlib.sha256(first).hexdigest() == hashlib.sha256(second).hexdigest()
+    assert errors[0] == errors[1]
+    assert "runtime_lock_invalid" in errors[0]
 
 
-def test_claude_forensic_run_rejects_an_inexact_manifest_authorization_before_runtime_loading(
+def test_claude_forensic_plan_gate_stops_before_authorization_can_be_formed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -375,54 +434,28 @@ def test_claude_forensic_run_rejects_an_inexact_manifest_authorization_before_ru
         _admit_bundled_locked_image,
     )
     manifest = tmp_path / "claude-forensic.json"
-    assert (
-        main(
-            [
-                "plan",
-                "--plan",
-                str(CLAUDE_FORENSIC_PLAN_MANIFEST),
-                "--suite",
-                str(SUITE_MANIFEST),
-                "--scenario-store",
-                str(SCENARIO_STORE),
-                "--output-manifest",
-                str(manifest),
-                "--bind-production-runtime",
-            ],
-            stdout=io.StringIO(),
-            stderr=io.StringIO(),
-        )
-        == 0
-    )
-    artifact_root = tmp_path / "forensic-artifacts"
-    runtime_loads: list[str] = []
     stderr = io.StringIO()
 
     result = main(
         [
-            "run",
+            "plan",
             "--plan",
             str(CLAUDE_FORENSIC_PLAN_MANIFEST),
             "--suite",
             str(SUITE_MANIFEST),
             "--scenario-store",
             str(SCENARIO_STORE),
-            "--experiment-manifest",
+            "--output-manifest",
             str(manifest),
-            "--artifact-root",
-            str(artifact_root),
-            "--authorize-exact-manifest-sha256",
-            "0" * 64,
+            "--bind-production-runtime",
         ],
         stdout=io.StringIO(),
         stderr=stderr,
-        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
     )
 
     assert result == 2
-    assert "authorization does not match the exact experiment manifest" in stderr.getvalue()
-    assert runtime_loads == []
-    assert not artifact_root.exists()
+    assert "runtime_lock_invalid" in stderr.getvalue()
+    assert not manifest.exists()
 
 
 class _AdmissionRunner:

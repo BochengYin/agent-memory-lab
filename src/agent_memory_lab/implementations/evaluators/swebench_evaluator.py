@@ -13,23 +13,71 @@ from agent_memory_lab.models.benchmark import (
 )
 from agent_memory_lab.models.evaluation import TestOutcome
 
+_SWE_CONTEXT_PSEUDO_NODE_MARKERS = frozenset({"context", "having"})
+
 
 def _pytest_arguments(plan: RepositoryTestPlan, guard_id: str) -> tuple[str, ...]:
     selectors = (*plan.fail_to_pass, *plan.pass_to_pass)
-    bare_names = tuple(selector for selector in selectors if re.fullmatch(r"\w+", selector))
-    if not bare_names:
-        return selectors
-    if not plan.test_file_paths:
-        raise ValueError(f"guard has bare pytest selectors but no test patch paths: {guard_id}")
-    selected_names = list(bare_names)
+    selected_names: list[str] = []
+    direct_selectors: list[str] = []
+    has_bare_names = False
     for selector in selectors:
-        if "::" not in selector:
+        if re.fullmatch(r"\w+", selector):
+            has_bare_names = True
+            if selector not in selected_names:
+                selected_names.append(selector)
             continue
-        name = selector.rsplit("::", 1)[-1].split("[", 1)[0]
-        if re.fullmatch(r"\w+", name) and name not in selected_names:
-            selected_names.append(name)
+        if "::" in selector:
+            raw_path, *members = selector.split("::")
+            if raw_path.endswith(".py"):
+                final_member = members[-1]
+                if (
+                    len(members) == 2
+                    and members[0] in _SWE_CONTEXT_PSEUDO_NODE_MARKERS
+                ):
+                    fallback = "::".join((raw_path, final_member))
+                    if fallback not in direct_selectors:
+                        direct_selectors.append(fallback)
+                    continue
+                if final_member.count("[") > final_member.count("]"):
+                    name = final_member.split("[", 1)[0]
+                    if re.fullmatch(r"\w+", name):
+                        fallback = "::".join((raw_path, *members[:-1], name))
+                        if fallback not in direct_selectors:
+                            direct_selectors.append(fallback)
+                        continue
+                if selector not in direct_selectors:
+                    direct_selectors.append(selector)
+                    continue
+        if selector.endswith(".py") and "::" not in selector:
+            if selector not in direct_selectors:
+                direct_selectors.append(selector)
+            continue
+        direct_selectors.append(selector)
+    test_paths: list[str] = []
+    if has_bare_names:
+        matching_paths = [
+            str(path) for path in plan.test_file_paths if path.stem in selected_names
+        ]
+        test_paths = matching_paths or [str(path) for path in plan.test_file_paths]
+    if selected_names and not test_paths:
+        raise ValueError(f"guard has bare pytest selectors but no test patch paths: {guard_id}")
+    if not test_paths:
+        return tuple(direct_selectors)
+    if not selected_names:
+        return (*test_paths, *direct_selectors)
+    for selector in direct_selectors:
+        if selector.endswith(".py") and "::" not in selector:
+            raise ValueError(
+                f"guard mixes a bare pytest name with a whole-file selector: {guard_id}"
+            )
+        if "::" in selector:
+            name = selector.rsplit("::", 1)[1].split("[", 1)[0]
+            if re.fullmatch(r"\w+", name) and name not in selected_names:
+                selected_names.append(name)
     return (
-        *(str(path) for path in plan.test_file_paths),
+        *test_paths,
+        *direct_selectors,
         "-k",
         " or ".join(selected_names),
     )
@@ -40,6 +88,8 @@ def _django_test_label(value: str) -> str | None:
     if "::" in value:
         path, *members = value.split("::")
         module = path[:-3] if path.endswith(".py") else path
+        if module.startswith("tests/"):
+            module = module[len("tests/") :]
         return ".".join((module.replace("/", "."), *members))
     match = re.fullmatch(r"([A-Za-z0-9_]+) \(([A-Za-z0-9_.]+)\)", value)
     if match is None:
