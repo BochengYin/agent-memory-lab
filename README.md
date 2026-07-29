@@ -13,7 +13,11 @@ non-scoreable incident evidence. The exactly authorized D92 execution of the D91
 manifest safely stopped during the twenty-first BenchmarkRun and produced no audit,
 summary, or score. Its recurrence of the terminal `usage_sealed` surface is now
 repaired without another fixed-size Codex completed-event buffer, and the production
-evidence gates are intentionally open again pending fresh READY-reuse H2 evidence:
+evidence gates are intentionally open again. A later D94 READY-reuse check passed for
+both providers, but its canonical H2 stopped before formal execution because the Codex
+app-server close path rejected an already parsed, valid terminal notification. That
+ordering race is now covered by a real-subprocess regression; fresh H2 evidence is
+still required:
 
 - Disposable container and process feasibility checks that do not inspect host
   credentials.
@@ -58,7 +62,7 @@ and the executed D91/D92 manifest are historical because their gateway-program
 commitment predates this repair. The current formal gate is open pending fresh
 READY-reuse H2 evidence, two byte-identical runtime-lock/manifest builds, and a new
 exact-manifest authorization. Final post-repair repository verification is
-`3372 passed / 13 skipped`, including all 45 reference positions through their exact
+`3373 passed / 13 skipped`, including all 45 reference positions through their exact
 routed evaluators, both large-event streaming regressions, and the final exact-byte/
 JSON/UTF-8 review regressions.
 
@@ -195,7 +199,7 @@ Codex v2 envelopes are historical evidence only and are rejected by the current
 runtime lock. The pre-D51 live-login entrypoints are retired as current gates; only
 the explicit project enrollment command may start provider login or OAuth UI.
 The current H2 v12 contract SHA-256 is
-`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`;
+`1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`;
 its sanitized capture/live result/provider evidence/project OAuth lifecycle/model
 observation schemas are v8/v10/v8/v1/v3. The live result and contract both bind the
 exact production gateway sidecar source SHA-256, so a pre-D73 H2 artifact is rejected.
@@ -209,6 +213,11 @@ component-array path identity, and exact JSON whitespace rules close byte/path
 ambiguity; malformed events still fail closed. Terminal seal rejections retain only an allowlisted reason code in the partial
 record, so future incidents can distinguish malformed response evidence, model drift,
 incomplete streams, and other exactness failures without provider bodies.
+Codex app-server close now validates already parsed pending notifications and unread
+stdout tail notifications through the same closed allowlist. A delayed `turn/start`
+response may therefore follow valid terminal notifications without causing a false
+`streams_drained` failure; unknown methods and mismatched thread/turn identities still
+fail closed.
 
 The D90 runtime lock was regenerated twice from its fresh live evidence with
 byte-identical output; its historical SHA-256 is

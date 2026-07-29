@@ -248,7 +248,12 @@ def _fixture_source(variant: str) -> str:
                     pass
                 raise SystemExit(0)
 
-            emit({{"id": index + 2, "result": {{"turn": turn_result}}}})
+            delayed_turn_start_response = (
+                VARIANT == "delayed_turn_start_response_with_valid_tail"
+                and index == 2
+            )
+            if not delayed_turn_start_response:
+                emit({{"id": index + 2, "result": {{"turn": turn_result}}}})
             if VARIANT == "turn_started_nested_identity_mismatch" and index == 1:
                 emit(
                     {{
@@ -291,6 +296,15 @@ def _fixture_source(variant: str) -> str:
                 emit_many(terminal, completed_item)
             else:
                 emit(terminal)
+
+            if delayed_turn_start_response:
+                emit_many(
+                    {{
+                        "method": "thread/status/changed",
+                        "params": {{"threadId": THREAD_ID}},
+                    }},
+                    {{"id": index + 2, "result": {{"turn": turn_result}}}},
+                )
 
         if VARIANT == "exit_after_success":
             raise SystemExit(0)
@@ -337,6 +351,17 @@ def test_real_process_drives_two_turns_and_stays_active_until_revoke() -> None:
     assert session.output_evidence is not None
     assert session.output_evidence.lifecycle_proven is True
     assert session.output_evidence.termination_requested is True
+
+
+def test_close_drain_accepts_valid_tail_buffered_before_turn_start_response() -> None:
+    session = _session("delayed_turn_start_response_with_valid_tail")
+    result = session.run_two_turns(("first prompt", "second prompt"), timeout_seconds=2.0)
+
+    assert result.turn_ids == _TURN_IDS
+    assert session.stop(1.0) == 1
+    assert session.drain(2.0) is True
+    assert session.output_evidence is not None
+    assert session.output_evidence.lifecycle_proven is True
 
 
 def test_stop_group_kills_descendants_when_stdin_close_reaps_the_leader(

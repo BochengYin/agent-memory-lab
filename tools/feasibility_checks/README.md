@@ -152,10 +152,13 @@ boundary; the tracer alone does not claim that an adapter has been integrated.
   `SessionEnd` remains an explicit hash-bound capability finding; observed Codex
   process/session close is lifecycle evidence, not native hook cadence. The
   current contract SHA-256 is
-  `9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`;
+  `1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`;
   sanitized capture/live result/provider evidence/project OAuth lifecycle/model
   observation schemas are v8/v10/v8/v1/v3. The contract and live result both bind
   the exact production gateway sidecar source SHA-256.
+  Its Codex app-server close policy also binds one closed terminal-notification
+  allowlist and applies it identically to parsed pending notifications and unread
+  stdout tail frames, including when a `turn/start` response arrives after them.
 - Each retained project OAuth lifecycle binds the exact source-runtime profile,
   H2 CodingTask, and two strategy Attempt ids; it proves READY preflight,
   immediate initial writeback, per-Attempt writeback after process stop and

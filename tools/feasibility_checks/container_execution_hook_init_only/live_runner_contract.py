@@ -41,6 +41,9 @@ from agent_memory_lab.model_gateway import (
 from agent_memory_lab.model_gateway.production_sidecar import (
     PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
 )
+from tools.feasibility_checks.container_execution_hook_init_only.codex_app_server_session import (
+    CODEX_APP_SERVER_TAIL_NOTIFICATION_METHODS,
+)
 from tools.feasibility_checks.container_execution_hook_init_only.context_nonce_contract import (
     CONTEXT_EFFECT_EVENTS,
     PRIVATE_CONTEXT_NONCE_PATH,
@@ -536,6 +539,14 @@ _CONTRACT: dict[str, Any] = {
                 "outer_thread_id_required": True,
                 "redundant_outer_turn_id_optional": True,
                 "redundant_outer_turn_id_must_match_when_present": True,
+            },
+            "app_server_terminal_tail_policy": {
+                "allowed_notification_methods": list(
+                    CODEX_APP_SERVER_TAIL_NOTIFICATION_METHODS
+                ),
+                "parsed_pending_notifications_share_validation": True,
+                "turn_start_response_may_follow_notifications": True,
+                "unknown_or_mismatched_notification_action": "fail_closed",
             },
             "app_server_stderr_close_policy": {
                 "bounded_by_process_output_limit": True,

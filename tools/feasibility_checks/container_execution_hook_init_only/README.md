@@ -82,7 +82,7 @@ byte-validates exactly one executable and these pins:
 Both probe hashes and the SessionEnd capability/lifecycle fields are covered by
 each strategy's canonical evidence hash and transitively by the provider
 cadence/effect digest. The v12 canonical live contract SHA-256 is
-`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`.
+`1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`.
 The production gateway sidecar program SHA-256 is
 `c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`.
 The strict transport schemas are sanitized capture v8, live result v10,
@@ -242,7 +242,7 @@ and whose parent provenance is
 and evaluator image
 `sha256:9ad3bb0e7fbb290c64f7a84a14f918f2155166200e4fb8941405ed34fdc08b10`.
 The current H2 semantic contract SHA-256 is
-`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`;
+`1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`;
 the historical D90 passing H2 live result SHA-256 is
 `7dfa26f42ae52eae0b63536d5a8bb05796ed518d512f34378ff85e7c8c9af1f2`.
 The two D90 runtime-lock builds were byte-identical with SHA-256

@@ -72,17 +72,16 @@ _TURN_NOTIFICATION_METHODS = frozenset(
         "configWarning",
     }
 )
-_TAIL_NOTIFICATION_METHODS = frozenset(
-    {
-        "thread/closed",
-        "thread/status/changed",
-        "thread/tokenUsage/updated",
-        "warning",
-        "guardianWarning",
-        "deprecationNotice",
-        "configWarning",
-    }
+CODEX_APP_SERVER_TAIL_NOTIFICATION_METHODS = (
+    "configWarning",
+    "deprecationNotice",
+    "guardianWarning",
+    "thread/closed",
+    "thread/status/changed",
+    "thread/tokenUsage/updated",
+    "warning",
 )
+_TAIL_NOTIFICATION_METHODS = frozenset(CODEX_APP_SERVER_TAIL_NOTIFICATION_METHODS)
 _ITEM_TYPE_PROJECTION = {
     "agentMessage": "agent_message",
     "reasoning": "reasoning",
@@ -398,6 +397,7 @@ class CodexAppServerProcessSession:
             self._process_reaped = True
             self._process_group_quiescent = self._wait_for_process_group(deadline)
             tail_valid = self._consume_available_tail_lines() and tail_valid
+            tail_valid = self._consume_pending_tail_notifications() and tail_valid
             tail_valid = self._validate_terminal_tail() and tail_valid
         except BaseException:
             tail_valid = False
@@ -746,23 +746,30 @@ class CodexAppServerProcessSession:
             except (UnicodeDecodeError, TypeError, ValueError, json.JSONDecodeError):
                 valid = False
                 continue
-            if type(frame) is not dict or _is_structured_log(frame):
-                valid = False
-                continue
-            if "id" in frame or frame.get("method") not in _TAIL_NOTIFICATION_METHODS:
-                valid = False
-                continue
-            params = frame.get("params")
-            if type(params) is not dict:
-                valid = False
-                continue
-            thread_id = params.get("threadId")
-            turn_id = params.get("turnId")
-            if thread_id is not None and thread_id != self._thread_id:
-                valid = False
-            if turn_id is not None and turn_id not in self._turn_ids:
-                valid = False
+            valid = self._is_valid_tail_notification(frame) and valid
         return valid
+
+    def _consume_pending_tail_notifications(self) -> bool:
+        valid = True
+        while self._pending_notifications:
+            frame = self._pending_notifications.pop(0)
+            valid = self._is_valid_tail_notification(frame) and valid
+        return valid
+
+    def _is_valid_tail_notification(self, frame: object) -> bool:
+        if type(frame) is not dict or _is_structured_log(frame):
+            return False
+        if "id" in frame or frame.get("method") not in _TAIL_NOTIFICATION_METHODS:
+            return False
+        params = frame.get("params")
+        if type(params) is not dict:
+            return False
+        thread_id = params.get("threadId")
+        turn_id = params.get("turnId")
+        return not (
+            (thread_id is not None and thread_id != self._thread_id)
+            or (turn_id is not None and turn_id not in self._turn_ids)
+        )
 
     def _build_output_evidence(self) -> AgentProcessOutputEvidence:
         return AgentProcessOutputEvidence(

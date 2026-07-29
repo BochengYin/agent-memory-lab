@@ -541,6 +541,20 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
         "redundant_outer_turn_id_optional": True,
         "redundant_outer_turn_id_must_match_when_present": True,
     }
+    assert contract["provider_contracts"]["codex"]["app_server_terminal_tail_policy"] == {
+        "allowed_notification_methods": [
+            "configWarning",
+            "deprecationNotice",
+            "guardianWarning",
+            "thread/closed",
+            "thread/status/changed",
+            "thread/tokenUsage/updated",
+            "warning",
+        ],
+        "parsed_pending_notifications_share_validation": True,
+        "turn_start_response_may_follow_notifications": True,
+        "unknown_or_mismatched_notification_action": "fail_closed",
+    }
     assert contract["provider_contracts"]["codex"]["app_server_stderr_close_policy"] == {
         "bounded_by_process_output_limit": True,
         "content_schema_required": False,
@@ -775,7 +789,7 @@ def test_live_runner_contract_is_exact_pure_and_requires_fresh_authorization() -
 
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(canonical).hexdigest() == (
-        "9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f"
+        "1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773"
     )
 
     mutated = live_runner_contract.build_contract()

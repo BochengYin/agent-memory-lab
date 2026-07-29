@@ -270,12 +270,24 @@ such as `response_event_malformed`, `response_model_inexact`, or
 provider data. The current sidecar SHA-256 is
 `c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`, and the
 current H2 v12 semantic contract SHA-256 is
-`9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`.
+`1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`.
 This change intentionally invalidates the D90 H2 result, runtime lock, and D91/D92
 manifest for any new execution. The current gate is open: fresh READY-reuse H2,
 byte-identical runtime-lock builds, byte-identical exact-manifest builds, and a new
 exact-manifest authorization are required before another Step 10 run.
-The complete post-review repository suite is `3372 passed / 13 skipped`, including
+
+A D94 retry retained fresh Claude v5 and Codex v3 READY-reuse envelopes, then stopped
+at the canonical H2 gate `codex_cleanup_unproven_streams_drained`; it did not create a
+runtime lock, manifest, or BenchmarkRun. The fixed failure label did not retain the
+internal close predicate. A credential-free real-subprocess regression subsequently
+reproduced the same close result when a valid terminal notification was parsed before
+a delayed `turn/start` response: unread stdout tail used the closed notification
+allowlist, while the already parsed pending queue was rejected wholesale. Both sources
+now share the exact same allowlist and identity validation. The contract binds that
+ordering policy, while unknown, response, duplicate terminal, late item, and mismatched
+identity frames remain fail closed. The D94 failed H2 remains immutable historical
+evidence and cannot satisfy the fresh-H2 gate.
+The complete post-review repository suite is `3373 passed / 13 skipped`, including
 both 8 MiB-plus streaming-event regressions, the catalog exact-byte and streaming
 JSON/UTF-8 regressions, and all long-v1 reference chains.
 

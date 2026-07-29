@@ -2031,6 +2031,8 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 
 | D93 | D92 修复后的最终双轴 review 发现并以 TDD 关闭四个 exactness 缺口：EvaluatorCatalog 现在只解析提供 content SHA-256 的同一 byte snapshot，不再按路径二次读取；Codex streaming observer 的 selected path 改为无 NUL collision 的 JSON-stringified component arrays；仅接受 JSON 标准四个 whitespace code points；每个 response 使用 fatal streaming UTF-8 decoder，invalid bytes 不再被替换字符掩盖。相应 red tests 均先复现旧行为，再验证 exact-byte、NUL-key、NBSP 与 invalid-UTF-8 边界 fail closed；两处非规范 Task 术语也改回 CodingTask。current sidecar SHA-256 为 `c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`，H2 v12 semantic contract SHA-256 为 `9ef3fd1a94b053fce86717e54644655bfd21ad1863c7f0f2dff4f6a5ad07447f`。focused suite 86 passed，完整 repository suite 3372 passed / 13 skipped；最终 Standards 与 Spec review 均为 0 findings。D90–D92 live/runtime/manifest artifacts 仍为不可改写历史 evidence，current formal gate 保持 OPEN；fresh READY-reuse H2、两次 byte-identical runtime-lock/manifest 与新的 exact-manifest authorization 仍是下一次 Step 10 的必要条件。D60 frozen image、core-v1 历史分数不变，未 build/pull/retag image 或 push | 2026-07-29 |
 
+| D94 | 用户授权重新运行后，Claude v5 与 Codex v3 READY-reuse gates 均从既有 `READY` source 无 UI、无 repair/enrollment 地通过，sanitized artifacts SHA-256 分别为 `46475b59791c33544ad8bd42fc4d851f5296c355caba86f7acd0f9897553d90f` 与 `5f5fb9531443d7d57218f9bec7e2d69d4418a6324b2291949aa6c36d9d515d0f`。随后一次 canonical H2 在 Codex long-lived app-server close 以固定 gate `codex_cleanup_unproven_streams_drained` fail closed；failed artifact SHA-256 为 `3093b4dcb5ea68569cc30f78d4049383a739a31c197c83aff34ad4713b33154f`，事后无 `aml-*` residual，未生成 runtime lock/manifest，未运行 Step 10 或任何 BenchmarkRun。该 sanitized gate 没有保留内部 close predicate，因此 artifact 本身不能直接断言具体帧；credential-free real-subprocess seam 随后稳定复现：第二轮 `turn/start` response 晚于已完成通知时，合法 `thread/status/changed` 已进入 pending queue，旧实现只对 unread stdout tail 运行 closed allowlist，却在 terminal validation 无条件拒绝全部 pending notification，导致 lifecycle 已证明仍返回 drain false。TDD 保留原 `run_two_turns → stop → drain` interface，让 parsed pending 与 unread tail 共享同一 notification/identity validator；未知方法、response、duplicate terminal、late item 与 mismatched identity 继续 fail closed。该 ordering policy 已进入 H2 v12 pure contract，current digest 为 `1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`；302 项无凭据 H2 contract/parser/transport tests 与完整 repository suite `3373 passed / 13 skipped` 通过。D94 failed H2 只能保留为不可改写历史 evidence；fresh H2 authorization 仍是下一步必要 gate，frozen image 未 rebuild/retag，未运行 OAuth repair/enrollment 或 push | 2026-07-29 |
+
 ## Container execution feasibility checks
 
 代码使用描述性目录名放在 `tools/feasibility_checks/container_execution_*`，结论写入对应
@@ -2063,13 +2065,19 @@ docs。每个检查只回答一个高风险问题：
    的五个 registrations，Codex pin 官方支持的四个 registrations，并把缺少 native `SessionEnd`
    固化为 capability finding；process/session close evidence 不得冒充 native hook cadence。当前 canonical
    contract SHA-256 为
-   `c39d915185c1fe0f25115bfd65261b2918150f1ed58138a553fc2f634e13a25d`，production gateway
+   `1882cbbe92c86c47c2a91780c95596257fd7cac45e5e357d638f68d42ba84773`，production gateway
    sidecar program SHA-256 为
-   `e0906a1422dea8adcf3170cb1468ca4fdf9bc0b5246adc0c08d8b49196ff330b`；sanitized
+   `c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`；sanitized
    capture/live result/provider evidence/project OAuth lifecycle/model observation schemas 为
    v8/v10/v8/v1/v3。H2 contract pins 与 passing live result 顶层都必须绑定上述 exact sidecar
    program digest，installed parser 与 runtime-lock builder 共同拒绝 pre-D73 artifact。Claude 2xx stream `error` 必须是唯一 terminal JSON event；其后任何
-   冲突或 malformed JSON event 都 poison model observation 并阻止 usage seal。project OAuth lifecycle 另外绑定 exact source-runtime profile、
+   冲突或 malformed JSON event 都 poison model observation 并阻止 usage seal。Codex
+   `response.completed` 必须使用有界状态 selective streaming JSON validator：fatal UTF-8、JSON
+   四种 whitespace、无碰撞 component-array path identity、nesting/string/number token bounds
+   均必须精确，irrelevant large field 不得累计或持久化。Codex app-server terminal close 对已经
+   parsed 的 pending notifications 与 unread stdout tail 必须使用同一个 closed notification/identity
+   validator；`turn/start` response 可以晚于合法 terminal notification，未知、重复、迟到或
+   identity mismatch frame 仍 fail closed。project OAuth lifecycle 另外绑定 exact source-runtime profile、
    CodingTask 与两个 strategy Attempt ids，并把 READY/IN_USE writeback/release receipts
    canonicalize 后交给 runtime lock 交叉验证。synthetic probe
    handler SHA-256 为
