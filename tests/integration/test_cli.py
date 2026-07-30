@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
@@ -414,7 +415,7 @@ def test_plan_is_read_only_and_exposes_resolved_clocks_order_and_gate(
     assert "2. run:" in stdout
     assert "Estimated maximum duration:" in stdout
     assert "PLAN ONLY: no BenchmarkRun was started" in stdout
-    assert "fresh explicit formal-execution authorization" in stdout
+    assert "Formal benchmark execution requires a fresh explicit authorization" in stdout
 
 
 def test_score_and_report_load_typed_manifest_and_run_summaries(tmp_path: Path) -> None:
@@ -581,7 +582,7 @@ def test_run_command_fails_closed_without_execution_composition(tmp_path: Path) 
     assert result == 2
     assert stdout == ""
     assert "did not start any BenchmarkRun" in stderr
-    assert "fresh explicit formal-execution authorization" in stderr
+    assert "fresh explicit formal benchmark execution authorization" in stderr
 
 
 def _write_resolved_cli_experiment(
@@ -646,8 +647,84 @@ def test_run_rejects_an_inexact_invocation_authorization_before_runtime_loading(
     assert not artifact_root.exists()
 
 
+def test_resume_rejects_noncanonical_request_before_runtime_loading(
+    tmp_path: Path,
+) -> None:
+    artifact_root = tmp_path / "paused-artifacts"
+    artifact_root.mkdir()
+    request_path = tmp_path / "resume-request.json"
+    request_path.write_bytes(b'{"scope":"resume"}')
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        "resume",
+        "--artifact-root",
+        str(artifact_root),
+        "--paused-status",
+        str(tmp_path / "epoch-1.json"),
+        "--resume-authorization-request",
+        str(request_path),
+        "--plan",
+        str(tmp_path / "plan.yaml"),
+        "--suite",
+        str(tmp_path / "suite.yaml"),
+        "--scenario-store",
+        str(tmp_path / "scenarios"),
+        "--authorize-exact-resume-request-sha256",
+        hashlib.sha256(b"old manifest authorization").hexdigest(),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "matching canonical pause epoch" in stderr
+    assert "did not start any BenchmarkRun" in stderr
+    assert runtime_loads == []
+
+
+def test_resume_rejects_oversized_canonical_request_before_runtime_loading(
+    tmp_path: Path,
+) -> None:
+    artifact_root = tmp_path / "paused-artifacts"
+    status_root = artifact_root / "formal-benchmark-execution" / "status"
+    request_root = artifact_root / "formal-benchmark-execution" / "resume-authorization-request"
+    status_root.mkdir(parents=True)
+    request_root.mkdir(parents=True)
+    status_path = status_root / "epoch-1.json"
+    request_path = request_root / "epoch-1.json"
+    request_path.touch(mode=0o600)
+    request_path.chmod(0o600)
+    os.truncate(request_path, 1024 * 1024 + 1)
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        "resume",
+        "--artifact-root",
+        str(artifact_root),
+        "--paused-status",
+        str(status_path),
+        "--resume-authorization-request",
+        str(request_path),
+        "--plan",
+        str(tmp_path / "plan.yaml"),
+        "--suite",
+        str(tmp_path / "suite.yaml"),
+        "--scenario-store",
+        str(tmp_path / "scenarios"),
+        "--authorize-exact-resume-request-sha256",
+        "0" * 64,
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "bounded" in stderr
+    assert runtime_loads == []
+
+
 def test_formal_manifest_authorization_decodes_the_exact_bytes_that_are_hashed(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manifest_a = experiment_manifest()
     manifest_b = replace(
@@ -661,29 +738,176 @@ def test_formal_manifest_authorization_decodes_the_exact_bytes_that_are_hashed(
     bytes_a = path_a.read_bytes()
     bytes_b = path_b.read_bytes()
 
-    class ABAManifestPath:
-        def __init__(self) -> None:
-            self.read_count = 0
+    observed_snapshots: list[bytes] = []
+    changing_snapshots = iter((bytes_a, bytes_b, bytes_a))
 
-        def _next_bytes(self) -> bytes:
-            sequence = (bytes_a, bytes_b, bytes_a)
-            result = sequence[self.read_count]
-            self.read_count += 1
-            return result
+    def read_one_stable_snapshot(path: Path) -> bytes:
+        assert path == path_a
+        snapshot = next(changing_snapshots)
+        observed_snapshots.append(snapshot)
+        return snapshot
 
-        def read_bytes(self) -> bytes:
-            return self._next_bytes()
+    monkeypatch.setattr(
+        "agent_memory_lab.cli.main._read_stable_experiment_manifest_bytes",
+        read_one_stable_snapshot,
+    )
 
-        def read_text(self, *, encoding: str) -> str:
-            return self._next_bytes().decode(encoding)
-
-    changing_path = ABAManifestPath()
-
-    loaded, authorized_sha256 = _load_stable_experiment_manifest(changing_path)  # type: ignore[arg-type]
+    loaded, authorized_sha256 = _load_stable_experiment_manifest(path_a)
 
     assert loaded == manifest_a
     assert authorized_sha256 == hashlib.sha256(bytes_a).hexdigest()
-    assert changing_path.read_count == 1
+    assert observed_snapshots == [bytes_a]
+
+
+def test_run_rejects_an_oversized_manifest_before_opening_or_loading_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    os.truncate(manifest_path, 64 * 1024 * 1024 + 1)
+    artifact_root = tmp_path / "oversized-manifest-artifacts"
+    runtime_loads: list[str] = []
+    original_open = os.open
+    original_read_bytes = Path.read_bytes
+
+    def reject_oversized_open(path, flags, mode=0o777, *, dir_fd=None):
+        if Path(os.fspath(path)) == manifest_path:
+            raise AssertionError("oversized manifest was opened")
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    def reject_unbounded_path_read(source: Path) -> bytes:
+        if source == manifest_path:
+            raise AssertionError("oversized manifest reached Path.read_bytes")
+        return original_read_bytes(source)
+
+    monkeypatch.setattr(os, "open", reject_oversized_open)
+    monkeypatch.setattr(Path, "read_bytes", reject_unbounded_path_read)
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256="0" * 64,
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest bytes must be non-empty and bounded" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires a POSIX FIFO")
+def test_run_rejects_a_fifo_manifest_without_blocking_or_loading_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    manifest_path.unlink()
+    os.mkfifo(manifest_path, mode=0o600)
+    artifact_root = tmp_path / "fifo-manifest-artifacts"
+    runtime_loads: list[str] = []
+    original_read_bytes = Path.read_bytes
+
+    def reject_blocking_path_read(source: Path) -> bytes:
+        if source == manifest_path:
+            raise AssertionError("FIFO manifest reached blocking Path.read_bytes")
+        return original_read_bytes(source)
+
+    monkeypatch.setattr(Path, "read_bytes", reject_blocking_path_read)
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256="0" * 64,
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest must be a regular file" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
+
+
+def test_run_rejects_a_symlinked_manifest_before_loading_runtime(
+    tmp_path: Path,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    manifest_sha256 = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    link = tmp_path / "experiment-manifest-link.json"
+    link.symlink_to(manifest_path.name)
+    artifact_root = tmp_path / "symlinked-manifest-artifacts"
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=link,
+            artifact_root=artifact_root,
+            authorization_sha256=manifest_sha256,
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest must not be a symbolic link" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
+
+
+def test_run_rejects_manifest_replacement_between_inspection_and_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    manifest_bytes = manifest_path.read_bytes()
+    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+    replacement = tmp_path / "replacement-manifest.json"
+    replacement.write_bytes(manifest_bytes)
+    displaced = tmp_path / "displaced-manifest.json"
+    artifact_root = tmp_path / "replaced-manifest-artifacts"
+    runtime_loads: list[str] = []
+    original_open = os.open
+    replacement_performed = False
+    observed_open_flags: list[int] = []
+
+    def replace_before_open(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal replacement_performed
+        if Path(os.fspath(path)) == manifest_path and not replacement_performed:
+            observed_open_flags.append(flags)
+            replacement_performed = True
+            manifest_path.rename(displaced)
+            replacement.rename(manifest_path)
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", replace_before_open)
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256=manifest_sha256,
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert replacement_performed is True
+    assert observed_open_flags[0] & os.O_NOFOLLOW
+    assert observed_open_flags[0] & os.O_NONBLOCK
+    assert result == 2
+    assert stdout == ""
+    assert "manifest identity changed while opening" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
 
 
 def test_run_rejects_a_manifest_not_reproduced_by_the_frozen_plan_before_runtime_loading(
@@ -708,6 +932,39 @@ def test_run_rejects_a_manifest_not_reproduced_by_the_frozen_plan_before_runtime
     assert result == 2
     assert stdout == ""
     assert "manifest does not exactly match the frozen plan" in stderr
+    assert runtime_loads == []
+    assert not artifact_root.exists()
+
+
+def test_run_rejects_semantically_equal_noncanonical_authorized_manifest_bytes(
+    tmp_path: Path,
+) -> None:
+    plan_path, manifest_path, _ = _write_resolved_cli_experiment(tmp_path)
+    canonical = manifest_path.read_bytes()
+    noncanonical = json.dumps(
+        json.loads(canonical),
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assert noncanonical != canonical
+    manifest_path.write_bytes(noncanonical)
+    artifact_root = tmp_path / "formal-artifacts"
+    runtime_loads: list[str] = []
+
+    result, stdout, stderr = invoke(
+        *_formal_run_arguments(
+            plan_path=plan_path,
+            manifest_path=manifest_path,
+            artifact_root=artifact_root,
+            authorization_sha256=hashlib.sha256(noncanonical).hexdigest(),
+        ),
+        formal_runtime_loader=lambda planned: runtime_loads.append(planned.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout == ""
+    assert "manifest bytes are not canonical" in stderr
+    assert "did not start any BenchmarkRun" in stderr
     assert runtime_loads == []
     assert not artifact_root.exists()
 

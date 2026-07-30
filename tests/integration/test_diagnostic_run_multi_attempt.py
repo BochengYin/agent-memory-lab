@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import multiprocessing
 import os
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -13,8 +14,10 @@ from agent_memory_lab.benchmark_suite.expansion import expand_benchmark_suite
 from agent_memory_lab.benchmark_suite.policy_resolution import resolve_suite_policies
 from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
     DiagnosticRunError,
+    DiagnosticRunPaused,
     DiagnosticRunRequest,
     execute_diagnostic_run,
+    execute_raw_diagnostic_run,
 )
 from agent_memory_lab.feedback.sanitized_failure_feedback import SanitizedFailureFeedbackProjector
 from agent_memory_lab.implementations.agents.codex.renderer import CodexAgentSetupRenderer
@@ -32,6 +35,7 @@ from agent_memory_lab.interfaces.coding_agent import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentPhasePauseRequested,
     AgentProcessOutputLimitExceeded,
     CodingTaskEnvironment,
     ExecutionEnvironment,
@@ -77,6 +81,7 @@ from agent_memory_lab.models.audit import (
     MemoryAuditVerdict,
 )
 from agent_memory_lab.models.benchmark import CodeStatePolicy, GuardVisibility
+from agent_memory_lab.models.candidate_evidence import AttemptCandidateEvidence
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
     EvaluationExecutionResult,
@@ -151,6 +156,9 @@ from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AttemptRecord,
+    BenchmarkRunPauseEvidence,
+    BenchmarkRunPauseRequest,
+    BenchmarkRunPauseSeam,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
     PartialAttemptRecord,
@@ -158,6 +166,7 @@ from agent_memory_lab.models.run_records import (
     PositionReached,
     PositionSealed,
 )
+from agent_memory_lab.run_records.candidate_evidence import CandidateEvidenceError
 from agent_memory_lab.run_records.recorder import RunRecorder
 from agent_memory_lab.workspace import WorkspaceManager, WorkspaceProtocolDivergence
 
@@ -207,6 +216,25 @@ class RecordingAgent(CodingAgent):
         del request
         self.start_count += 1
         return self.session
+
+
+class PauseDuringAgentSession(RecordingSession):
+    def __init__(self, pause_signal) -> None:
+        super().__init__()
+        self.pause_signal = pause_signal
+
+    def run_agent_phase(
+        self, request: AgentPhaseRequest, transport: AgentProcessTransport
+    ) -> AgentPhaseResult:
+        result = super().run_agent_phase(request, transport)
+        self.pause_signal.set()
+        return result
+
+
+class PauseDuringAgent(RecordingAgent):
+    def __init__(self, pause_signal) -> None:
+        super().__init__()
+        self.session = PauseDuringAgentSession(pause_signal)
 
 
 class SetupAwareRecordingAgent(RecordingAgent):
@@ -504,6 +532,41 @@ class FakeCodingTaskEnvironment(CodingTaskEnvironment):
         return self._close_result
 
 
+class ActivePauseCodingTaskEnvironment(FakeCodingTaskEnvironment):
+    @contextmanager
+    def agent_phase(self, request: OpenAgentPhaseRequest):
+        lease = FakeLease(request, len(self.leases) + 1)
+        self.leases.append(lease)
+        try:
+            yield lease
+        finally:
+            pause_signal = getattr(request, "pause_signal", None)
+            if pause_signal is not None and pause_signal.is_set():
+                lease.seal(AgentPhaseExitReason.EXCEPTION)
+                raise AgentPhasePauseRequested(evidence=lease.evidence)
+            lease.seal()
+
+
+class ActivePauseCloseFailureCodingTaskEnvironment(FakeCodingTaskEnvironment):
+    @contextmanager
+    def agent_phase(self, request: OpenAgentPhaseRequest):
+        lease = FakeLease(request, len(self.leases) + 1)
+        self.leases.append(lease)
+        try:
+            yield lease
+        finally:
+            pause_signal = getattr(request, "pause_signal", None)
+            if pause_signal is not None and pause_signal.is_set():
+                raise AgentPhasePauseRequested(
+                    evidence=None,
+                    close_error=ExecutionEnvironmentError(
+                        "synthetic pause close barrier failure",
+                        evidence_integrity=False,
+                    ),
+                )
+            lease.seal()
+
+
 class SequencedEvaluationEnvironment(ExecutionEnvironment):
     def __init__(self, passing_attempt: int = 2) -> None:
         self.task_environment = FakeCodingTaskEnvironment()
@@ -523,6 +586,56 @@ class SequencedEvaluationEnvironment(ExecutionEnvironment):
             or request.attempt_number == self.passing_attempt
         )
         return evaluation_execution(request, passed=passed)
+
+
+class ActivePauseEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self) -> None:
+        super().__init__(passing_attempt=1)
+        self.task_environment = ActivePauseCodingTaskEnvironment()
+
+
+class ActivePauseCloseFailureEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self) -> None:
+        super().__init__(passing_attempt=1)
+        self.task_environment = ActivePauseCloseFailureCodingTaskEnvironment()
+
+
+class PauseAfterFirstAttemptEvaluationEnvironment(SequencedEvaluationEnvironment):
+    def __init__(self, pause_signal) -> None:
+        super().__init__(passing_attempt=2)
+        self.pause_signal = pause_signal
+
+    def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
+        execution = super().run_evaluation_phase(request)
+        if request.phase is EvaluationPhase.ATTEMPT and request.attempt_number == 1:
+            self.pause_signal.set()
+        return execution
+
+
+class PauseWinsAtomicBeginGate:
+    """Deterministically publish pause at one lifecycle check-and-begin call."""
+
+    def __init__(self, *, pause_on_begin_call: int) -> None:
+        self.pause_on_begin_call = pause_on_begin_call
+        self.begin_calls = 0
+        self.paused = False
+
+    def is_set(self) -> bool:
+        return self.paused
+
+    def set(self) -> None:
+        self.paused = True
+
+    def wait(self, timeout: float | None = None) -> bool:
+        del timeout
+        return self.paused
+
+    def begin_unless_paused(self, begin):
+        self.begin_calls += 1
+        if self.begin_calls == self.pause_on_begin_call:
+            self.paused = True
+            return False, None
+        return True, begin()
 
 
 class AgentSetupBindingEnvironment(SequencedEvaluationEnvironment):
@@ -3240,6 +3353,349 @@ def test_earlier_attempt_protocol_failure_wins_over_later_cleanup_protocol_failu
     assert result.raw_coding_task_result.primary_failure_event_id == events[0].event_id
     assert result.disposition is BenchmarkRunDisposition.SCORED
     assert any(isinstance(envelope.payload, PositionSealed) for envelope in recorder.envelopes)
+
+
+def test_pause_observed_after_materialization_does_not_start_the_coding_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_signal = multiprocessing.get_context("fork").Event()
+    environment = SequencedEvaluationEnvironment(passing_attempt=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+    materialize = WorkspaceManager.materialize_coding_task
+
+    def materialize_then_pause(self: WorkspaceManager, *, task_position: int):
+        result = materialize(self, task_position=task_position)
+        pause_signal.set()
+        return result
+
+    monkeypatch.setattr(
+        WorkspaceManager,
+        "materialize_coding_task",
+        materialize_then_pause,
+    )
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-after-materialization",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                RecordingAgent(),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_signal,
+            )
+        )
+
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    assert raised.value.evidence.seam is BenchmarkRunPauseSeam.BEFORE_CODING_TASK
+    assert environment.open_count == 0
+    assert not any(isinstance(payload, PositionReached) for payload in payloads)
+
+
+def test_pause_winning_the_position_start_gate_records_no_coding_task_start(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_gate = PauseWinsAtomicBeginGate(pause_on_begin_call=1)
+    environment = SequencedEvaluationEnvironment(passing_attempt=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-wins-position-gate",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                RecordingAgent(),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_gate,
+            )
+        )
+
+    assert pause_gate.begin_calls == 1
+    assert raised.value.evidence.seam is BenchmarkRunPauseSeam.BEFORE_CODING_TASK
+    assert environment.open_count == 0
+    assert not any(isinstance(envelope.payload, PositionReached) for envelope in recorder.envelopes)
+
+
+def test_pause_winning_the_attempt_start_gate_opens_no_attempt_lease(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_gate = PauseWinsAtomicBeginGate(pause_on_begin_call=2)
+    environment = SequencedEvaluationEnvironment(passing_attempt=1)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-wins-attempt-gate",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                RecordingAgent(),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_gate,
+            )
+        )
+
+    assert pause_gate.begin_calls == 2
+    assert raised.value.evidence.seam is BenchmarkRunPauseSeam.BEFORE_ATTEMPT
+    assert raised.value.evidence.attempt_number == 1
+    assert environment.task_environment.leases == []
+    assert environment.task_environment.closed is True
+
+
+def test_pause_between_attempts_seals_neutral_partial_evidence_without_a_run_outcome(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_signal = multiprocessing.get_context("fork").Event()
+    environment = PauseAfterFirstAttemptEvaluationEnvironment(pause_signal)
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-between-attempts",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                RecordingAgent(),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_signal,
+            )
+        )
+
+    pause = raised.value.evidence
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    assert pause.seam is BenchmarkRunPauseSeam.BEFORE_ATTEMPT
+    assert pause.target_task_position == 1
+    assert pause.attempt_number == 2
+    assert pause.isolation_proven is True
+    assert len(environment.task_environment.leases) == 1
+    assert environment.task_environment.finalization_count == 0
+    assert environment.task_environment.closed is True
+    assert pause == next(
+        payload for payload in payloads if isinstance(payload, BenchmarkRunPauseEvidence)
+    )
+    request_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, BenchmarkRunPauseRequest)
+    )
+    cleanup_index = next(
+        index for index, payload in enumerate(payloads) if isinstance(payload, MemoryCleanupRecord)
+    )
+    seal_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, BenchmarkRunPauseEvidence)
+    )
+    assert request_index < cleanup_index < seal_index
+    assert any(isinstance(payload, MemoryCleanupRecord) for payload in payloads)
+    close = next(payload for payload in payloads if isinstance(payload, EnvironmentCloseEvidence))
+    assert close.environment_closed is True
+    assert close.credential_state_destroyed is True
+    assert any(isinstance(payload, PositionSealed) for payload in payloads)
+    assert not any(
+        isinstance(
+            payload,
+            (
+                CodingTaskResult,
+                RunAbort,
+                TerminalCodingTaskFailureEvent,
+                BenchmarkRunDisposition,
+                CompletedBenchmarkRun,
+                FailedAt,
+                FailedBetweenPositions,
+            ),
+        )
+        for payload in payloads
+    )
+
+
+def test_active_agent_pause_retains_revoked_grant_and_neutral_cleanup_evidence(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_signal = multiprocessing.get_context("fork").Event()
+    environment = ActivePauseEnvironment()
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-active-agent",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                PauseDuringAgent(pause_signal),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_signal,
+            )
+        )
+
+    pause = raised.value.evidence
+    phase = pause.request.agent_phase_evidence
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    assert pause.seam is BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE
+    assert phase is not None
+    assert phase.exit_reason is AgentPhaseExitReason.EXCEPTION
+    assert phase.grant_state is AttemptGrantState.REVOKED
+    assert phase.environment_quiescent is True
+    assert pause.candidate_evidence is not None
+    assert pause.candidate_evidence.attempt_id == phase.attempt_id
+    assert pause.isolation_proven is True
+    assert environment.task_environment.closed is True
+    assert not any(isinstance(payload, AttemptRecord) for payload in payloads)
+    marker_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, BenchmarkRunPauseRequest)
+    )
+    candidate_index = next(
+        index
+        for index, payload in enumerate(payloads)
+        if isinstance(payload, AttemptCandidateEvidence)
+    )
+    cleanup_index = next(
+        index for index, payload in enumerate(payloads) if isinstance(payload, MemoryCleanupRecord)
+    )
+    assert marker_index < candidate_index < cleanup_index
+    assert not any(
+        isinstance(
+            payload,
+            (
+                CodingTaskResult,
+                RunAbort,
+                TerminalCodingTaskFailureEvent,
+                BenchmarkRunDisposition,
+            ),
+        )
+        for payload in payloads
+    )
+
+
+def test_active_pause_candidate_seal_failure_stays_neutral_and_still_cleans_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_signal = multiprocessing.get_context("fork").Event()
+    environment = ActivePauseEnvironment()
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    def reject_partial_candidate_evidence(self, **kwargs):
+        del self, kwargs
+        raise CandidateEvidenceError("synthetic partial candidate seal failure")
+
+    monkeypatch.setattr(
+        RunRecorder,
+        "seal_candidate_evidence",
+        reject_partial_candidate_evidence,
+    )
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-active-agent-candidate-unproven",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                PauseDuringAgent(pause_signal),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_signal,
+            )
+        )
+
+    pause = raised.value.evidence
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    assert pause.seam is BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE
+    assert pause.candidate_evidence is None
+    assert pause.evidence_integrity is False
+    assert pause.isolation_proven is False
+    assert environment.task_environment.closed is True
+    assert any(isinstance(payload, MemoryCleanupRecord) for payload in payloads)
+    assert any(isinstance(payload, EnvironmentCloseEvidence) for payload in payloads)
+    assert not any(isinstance(payload, (RunAbort, BenchmarkRunDisposition)) for payload in payloads)
+
+
+def test_active_pause_close_failure_stays_neutral_and_still_cleans_up(
+    tmp_path: Path,
+) -> None:
+    scenario, policies = diagnostic_inputs(max_attempts=2)
+    pause_signal = multiprocessing.get_context("fork").Event()
+    environment = ActivePauseCloseFailureEnvironment()
+    recorder = RunRecorder(tmp_path / "run-records")
+
+    with pytest.raises(DiagnosticRunPaused) as raised:
+        execute_raw_diagnostic_run(
+            DiagnosticRunRequest(
+                "pause-active-agent-close-unproven",
+                scenario,
+                1,
+                tmp_path / "work",
+                policies,
+                PauseDuringAgent(pause_signal),
+                CountingMemoryMechanism(),
+                environment,
+                SanitizedFailureFeedbackProjector(),
+                recorder,
+                pause_signal=pause_signal,
+            )
+        )
+
+    pause = raised.value.evidence
+    payloads = tuple(envelope.payload for envelope in recorder.envelopes)
+    assert pause.seam is BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE
+    assert pause.request.agent_phase_evidence is None
+    assert pause.candidate_evidence is None
+    assert pause.evidence_integrity is False
+    assert pause.isolation_proven is False
+    assert environment.task_environment.closed is True
+    assert any(isinstance(payload, MemoryCleanupRecord) for payload in payloads)
+    assert any(isinstance(payload, EnvironmentCloseEvidence) for payload in payloads)
+    assert not any(
+        isinstance(
+            payload,
+            (
+                CodingTaskResult,
+                RunAbort,
+                TerminalCodingTaskFailureEvent,
+                BenchmarkRunDisposition,
+            ),
+        )
+        for payload in payloads
+    )
 
 
 def diagnostic_inputs(*, max_attempts: int):

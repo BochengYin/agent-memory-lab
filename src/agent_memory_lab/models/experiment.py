@@ -25,6 +25,12 @@ class SchedulingPolicy(str, Enum):
     SEQUENTIAL_DIAGNOSTIC = "sequential_diagnostic"
 
 
+class FormalExecutionDispatchPolicy(str, Enum):
+    """Manifest-bound ordering policy for formal BenchmarkRun dispatch."""
+
+    PROVIDER_LANES_FIFO = "provider_lanes_fifo"
+
+
 class VariantRole(str, Enum):
     PRODUCTION = "production"
     CALIBRATION = "calibration"
@@ -221,6 +227,79 @@ class ExperimentSchedule:
     @property
     def runs(self) -> tuple[ScheduledBenchmarkRun, ...]:
         return tuple(run for block in self.blocks for run in block.runs)
+
+
+@dataclass(frozen=True)
+class FormalExecutionLane:
+    """One provider-isolated FIFO lane derived from the planned schedule."""
+
+    lane_id: str
+    lane_ordinal: int
+    coding_agent_id: str
+    provider_id: str
+    ordered_run_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        for name in ("lane_id", "coding_agent_id", "provider_id"):
+            validate_stable_identifier(name, getattr(self, name))
+        if (
+            isinstance(self.lane_ordinal, bool)
+            or not isinstance(self.lane_ordinal, int)
+            or self.lane_ordinal <= 0
+        ):
+            raise ValueError("lane_ordinal must be a positive integer")
+        _validate_identifier_tuple("ordered_run_ids", self.ordered_run_ids)
+        expected_lane_id = f"lane:{self.provider_id}:{self.coding_agent_id}"
+        if self.lane_id != expected_lane_id:
+            raise ValueError("lane_id must bind the provider identity and CodingAgent identity")
+
+
+@dataclass(frozen=True)
+class FormalExecutionLaneProtocol:
+    """Exact parallelism and FIFO constraints covered by formal authorization."""
+
+    dispatch_policy: FormalExecutionDispatchPolicy
+    max_concurrent_benchmark_runs: int
+    max_concurrent_per_lane: int
+    strict_serial_per_provider: bool
+    lanes: tuple[FormalExecutionLane, ...]
+
+    def __post_init__(self) -> None:
+        if type(self.dispatch_policy) is not FormalExecutionDispatchPolicy:
+            raise ValueError("dispatch_policy must be a FormalExecutionDispatchPolicy")
+        if (
+            isinstance(self.max_concurrent_benchmark_runs, bool)
+            or not isinstance(self.max_concurrent_benchmark_runs, int)
+            or not 1 <= self.max_concurrent_benchmark_runs <= 2
+        ):
+            raise ValueError("max_concurrent_benchmark_runs must be an integer from 1 to 2")
+        if self.max_concurrent_per_lane != 1:
+            raise ValueError("max_concurrent_per_lane must be exactly 1")
+        if self.strict_serial_per_provider is not True:
+            raise ValueError("strict_serial_per_provider must be true")
+        if (
+            type(self.lanes) is not tuple
+            or not self.lanes
+            or len(self.lanes) > 2
+            or any(type(lane) is not FormalExecutionLane for lane in self.lanes)
+        ):
+            raise ValueError("lanes must contain one or two FormalExecutionLane values")
+        if self.max_concurrent_benchmark_runs != len(self.lanes):
+            raise ValueError(
+                "max_concurrent_benchmark_runs must equal the number of provider lanes"
+            )
+        if tuple(lane.lane_ordinal for lane in self.lanes) != tuple(range(1, len(self.lanes) + 1)):
+            raise ValueError("lane ordinals must be consecutive")
+        for name, identities in (
+            ("lane", tuple(lane.lane_id for lane in self.lanes)),
+            ("CodingAgent", tuple(lane.coding_agent_id for lane in self.lanes)),
+            ("provider", tuple(lane.provider_id for lane in self.lanes)),
+        ):
+            if len(identities) != len(set(identities)):
+                raise ValueError(f"{name} identities must be unique across formal lanes")
+        run_ids = tuple(run_id for lane in self.lanes for run_id in lane.ordered_run_ids)
+        if len(run_ids) != len(set(run_ids)):
+            raise ValueError("a BenchmarkRun may belong to only one formal lane")
 
 
 @dataclass(frozen=True)
@@ -541,8 +620,7 @@ class EvaluatorCatalogRouteRuntimeDeclaration:
             type(self.repository_revisions) is not tuple
             or not self.repository_revisions
             or any(
-                len(value) != 40
-                or any(character not in "0123456789abcdef" for character in value)
+                len(value) != 40 or any(character not in "0123456789abcdef" for character in value)
                 for value in self.repository_revisions
             )
             or len(self.repository_revisions) != len(set(self.repository_revisions))
@@ -758,18 +836,33 @@ class ExperimentManifest:
     suite_is_subset: bool
     estimated_max_duration_seconds: int
     runtime_declaration: FormalRuntimeDeclaration | None = None
+    execution_lane_protocol: FormalExecutionLaneProtocol | None = None
 
     def __post_init__(self) -> None:
-        if self.schema_version not in (3, 4):
-            raise ValueError("ExperimentManifest schema_version must be 3 or 4")
+        if self.schema_version not in (3, 4, 5, 6):
+            raise ValueError("ExperimentManifest schema_version must be one of 3, 4, 5, or 6")
         if self.runtime_declaration is not None:
             catalog_bound = self.runtime_declaration.evaluator_catalog is not None
-            if self.schema_version == 3 and catalog_bound:
-                raise ValueError("schema_version 3 cannot contain an evaluator catalog")
-            if self.schema_version == 4 and not catalog_bound:
-                raise ValueError("schema_version 4 requires an evaluator catalog")
-        elif self.schema_version != 3:
-            raise ValueError("an execution-neutral manifest must use schema_version 3")
+            if self.schema_version in (3, 5) and catalog_bound:
+                raise ValueError("schema_version 3 or 5 cannot contain an evaluator catalog")
+            if self.schema_version in (4, 6) and not catalog_bound:
+                raise ValueError("schema_version 4 or 6 requires an evaluator catalog")
+            if self.schema_version in (5, 6):
+                if type(self.execution_lane_protocol) is not FormalExecutionLaneProtocol:
+                    raise ValueError(
+                        "runtime schema_version 5 or 6 requires an execution lane protocol"
+                    )
+            elif self.execution_lane_protocol is not None:
+                raise ValueError(
+                    "legacy runtime schema_version 3 or 4 cannot contain an execution lane protocol"
+                )
+        else:
+            if self.schema_version != 3:
+                raise ValueError("an execution-neutral manifest must use schema_version 3")
+            if self.execution_lane_protocol is not None:
+                raise ValueError(
+                    "an execution-neutral manifest cannot contain an execution lane protocol"
+                )
         if self.schedule.plan_id != self.plan.plan_id:
             raise ValueError("schedule plan id must match ExperimentPlan")
         if self.schedule.randomization_seed != self.plan.randomization_seed:
@@ -813,6 +906,12 @@ class ExperimentManifest:
                 self.scenario_content_pins,
                 self.runtime_declaration,
             )
+            if self.execution_lane_protocol is not None:
+                _validate_execution_lane_protocol_coverage(
+                    self.schedule,
+                    self.runtime_declaration,
+                    self.execution_lane_protocol,
+                )
 
 
 def _validate_identifier_tuple(name: str, values: object) -> None:
@@ -893,6 +992,55 @@ def _validate_runtime_coverage(
             for tool in agent_image.tools
         ):
             raise ValueError("runtime tool mediator artifact must belong to its CodingAgent image")
+
+
+def _validate_execution_lane_protocol_coverage(
+    schedule: ExperimentSchedule,
+    runtime: FormalRuntimeDeclaration,
+    protocol: FormalExecutionLaneProtocol,
+) -> None:
+    provider_by_agent_id = {
+        agent.coding_agent_id: agent.provider_id for agent in runtime.coding_agents
+    }
+    ordered_agent_ids = tuple(dict.fromkeys(run.coding_agent_id for run in schedule.runs))
+    if set(ordered_agent_ids) != set(provider_by_agent_id):
+        raise ValueError(
+            "execution lanes must exactly cover the scheduled CodingAgent runtime identities"
+        )
+    expected_lanes = tuple(
+        (
+            f"lane:{provider_by_agent_id[agent_id]}:{agent_id}",
+            ordinal,
+            agent_id,
+            provider_by_agent_id[agent_id],
+            tuple(run.run_id for run in schedule.runs if run.coding_agent_id == agent_id),
+        )
+        for ordinal, agent_id in enumerate(ordered_agent_ids, start=1)
+    )
+    observed_lanes = tuple(
+        (
+            lane.lane_id,
+            lane.lane_ordinal,
+            lane.coding_agent_id,
+            lane.provider_id,
+            lane.ordered_run_ids,
+        )
+        for lane in protocol.lanes
+    )
+    if observed_lanes != expected_lanes:
+        expected_provider_pairs = tuple(
+            (agent_id, provider_by_agent_id[agent_id]) for agent_id in ordered_agent_ids
+        )
+        observed_provider_pairs = tuple(
+            (lane.coding_agent_id, lane.provider_id) for lane in protocol.lanes
+        )
+        if observed_provider_pairs != expected_provider_pairs:
+            raise ValueError(
+                "execution lane CodingAgent/provider identity must match the runtime declaration"
+            )
+        raise ValueError(
+            "execution lane ordered run ids must exactly preserve the ExperimentSchedule order"
+        )
 
 
 def _validate_runtime_text(name: str, value: object) -> None:

@@ -7,7 +7,8 @@ import hmac
 import os
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NoReturn
@@ -30,6 +31,7 @@ from agent_memory_lab.interfaces.coding_agent import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentPhasePauseRequested,
     AgentProcessOutputLimitExceeded,
     CodingTaskEnvironment,
     CodingTaskEnvironmentOpenError,
@@ -42,7 +44,7 @@ from agent_memory_lab.interfaces.feedback_projector import (
     FeedbackProjector,
 )
 from agent_memory_lab.interfaces.memory_mechanism import MemoryMechanism
-from agent_memory_lab.interfaces.transport import FinalizationPhaseLease
+from agent_memory_lab.interfaces.transport import AgentPhaseLease, FinalizationPhaseLease
 from agent_memory_lab.memory.agent_setup_contributions import (
     require_exact_tool_bundle_artifacts,
     resolve_authoritative_tool_descriptor,
@@ -120,6 +122,12 @@ from agent_memory_lab.models.execution import (
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
+from agent_memory_lab.models.experiment_execution import (
+    PausableOpenAgentPhaseRequest,
+    PauseSignal,
+    begin_unless_paused,
+    pause_is_requested,
+)
 from agent_memory_lab.models.feedback import PublicFeedback
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
@@ -172,6 +180,9 @@ from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AgentPhaseClosePartialRecord,
     AttemptRecord,
+    BenchmarkRunPauseEvidence,
+    BenchmarkRunPauseRequest,
+    BenchmarkRunPauseSeam,
     EnvironmentCloseEvidence,
     EnvironmentResourceDisposition,
     PartialAttemptRecord,
@@ -194,6 +205,44 @@ from agent_memory_lab.workspace import (
 
 class DiagnosticRunError(RuntimeError):
     pass
+
+
+class DiagnosticRunPaused(DiagnosticRunError):
+    """A non-terminal raw run stopped at a neutral, durable lifecycle seam."""
+
+    def __init__(
+        self,
+        *,
+        evidence: BenchmarkRunPauseEvidence,
+        materialized_tasks: tuple[MaterializedCodingTask, ...],
+        raw_coding_task_results: tuple[CodingTaskResult, ...],
+    ) -> None:
+        if type(evidence) is not BenchmarkRunPauseEvidence:
+            raise TypeError("evidence must be BenchmarkRunPauseEvidence")
+        if type(materialized_tasks) is not tuple or any(
+            type(task) is not MaterializedCodingTask for task in materialized_tasks
+        ):
+            raise TypeError("materialized_tasks must contain MaterializedCodingTask values")
+        if type(raw_coding_task_results) is not tuple or any(
+            type(result) is not CodingTaskResult for result in raw_coding_task_results
+        ):
+            raise TypeError("raw_coding_task_results must contain CodingTaskResult values")
+        self.evidence = evidence
+        self.materialized_tasks = materialized_tasks
+        self.raw_coding_task_results = raw_coding_task_results
+        super().__init__("formal BenchmarkRun paused before terminal outcome reduction")
+
+    def prepend_completed_prefix(
+        self,
+        *,
+        materialized_tasks: tuple[MaterializedCodingTask, ...],
+        raw_coding_task_results: tuple[CodingTaskResult, ...],
+    ) -> DiagnosticRunPaused:
+        return DiagnosticRunPaused(
+            evidence=self.evidence,
+            materialized_tasks=materialized_tasks + self.materialized_tasks,
+            raw_coding_task_results=(raw_coding_task_results + self.raw_coding_task_results),
+        )
 
 
 class _MemoryMechanismContractMismatch(RuntimeError):
@@ -226,6 +275,7 @@ class DiagnosticRunRequest:
     verified_tool_artifacts: tuple[ResolvedToolArtifact, ...] = ()
     formal_tool_authorizations: tuple[CodingTaskToolAuthorization, ...] | None = None
     formal_hook_authorizations: tuple[CodingTaskHookAuthorization, ...] | None = None
+    pause_signal: PauseSignal | None = field(default=None, repr=False, compare=False)
     _memory_setup_runtime: _TaskMemorySetupRuntime | None = field(
         default=None,
         repr=False,
@@ -513,6 +563,15 @@ def execute_raw_diagnostic_run(request: DiagnosticRunRequest) -> RawDiagnosticRu
     setup_manager = create_filesystem_memory_setup_manager()
     boundary_outcome: FailedBetweenPositions | None = None
     for task_position in selected_positions:
+        if pause_is_requested(request.pause_signal):
+            _pause_before_coding_task(
+                request,
+                target_task_position=task_position,
+                materialized_tasks=tuple(
+                    execution.materialized_task for execution in task_executions
+                ),
+                raw_coding_task_results=tuple(raw_results),
+            )
         if task_executions:
             stale_ids = tuple(
                 sorted(
@@ -610,6 +669,11 @@ def execute_raw_diagnostic_run(request: DiagnosticRunRequest) -> RawDiagnosticRu
                 workspace_manager=workspace_manager,
                 selected_mechanism_id=selected_mechanism_id,
             )
+        except DiagnosticRunPaused as paused:
+            raise paused.prepend_completed_prefix(
+                materialized_tasks=tuple(prior.materialized_task for prior in task_executions),
+                raw_coding_task_results=tuple(raw_results),
+            ) from None
         except _ScoredCodingTaskTerminated as termination:
             execution = termination.execution
         task_executions.append(execution)
@@ -676,6 +740,39 @@ def _reappeared_task_surface_ids(
     )
 
 
+def _pause_before_coding_task(
+    request: DiagnosticRunRequest,
+    *,
+    target_task_position: int,
+    materialized_tasks: tuple[MaterializedCodingTask, ...],
+    raw_coding_task_results: tuple[CodingTaskResult, ...],
+) -> NoReturn:
+    pause_request = BenchmarkRunPauseRequest(
+        benchmark_run_id=request.benchmark_run_id,
+        seam=BenchmarkRunPauseSeam.BEFORE_CODING_TASK,
+        target_task_position=target_task_position,
+        completed_task_positions=tuple(range(1, target_task_position)),
+    )
+    request.recorder.record_pause_before_coding_task_request(pause_request)
+    evidence = BenchmarkRunPauseEvidence(
+        request=pause_request,
+        candidate_evidence=None,
+        memory_cleanup_phase_evidence_id=None,
+        environment_close_phase_evidence_id=None,
+        memory_cleanup_complete=True,
+        environment_closed=True,
+        credential_state_destroyed=True,
+        evidence_integrity=True,
+        isolation_proven=True,
+    )
+    request.recorder.record_pause_before_coding_task_evidence(evidence)
+    raise DiagnosticRunPaused(
+        evidence=evidence,
+        materialized_tasks=materialized_tasks,
+        raw_coding_task_results=raw_coding_task_results,
+    )
+
+
 def _abort_unreached_workspace_prepare(
     request: DiagnosticRunRequest,
     *,
@@ -708,6 +805,30 @@ def _abort_unreached_workspace_prepare(
     raise DiagnosticRunError(reason or "workspace preparation failed")
 
 
+class _PauseBeforeAttempt(RuntimeError):
+    """The experiment gate won before an Agent phase lease was opened."""
+
+
+@contextmanager
+def _agent_phase_at_pause_gate(
+    task_environment: CodingTaskEnvironment,
+    request: OpenAgentPhaseRequest,
+    pause_signal: PauseSignal | None,
+) -> Iterator[AgentPhaseLease]:
+    """Linearize Attempt lease entry with publication of experiment pause."""
+
+    with ExitStack() as stack:
+        started, lease = begin_unless_paused(
+            pause_signal,
+            lambda: stack.enter_context(task_environment.agent_phase(request)),
+        )
+        if not started:
+            raise _PauseBeforeAttempt
+        if not isinstance(lease, AgentPhaseLease):
+            raise DiagnosticRunError("Agent phase gate returned an invalid lease")
+        yield lease
+
+
 def _execute_coding_task(
     request: DiagnosticRunRequest,
     *,
@@ -720,8 +841,27 @@ def _execute_coding_task(
 ) -> _CodingTaskExecutionResult:
     if request.task_position is None:
         raise DiagnosticRunError("the CodingTask executor requires one concrete task position")
+    if pause_is_requested(request.pause_signal):
+        _pause_before_coding_task(
+            request,
+            target_task_position=request.task_position,
+            materialized_tasks=(),
+            raw_coding_task_results=(),
+        )
     policy_resolution_id = f"{request.benchmark_run_id}:policy-resolution"
-    position = request.recorder.open_position(request.task_position)
+    position_started, position = begin_unless_paused(
+        request.pause_signal,
+        lambda: request.recorder.open_position(request.task_position),
+    )
+    if not position_started:
+        _pause_before_coding_task(
+            request,
+            target_task_position=request.task_position,
+            materialized_tasks=(),
+            raw_coding_task_results=(),
+        )
+    if position is None:
+        raise DiagnosticRunError("position start gate returned no position journal")
     try:
         pre_setup = _evaluate_snapshot(
             request,
@@ -1168,18 +1308,41 @@ def _execute_coding_task(
     current_feedback_rendered_text = None
     maximum_attempts = request.policies.attempt_policy.max_attempts_per_coding_task
     for attempt_number in range(1, maximum_attempts + 1):
+        if pause_is_requested(request.pause_signal):
+            _pause_reached_coding_task(
+                request,
+                materialized,
+                position,
+                setup=setup,
+                task_environment=task_environment,
+                workspace_manager=workspace_manager,
+                seam=BenchmarkRunPauseSeam.BEFORE_ATTEMPT,
+                attempt_number=attempt_number,
+            )
         attempt_id = (
             f"{request.benchmark_run_id}:task-{materialized.coding_task.position}:"
             f"attempt-{attempt_number}"
         )
         lease = None
         try:
-            with task_environment.agent_phase(
+            agent_phase_request = (
                 OpenAgentPhaseRequest(
                     attempt_id,
                     request.policies.attempt_policy,
                     request.policies.phase_deadline_policy,
                 )
+                if request.pause_signal is None
+                else PausableOpenAgentPhaseRequest(
+                    attempt_id,
+                    request.policies.attempt_policy,
+                    request.policies.phase_deadline_policy,
+                    pause_signal=request.pause_signal,
+                )
+            )
+            with _agent_phase_at_pause_gate(
+                task_environment,
+                agent_phase_request,
+                request.pause_signal,
             ) as lease:
                 agent_result = session.run_agent_phase(
                     AgentPhaseRequest(
@@ -1194,6 +1357,30 @@ def _execute_coding_task(
                     ),
                     lease,
                 )
+        except _PauseBeforeAttempt:
+            _pause_reached_coding_task(
+                request,
+                materialized,
+                position,
+                setup=setup,
+                task_environment=task_environment,
+                workspace_manager=workspace_manager,
+                seam=BenchmarkRunPauseSeam.BEFORE_ATTEMPT,
+                attempt_number=attempt_number,
+            )
+        except AgentPhasePauseRequested as paused:
+            _pause_reached_coding_task(
+                request,
+                materialized,
+                position,
+                setup=setup,
+                task_environment=task_environment,
+                workspace_manager=workspace_manager,
+                seam=BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE,
+                attempt_number=attempt_number,
+                agent_phase_evidence=paused.evidence,
+                agent_phase_close_error=paused.close_error,
+            )
         except AgentProcessOutputLimitExceeded as error:
             if _sealed_agent_phase_evidence(lease) is None:
                 _abort_infrastructure(
@@ -1367,6 +1554,19 @@ def _execute_coding_task(
                 reason=str(error),
                 setup=setup,
                 task_environment=task_environment,
+            )
+
+        if pause_is_requested(request.pause_signal):
+            _pause_reached_coding_task(
+                request,
+                materialized,
+                position,
+                setup=setup,
+                task_environment=task_environment,
+                workspace_manager=workspace_manager,
+                seam=BenchmarkRunPauseSeam.AFTER_AGENT_PHASE,
+                attempt_number=attempt_number,
+                agent_phase_evidence=phase_evidence,
             )
 
         attempt_snapshot_path = request.work_root / f"snapshots/attempt-{attempt_number}"
@@ -1616,6 +1816,22 @@ def _execute_coding_task(
                 reason=attempt.infrastructure_failure_reason,
                 setup=setup,
                 task_environment=task_environment,
+            )
+        if pause_is_requested(request.pause_signal):
+            next_attempt_number = attempt_number + 1
+            pause_seam = BenchmarkRunPauseSeam.BEFORE_ATTEMPT
+            if attempt.passed or next_attempt_number > maximum_attempts:
+                pause_seam = BenchmarkRunPauseSeam.AFTER_ATTEMPT
+                next_attempt_number = attempt_number
+            _pause_reached_coding_task(
+                request,
+                materialized,
+                position,
+                setup=setup,
+                task_environment=task_environment,
+                workspace_manager=workspace_manager,
+                seam=pause_seam,
+                attempt_number=next_attempt_number,
             )
         if attempt.passed:
             first_green_attempt = attempt_number
@@ -1894,6 +2110,149 @@ def _execute_coding_task(
         mechanism_id=plan.mechanism_id,
         state_scopes=plan.state_scopes,
         cleanup_observation=setup_runtime.previous_observation,
+    )
+
+
+def _pause_reached_coding_task(
+    request: DiagnosticRunRequest,
+    materialized: MaterializedCodingTask,
+    position: CodingTaskPositionJournal,
+    *,
+    setup: AppliedMemorySetupRecord,
+    task_environment: CodingTaskEnvironment,
+    workspace_manager: WorkspaceManager,
+    seam: BenchmarkRunPauseSeam,
+    attempt_number: int,
+    agent_phase_evidence: AgentPhaseEvidence | None = None,
+    agent_phase_close_error: ExecutionEnvironmentError | None = None,
+) -> NoReturn:
+    """Seal a neutral partial position after its complete cleanup boundary."""
+
+    pause_request = BenchmarkRunPauseRequest(
+        benchmark_run_id=request.benchmark_run_id,
+        seam=seam,
+        target_task_position=materialized.coding_task.position,
+        completed_task_positions=tuple(range(1, materialized.coding_task.position)),
+        attempt_number=attempt_number,
+        agent_phase_evidence=agent_phase_evidence,
+    )
+    position.record_pause_request(pause_request)
+    agent_close_evidence_integrity = agent_phase_close_error is None
+    if agent_phase_close_error is not None:
+        try:
+            _record_agent_phase_close_partial_record(position, agent_phase_close_error)
+            _record_execution_error_lifecycle_evidence(
+                request,
+                position,
+                agent_phase_close_error,
+            )
+        except (
+            DiagnosticRunError,
+            PositionJournalStateError,
+            TypeError,
+            ValueError,
+        ):
+            pass
+    candidate_evidence: AttemptCandidateEvidence | None = None
+    candidate_evidence_integrity = agent_close_evidence_integrity
+    if (
+        seam
+        in {
+            BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE,
+            BenchmarkRunPauseSeam.AFTER_AGENT_PHASE,
+        }
+        and agent_phase_evidence is not None
+    ):
+        try:
+            require_host_deadline_interrupt_support(phase_label="paused candidate evidence seal")
+            seal_clock = time.monotonic
+            with interrupt_at_host_deadline(
+                deadline_monotonic=(seal_clock() + CANDIDATE_EVIDENCE_SEAL_TIMEOUT_SECONDS),
+                monotonic_clock=seal_clock,
+                phase_label="paused candidate evidence seal",
+            ):
+                frozen_snapshot = workspace_manager.freeze_evaluation_snapshot(
+                    destination=(request.work_root / f"snapshots/paused-attempt-{attempt_number}"),
+                )
+                agent_evidence = pause_request.agent_phase_evidence
+                if agent_evidence is None:
+                    raise DiagnosticRunError("Agent pause lost its sealed Agent phase evidence")
+                candidate_evidence = request.recorder.seal_candidate_evidence(
+                    task_position=materialized.coding_task.position,
+                    attempt_number=attempt_number,
+                    attempt_id=agent_evidence.attempt_id,
+                    baseline_revision=(
+                        materialized.coding_task.repository_source.revision
+                        if materialized.coding_task.repository_source is not None
+                        else request.scenario.source_revision
+                    ),
+                    task_entry_snapshot=request.work_root / "snapshots/task-entry",
+                    previous_snapshot=(
+                        request.work_root / "snapshots/task-entry"
+                        if attempt_number == 1
+                        else request.work_root / f"snapshots/attempt-{attempt_number - 1}"
+                    ),
+                    evaluator_snapshot=frozen_snapshot,
+                )
+            position.record_candidate_evidence(candidate_evidence)
+        except (
+            CandidateEvidenceError,
+            DiagnosticRunError,
+            HostDeadlineControlError,
+            HostDeadlineExpired,
+            OSError,
+            PositionJournalStateError,
+            ValueError,
+        ):
+            candidate_evidence = None
+            candidate_evidence_integrity = False
+    (
+        cleanup_lifecycle_evidence,
+        cleanup,
+        cleanup_observation,
+        _state_content_violation,
+    ) = _execute_memory_cleanup(
+        request,
+        materialized,
+        setup,
+        task_environment=task_environment,
+    )
+    position.record_lifecycle_phase(cleanup_lifecycle_evidence)
+    position.record_memory_cleanup(cleanup)
+    setup_runtime = request._memory_setup_runtime
+    if cleanup_observation is not None and setup_runtime is not None:
+        _append_memory_observation(setup_runtime, position, cleanup_observation)
+    close, _close_error = _record_environment_close(
+        request,
+        materialized,
+        position,
+        task_environment,
+    )
+    cleanup_complete = cleanup.status is not MemoryCleanupStatus.CLEANUP_FAILED
+    evidence_integrity = close.evidence_integrity and candidate_evidence_integrity
+    isolation_proven = (
+        cleanup_complete
+        and close.environment_closed
+        and close.credential_state_destroyed
+        and evidence_integrity
+    )
+    evidence = BenchmarkRunPauseEvidence(
+        request=pause_request,
+        candidate_evidence=candidate_evidence,
+        memory_cleanup_phase_evidence_id=cleanup.phase_evidence_id,
+        environment_close_phase_evidence_id=close.phase_evidence_id,
+        memory_cleanup_complete=cleanup_complete,
+        environment_closed=close.environment_closed,
+        credential_state_destroyed=close.credential_state_destroyed,
+        evidence_integrity=evidence_integrity,
+        isolation_proven=isolation_proven,
+    )
+    position.record_pause_evidence(evidence)
+    position.seal()
+    raise DiagnosticRunPaused(
+        evidence=evidence,
+        materialized_tasks=(materialized,),
+        raw_coding_task_results=(),
     )
 
 

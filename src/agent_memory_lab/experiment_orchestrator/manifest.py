@@ -17,6 +17,7 @@ from agent_memory_lab.models.agent_setup import (
     ResolvedAgentHook,
 )
 from agent_memory_lab.models.benchmark import CodeStatePolicy
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.experiment import (
     CodingAgentRuntimeDeclaration,
     ComparisonBlock,
@@ -29,6 +30,9 @@ from agent_memory_lab.models.experiment import (
     ExperimentPlan,
     ExperimentSchedule,
     ExperimentVariant,
+    FormalExecutionDispatchPolicy,
+    FormalExecutionLane,
+    FormalExecutionLaneProtocol,
     FormalHookDispatchDeclaration,
     FormalRuntimeDeclaration,
     FormalToolMediatorDeclaration,
@@ -45,7 +49,6 @@ from agent_memory_lab.models.experiment import (
     VariantRole,
     VariantRuntimeDeclaration,
 )
-from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.hook_dispatch import (
     HookCadenceEffectEvidence,
@@ -61,6 +64,9 @@ from agent_memory_lab.models.policies import (
     ResolvedPolicies,
 )
 from agent_memory_lab.scheduler.balanced import build_experiment_schedule
+from agent_memory_lab.scheduler.formal_lanes import (
+    build_formal_execution_lane_protocol,
+)
 
 
 class ExperimentManifestWireError(ValueError):
@@ -94,9 +100,10 @@ def build_experiment_manifest(
     )
     return ExperimentManifest(
         schema_version=(
-            4
+            6
+            if runtime_declaration is not None and runtime_declaration.evaluator_catalog is not None
+            else 5
             if runtime_declaration is not None
-            and runtime_declaration.evaluator_catalog is not None
             else 3
         ),
         plan=planned.plan,
@@ -106,6 +113,14 @@ def build_experiment_manifest(
         suite_is_subset=planned.expanded_suite.is_subset,
         estimated_max_duration_seconds=planned.estimated_max_duration_seconds,
         runtime_declaration=runtime_declaration,
+        execution_lane_protocol=(
+            None
+            if runtime_declaration is None
+            else build_formal_execution_lane_protocol(
+                planned.schedule,
+                runtime_declaration,
+            )
+        ),
     )
 
 
@@ -113,10 +128,20 @@ def write_experiment_manifest(
     manifest: ExperimentManifest,
     destination: Path,
 ) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    encoded = encode_experiment_manifest(manifest)
+    with destination.open("xb") as stream:
+        stream.write(encoded)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def encode_experiment_manifest(manifest: ExperimentManifest) -> bytes:
+    """Return the sole canonical byte representation accepted for live authorization."""
+
     if type(manifest) is not ExperimentManifest:
         raise TypeError("manifest must be an ExperimentManifest")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    encoded = (
+    return (
         json.dumps(
             _manifest_json(manifest),
             sort_keys=True,
@@ -124,11 +149,7 @@ def write_experiment_manifest(
             ensure_ascii=False,
         )
         + "\n"
-    )
-    with destination.open("x", encoding="utf-8") as stream:
-        stream.write(encoded)
-        stream.flush()
-        os.fsync(stream.fileno())
+    ).encode("utf-8")
 
 
 def load_experiment_manifest(path: Path) -> ExperimentManifest:
@@ -145,25 +166,26 @@ def decode_experiment_manifest(encoded: bytes) -> ExperimentManifest:
             ),
             "manifest",
         )
+        schema_version = raw.get("schema_version")
+        if schema_version not in (3, 4, 5, 6):
+            raise ExperimentManifestWireError("schema_version must be one of 3, 4, 5, or 6")
+        manifest_fields = {
+            "schema_version",
+            "plan",
+            "policy_resolution",
+            "scenario_content_pins",
+            "suite_is_subset",
+            "schedule",
+            "estimated_max_duration_seconds",
+            "runtime",
+        }
+        if schema_version in (5, 6):
+            manifest_fields.add("execution_lane_protocol")
         _require_exact_fields(
             raw,
-            {
-                "schema_version",
-                "plan",
-                "policy_resolution",
-                "scenario_content_pins",
-                "suite_is_subset",
-                "schedule",
-                "estimated_max_duration_seconds",
-                "runtime",
-            },
+            manifest_fields,
             "manifest",
         )
-        schema_version = raw.get("schema_version")
-        if schema_version not in (3, 4):
-            raise ExperimentManifestWireError(
-                "schema_version must be 3 or catalog-bound 4"
-            )
         plan = _decode_plan(raw.get("plan"))
         policies = _decode_resolved_policies(raw.get("policy_resolution"))
         schedule = _decode_schedule(raw.get("schedule"))
@@ -212,6 +234,11 @@ def decode_experiment_manifest(encoded: bytes) -> ExperimentManifest:
                 raw.get("runtime"),
                 schema_version=schema_version,
             ),
+            execution_lane_protocol=(
+                None
+                if schema_version in (3, 4)
+                else _decode_execution_lane_protocol(raw.get("execution_lane_protocol"))
+            ),
         )
     except ExperimentManifestWireError:
         raise
@@ -231,7 +258,7 @@ def _require_deterministic_schedule(
 
 def _manifest_json(manifest: ExperimentManifest) -> dict[str, Any]:
     plan = manifest.plan
-    return {
+    encoded = {
         "schema_version": manifest.schema_version,
         "plan": {
             "plan_id": plan.plan_id,
@@ -291,6 +318,97 @@ def _manifest_json(manifest: ExperimentManifest) -> dict[str, Any]:
         "estimated_max_duration_seconds": manifest.estimated_max_duration_seconds,
         "runtime": _optional_runtime_json(manifest.runtime_declaration),
     }
+    if manifest.schema_version in (5, 6):
+        encoded["execution_lane_protocol"] = _execution_lane_protocol_json(
+            manifest.execution_lane_protocol
+        )
+    return encoded
+
+
+def _execution_lane_protocol_json(
+    protocol: FormalExecutionLaneProtocol | None,
+) -> dict[str, Any]:
+    if type(protocol) is not FormalExecutionLaneProtocol:
+        raise ValueError("runtime-bound manifests require an execution lane protocol")
+    return {
+        "dispatch_policy": protocol.dispatch_policy.value,
+        "max_concurrent_benchmark_runs": protocol.max_concurrent_benchmark_runs,
+        "max_concurrent_per_lane": protocol.max_concurrent_per_lane,
+        "strict_serial_per_provider": protocol.strict_serial_per_provider,
+        "lanes": [
+            {
+                "lane_id": lane.lane_id,
+                "lane_ordinal": lane.lane_ordinal,
+                "coding_agent_id": lane.coding_agent_id,
+                "provider_id": lane.provider_id,
+                "ordered_run_ids": list(lane.ordered_run_ids),
+            }
+            for lane in protocol.lanes
+        ],
+    }
+
+
+def _decode_execution_lane_protocol(value: Any) -> FormalExecutionLaneProtocol:
+    raw = _exact_mapping(
+        value,
+        "execution lane protocol",
+        {
+            "dispatch_policy",
+            "max_concurrent_benchmark_runs",
+            "max_concurrent_per_lane",
+            "strict_serial_per_provider",
+            "lanes",
+        },
+    )
+    lanes = tuple(
+        FormalExecutionLane(
+            lane_id=_string(lane["lane_id"], "lane_id"),
+            lane_ordinal=_positive_integer(lane["lane_ordinal"], "lane_ordinal"),
+            coding_agent_id=_string(lane["coding_agent_id"], "lane coding_agent_id"),
+            provider_id=_string(lane["provider_id"], "lane provider_id"),
+            ordered_run_ids=tuple(
+                _string(run_id, "lane ordered run_id")
+                for run_id in _list(
+                    lane["ordered_run_ids"],
+                    "lane ordered_run_ids",
+                )
+            ),
+        )
+        for lane in (
+            _exact_mapping(
+                entry,
+                "formal benchmark execution lane",
+                {
+                    "lane_id",
+                    "lane_ordinal",
+                    "coding_agent_id",
+                    "provider_id",
+                    "ordered_run_ids",
+                },
+            )
+            for entry in _list(raw["lanes"], "execution lanes")
+        )
+    )
+    return FormalExecutionLaneProtocol(
+        dispatch_policy=_enum(
+            FormalExecutionDispatchPolicy,
+            raw["dispatch_policy"],
+            "formal benchmark execution dispatch_policy",
+        ),
+        max_concurrent_benchmark_runs=_positive_integer(
+            raw["max_concurrent_benchmark_runs"],
+            "max_concurrent_benchmark_runs",
+        ),
+        max_concurrent_per_lane=_positive_integer(
+            raw["max_concurrent_per_lane"],
+            "max_concurrent_per_lane",
+        ),
+        strict_serial_per_provider=_boolean(
+            raw["strict_serial_per_provider"],
+            "strict_serial_per_provider",
+        ),
+        lanes=lanes,
+    )
 
 
 def _optional_runtime_json(
@@ -514,15 +632,15 @@ def _decode_optional_runtime(
     if value is None:
         return None
     runtime_fields = {
-            "coding_agents",
-            "evaluator",
-            "execution_environment",
-            "hook_dispatches",
-            "mechanisms",
-            "tool_mediators",
-            "variants",
+        "coding_agents",
+        "evaluator",
+        "execution_environment",
+        "hook_dispatches",
+        "mechanisms",
+        "tool_mediators",
+        "variants",
     }
-    if schema_version == 4:
+    if schema_version in (4, 6):
         runtime_fields.add("evaluator_catalog")
     raw = _exact_mapping(
         value,
@@ -533,14 +651,12 @@ def _decode_optional_runtime(
         _decode_coding_agent_runtime(item)
         for item in _list(raw["coding_agents"], "runtime coding_agents")
     )
-    if schema_version == 3:
+    if schema_version in (3, 5):
         evaluator = _decode_evaluator_runtime(raw["evaluator"])
         evaluator_catalog = None
     else:
         if raw["evaluator"] is not None:
-            raise ExperimentManifestWireError(
-                "schema_version 4 runtime evaluator must be null"
-            )
+            raise ExperimentManifestWireError("catalog-bound runtime evaluator must be null")
         evaluator = None
         evaluator_catalog = _decode_evaluator_catalog(raw["evaluator_catalog"])
     mechanisms = tuple(
@@ -1087,9 +1203,7 @@ def _decode_runtime_image(value: Any) -> RuntimeContainerImageDeclaration:
         platform=_string(raw["platform"], "runtime image platform"),
         python_version=_string(raw["python_version"], "python_version"),
         node_version=(
-            None
-            if raw["node_version"] is None
-            else _string(raw["node_version"], "node_version")
+            None if raw["node_version"] is None else _string(raw["node_version"], "node_version")
         ),
         cli_versions=cli_versions,
         dependency_versions=dependency_versions,

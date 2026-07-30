@@ -253,11 +253,17 @@ That digest was exactly authorized and executed once as D92. It stopped safely
 during the twenty-first run's reached position 7 `usage_sealed` close; no audit,
 summary, score, or report was produced. The repaired sidecar source SHA-256 is
 `c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933`.
-The source and contract change makes D90 H2, its runtime lock, and the D91/D92
-manifest historical evidence only. The current runtime-lock gate is open and
-requires fresh READY-reuse H2 evidence. The historical D78 manifest
+The source and contract change made D90 H2, its runtime lock, and the D91/D92
+manifest historical evidence only and opened the replacement gates at that time. D96
+later retained passing current H2 evidence, byte-identical runtime locks, and exact
+manifest `3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`.
+That manifest's later partial execution produced no score, and its authorization is
+consumed. New formal benchmark execution manifests bind provider-isolated Claude/Codex
+FIFO lanes, global `FailedAt` pause, neutral peer close, partial status, and exact
+manifest/status/records/suffix-bound resume; resume always requires fresh exact
+authorization. This hook check does not authorize a provider-backed run. The historical D78 manifest
 `05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`
-was exactly authorized for D79 Step 10, which completed all six scheduled
+was exactly authorized for D79 formal benchmark execution, which completed all six scheduled
 runs with sealed source commitments, `Scored` dispositions, `clean` audits, and no
 infrastructure-invalid, benchmark-invalid, or contaminated outcome. Codex completed
 4/4 positions on all three variants; Claude completed prefix 2 on all three and then
@@ -267,7 +273,7 @@ the Markdown report SHA-256 is
 `4b86f3e4954a9cb30d78a7958a4bfced8735482ac2e60686399c10dd28f4e307`,
 and post-run checks found no `aml-*` container, network, or volume. The historical D75
 digest `cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
-was authorized and Step 10 safely stopped after the second scheduled
+was authorized and formal benchmark execution safely stopped after the second scheduled
 run reached a task-position-4 `RunAbort`: its close prefix completed through
 `before_usage_seal_completed`, but `usage_sealed` failed closed. The first run's
 sealed journal SHA-256 is

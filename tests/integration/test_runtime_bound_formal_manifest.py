@@ -47,14 +47,20 @@ from agent_memory_lab.implementations.authentication.project_oauth_source_runtim
 )
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
 from agent_memory_lab.models.agent_setup import ResolvedToolArtifact
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.experiment import (
     EvaluatorCatalogRouteRuntimeDeclaration,
     EvaluatorCatalogRuntimeDeclaration,
     ExecutionEnvironmentRuntimeDeclaration,
     ExecutionNetworkMode,
+    ExperimentManifest,
+    FormalExecutionDispatchPolicy,
     ModelRequestParameter,
 )
-from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
+from agent_memory_lab.scheduler.balanced import build_experiment_schedule
+from agent_memory_lab.scheduler.formal_lanes import (
+    build_formal_execution_lane_protocol,
+)
 from tests.integration.test_formal_experiment_admission import (
     AdmissionAgent,
     DeclaredSetupMechanism,
@@ -200,6 +206,26 @@ def _runtime_bindings(
     )
 
 
+def _write_legacy_runtime_manifest(
+    manifest: ExperimentManifest,
+    destination: Path,
+    *,
+    schema_version: int,
+) -> Path:
+    if schema_version not in (3, 4):
+        raise ValueError("legacy runtime schema_version must be 3 or 4")
+    current_path = destination.with_name(f"{destination.stem}-current.json")
+    write_experiment_manifest(manifest, current_path)
+    wire = json.loads(current_path.read_text(encoding="utf-8"))
+    wire["schema_version"] = schema_version
+    wire.pop("execution_lane_protocol")
+    destination.write_text(
+        json.dumps(wire, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return destination
+
+
 def test_runtime_bound_manifest_binds_project_oauth_source_profile(
     tmp_path: Path,
 ) -> None:
@@ -254,7 +280,22 @@ def test_runtime_bound_manifest_round_trips_every_authorized_runtime_pin(
 
     assert load_experiment_manifest(destination) == manifest
     wire = json.loads(destination.read_text(encoding="utf-8"))
-    assert wire["schema_version"] == 3
+    assert wire["schema_version"] == 5
+    assert wire["execution_lane_protocol"] == {
+        "dispatch_policy": "provider_lanes_fifo",
+        "max_concurrent_benchmark_runs": 1,
+        "max_concurrent_per_lane": 1,
+        "strict_serial_per_provider": True,
+        "lanes": [
+            {
+                "lane_id": "lane:openai:admission-agent",
+                "lane_ordinal": 1,
+                "coding_agent_id": "admission-agent",
+                "provider_id": "openai",
+                "ordered_run_ids": [manifest.schedule.runs[0].run_id],
+            }
+        ],
+    }
     assert wire["runtime"]["coding_agents"] == [
         {
             "coding_agent_id": "admission-agent",
@@ -360,7 +401,112 @@ def test_runtime_bound_manifest_round_trips_every_authorized_runtime_pin(
     assert wire["runtime"]["tool_mediators"] == []
 
 
-def test_schema_v4_runtime_manifest_round_trips_an_exact_evaluator_catalog(
+def test_legacy_schema_v3_runtime_manifest_remains_decodable_but_has_no_lane_authority(
+    tmp_path: Path,
+) -> None:
+    planned, bindings = _runtime_bindings(
+        tmp_path,
+        model_id="gpt-5.3-codex",
+        agent_content_digest_character="c",
+    )
+    current = build_experiment_manifest(
+        planned,
+        runtime_declaration=build_formal_runtime_declaration(planned, bindings),
+    )
+    legacy_path = _write_legacy_runtime_manifest(
+        current,
+        tmp_path / "legacy-runtime-v3.json",
+        schema_version=3,
+    )
+
+    legacy = load_experiment_manifest(legacy_path)
+
+    assert legacy.schema_version == 3
+    assert legacy.runtime_declaration == current.runtime_declaration
+    assert legacy.schedule == current.schedule
+    assert legacy.execution_lane_protocol is None
+
+
+def test_formal_execution_lane_protocol_is_provider_bound_and_preserves_schedule_order(
+    tmp_path: Path,
+) -> None:
+    planned, bindings = _runtime_bindings(
+        tmp_path,
+        model_id="gpt-5.3-codex",
+        agent_content_digest_character="c",
+    )
+    plan = replace(
+        planned.plan,
+        coding_agent_ids=("claude-code", "codex"),
+        repetitions=2,
+    )
+    schedule = build_experiment_schedule(plan)
+    runtime = build_formal_runtime_declaration(planned, bindings)
+    source_agent = runtime.coding_agents[0]
+    runtime = replace(
+        runtime,
+        coding_agents=(
+            replace(
+                source_agent,
+                coding_agent_id="claude-code",
+                provider_id="anthropic",
+            ),
+            replace(
+                source_agent,
+                coding_agent_id="codex",
+                provider_id="openai",
+            ),
+        ),
+        hook_dispatches=(),
+        tool_mediators=(),
+    )
+
+    protocol = build_formal_execution_lane_protocol(schedule, runtime)
+
+    assert protocol.dispatch_policy is FormalExecutionDispatchPolicy.PROVIDER_LANES_FIFO
+    assert protocol.max_concurrent_benchmark_runs == 2
+    assert protocol.max_concurrent_per_lane == 1
+    assert protocol.strict_serial_per_provider is True
+    assert tuple(lane.lane_ordinal for lane in protocol.lanes) == (1, 2)
+    assert tuple(
+        (lane.lane_id, lane.coding_agent_id, lane.provider_id) for lane in protocol.lanes
+    ) == (
+        ("lane:anthropic:claude-code", "claude-code", "anthropic"),
+        ("lane:openai:codex", "codex", "openai"),
+    )
+    for lane in protocol.lanes:
+        assert lane.ordered_run_ids == tuple(
+            run.run_id for run in schedule.runs if run.coding_agent_id == lane.coding_agent_id
+        )
+
+
+def test_formal_execution_lane_protocol_rejects_two_agents_sharing_one_provider(
+    tmp_path: Path,
+) -> None:
+    planned, bindings = _runtime_bindings(
+        tmp_path,
+        model_id="gpt-5.3-codex",
+        agent_content_digest_character="c",
+    )
+    plan = replace(planned.plan, coding_agent_ids=("claude-code", "codex"))
+    schedule = build_experiment_schedule(plan)
+    runtime = build_formal_runtime_declaration(planned, bindings)
+    source_agent = runtime.coding_agents[0]
+    runtime = replace(
+        runtime,
+        coding_agents=(
+            replace(source_agent, coding_agent_id="claude-code"),
+            replace(source_agent, coding_agent_id="codex"),
+        ),
+        hook_dispatches=(),
+        tool_mediators=(),
+    )
+
+    with pytest.raises(ValueError, match="provider identities must be unique"):
+        build_formal_execution_lane_protocol(schedule, runtime)
+
+
+def test_schema_v6_and_legacy_v4_runtime_manifests_decode_the_exact_evaluator_catalog(
     tmp_path: Path,
 ) -> None:
     planned, bindings = _runtime_bindings(
@@ -394,14 +540,14 @@ def test_schema_v4_runtime_manifest_round_trips_an_exact_evaluator_catalog(
         ),
     )
     manifest = build_experiment_manifest(planned, runtime_declaration=catalog_runtime)
-    destination = tmp_path / "runtime-bound-manifest-v4.json"
+    destination = tmp_path / "runtime-bound-manifest-v6.json"
 
     write_experiment_manifest(manifest, destination)
 
-    assert manifest.schema_version == 4
+    assert manifest.schema_version == 6
     assert load_experiment_manifest(destination) == manifest
     wire = json.loads(destination.read_text(encoding="utf-8"))
-    assert wire["schema_version"] == 4
+    assert wire["schema_version"] == 6
     assert wire["runtime"]["evaluator"] is None
     assert wire["runtime"]["evaluator_catalog"] == {
         "catalog_id": "long-v1-evaluators-20260725",
@@ -418,6 +564,16 @@ def test_schema_v4_runtime_manifest_round_trips_an_exact_evaluator_catalog(
             }
         ],
     }
+    legacy_path = _write_legacy_runtime_manifest(
+        manifest,
+        tmp_path / "legacy-runtime-v4.json",
+        schema_version=4,
+    )
+    legacy = load_experiment_manifest(legacy_path)
+    assert legacy.schema_version == 4
+    assert legacy.runtime_declaration == manifest.runtime_declaration
+    assert legacy.schedule == manifest.schedule
+    assert legacy.execution_lane_protocol is None
 
 
 @pytest.mark.parametrize(
@@ -465,7 +621,24 @@ def test_schema_v4_runtime_manifest_round_trips_an_exact_evaluator_catalog(
             ][0].update({"content_sha256": "d" * 64, "unexpected": True}),
             "attempt_gateway_policy_contracts entry fields",
         ),
-        (lambda wire: wire.update({"schema_version": 2}), "schema_version must be 3"),
+        (lambda wire: wire.update({"schema_version": 2}), "schema_version must be one of"),
+        (lambda wire: wire.pop("execution_lane_protocol"), "manifest fields"),
+        (
+            lambda wire: wire["execution_lane_protocol"].update({"max_concurrent_per_lane": 2}),
+            "max_concurrent_per_lane",
+        ),
+        (
+            lambda wire: wire["execution_lane_protocol"]["lanes"][0].update(
+                {"provider_id": "anthropic"}
+            ),
+            "provider identity",
+        ),
+        (
+            lambda wire: wire["execution_lane_protocol"]["lanes"][0].update(
+                {"ordered_run_ids": ["run:unexpected"]}
+            ),
+            "ordered run ids",
+        ),
     ),
 )
 def test_runtime_manifest_wire_rejects_missing_unknown_and_old_schema(
@@ -511,8 +684,8 @@ def test_runtime_manifest_wire_rejects_duplicate_json_fields(tmp_path: Path) -> 
     encoded = path.read_text(encoding="utf-8")
     path.write_text(
         encoded.replace(
-            '"schema_version": 3,',
-            '"schema_version": 3, "schema_version": 3,',
+            '"schema_version": 5,',
+            '"schema_version": 5, "schema_version": 5,',
             1,
         ),
         encoding="utf-8",
@@ -983,9 +1156,70 @@ def test_plan_can_write_a_runtime_bound_manifest_without_starting_a_run(
 
     assert result == 0
     assert stderr.getvalue() == ""
-    assert load_experiment_manifest(manifest_path).runtime_declaration is not None
+    manifest = load_experiment_manifest(manifest_path)
+    assert manifest.runtime_declaration is not None
     assert "Formal runtime binding: bound" in stdout.getvalue()
+    assert "Formal benchmark execution dispatch: provider_lanes_fifo" in stdout.getvalue()
+    assert "Maximum concurrent BenchmarkRuns: 1" in stdout.getvalue()
+    assert "Maximum concurrent BenchmarkRuns per lane: 1" in stdout.getvalue()
+    assert "Strict serial per provider: yes" in stdout.getvalue()
+    assert "Formal benchmark execution lanes:" in stdout.getvalue()
+    assert (
+        "  1. lane:openai:admission-agent provider=openai agent=admission-agent"
+        in stdout.getvalue()
+    )
+    assert f"     FIFO: {manifest.schedule.runs[0].run_id}" in stdout.getvalue()
     assert "PLAN ONLY: no BenchmarkRun was started" in stdout.getvalue()
+    assert not artifact_root.exists()
+
+
+def test_legacy_runtime_manifest_cannot_authorize_a_new_formal_benchmark_execution(
+    tmp_path: Path,
+) -> None:
+    planned, bindings = _runtime_bindings(
+        tmp_path,
+        model_id="gpt-5.3-codex",
+        agent_content_digest_character="c",
+    )
+    current = build_experiment_manifest(
+        planned,
+        runtime_declaration=build_formal_runtime_declaration(planned, bindings),
+    )
+    legacy_path = _write_legacy_runtime_manifest(
+        current,
+        tmp_path / "legacy-runtime-v3.json",
+        schema_version=3,
+    )
+    artifact_root = tmp_path / "legacy-formal-artifacts"
+    runtime_loads: list[str] = []
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+
+    result = main(
+        [
+            "run",
+            "--plan",
+            str(tmp_path / "plan.yaml"),
+            "--suite",
+            str(tmp_path / "suite.yaml"),
+            "--scenario-store",
+            str(tmp_path / "scenarios"),
+            "--experiment-manifest",
+            str(legacy_path),
+            "--artifact-root",
+            str(artifact_root),
+            "--authorize-exact-manifest-sha256",
+            hashlib.sha256(legacy_path.read_bytes()).hexdigest(),
+        ],
+        stdout=stdout,
+        stderr=stderr,
+        formal_runtime_loader=lambda value: runtime_loads.append(value.plan.plan_id),
+    )
+
+    assert result == 2
+    assert stdout.getvalue() == ""
+    assert "manifest does not exactly match the frozen plan" in stderr.getvalue()
+    assert runtime_loads == []
     assert not artifact_root.exists()
 
 

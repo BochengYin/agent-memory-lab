@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import multiprocessing
 import subprocess
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -27,8 +28,8 @@ from agent_memory_lab.authentication.official_oauth import (
 from agent_memory_lab.cli.build_application import (
     ExecutionAgentImageBinding,
     ExecutionEnvironmentConstructionSpec,
-    ExecutionEvaluatorCatalogBinding,
     ExecutionEvaluatorBinding,
+    ExecutionEvaluatorCatalogBinding,
 )
 from agent_memory_lab.cli.production_runtime import (
     build_production_official_oauth_materialization_contract,
@@ -63,7 +64,10 @@ from agent_memory_lab.implementations.execution.production_docker import (
     ProductionDockerExecutionEnvironment,
     ProductionDockerExecutionEnvironmentRuntime,
 )
-from agent_memory_lab.interfaces.execution_environment import CodingTaskEnvironmentOpenError
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentPhasePauseRequested,
+    CodingTaskEnvironmentOpenError,
+)
 from agent_memory_lab.model_gateway import (
     FixedWindowRatePolicy,
     GatewayDeploymentCleanupEvidence,
@@ -83,7 +87,9 @@ from agent_memory_lab.models.agent_setup import (
     HookHandlerExecutionPolicy,
     ResolvedAgentHook,
 )
+from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
 from agent_memory_lab.models.execution import (
+    AgentPhaseExitReason,
     AgentProcessOutputEvidence,
     AgentProcessStreamCaptureEvidence,
     AttemptGrantState,
@@ -99,7 +105,7 @@ from agent_memory_lab.models.experiment import (
     RuntimeContractPin,
     ScheduledBenchmarkRun,
 )
-from agent_memory_lab.models.evaluator_catalog import EvaluatorResourceProfile
+from agent_memory_lab.models.experiment_execution import PausableOpenAgentPhaseRequest
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.hook_dispatch import (
     HookCadenceEffectEvidence,
@@ -1085,9 +1091,11 @@ def test_declared_gateway_partial_open_proven_cleanup_retains_the_bounded_interv
 
 
 @pytest.mark.parametrize("provider", (AgentProvider.CODEX, AgentProvider.CLAUDE_CODE))
+@pytest.mark.parametrize("pause_requested", (False, True))
 def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
     tmp_path: Path,
     provider: AgentProvider,
+    pause_requested: bool,
 ) -> None:
     from tests.unit.test_production_gateway_runtime import FakeGatewayControlRunner
 
@@ -1371,25 +1379,52 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
         assert "ANTHROPIC_BASE_URL=http://model:8080" not in agent_create
         assert "CODEX_HOME=/credential-store/.codex" in agent_create
     policies = _resolved_policies()
-    with task.agent_phase(
-        OpenAgentPhaseRequest(
-            attempt_id="attempt-1",
-            attempt_policy=policies.attempt_policy,
-            phase_deadline_policy=policies.phase_deadline_policy,
-        )
-    ) as lease:
-        if provider is AgentProvider.CODEX:
-            with pytest.raises(
-                production_docker.DockerExecutionError,
-                match="declared gateway profile",
-            ):
+    pause_signal = multiprocessing.get_context("fork").Event()
+    phase_request = PausableOpenAgentPhaseRequest(
+        attempt_id="attempt-1",
+        attempt_policy=policies.attempt_policy,
+        phase_deadline_policy=policies.phase_deadline_policy,
+        pause_signal=pause_signal,
+    )
+    if pause_requested:
+        pause_signal.set()
+        with pytest.raises(AgentPhasePauseRequested) as raised:
+            with task.agent_phase(phase_request):
+                pytest.fail("an already-requested pause must close before yielding")
+        phase_evidence = raised.value.evidence
+    else:
+        with task.agent_phase(phase_request) as lease:
+            if provider is AgentProvider.CODEX:
+                with pytest.raises(
+                    production_docker.DockerExecutionError,
+                    match="declared gateway profile",
+                ):
+                    lease.execute_agent_process(
+                        AgentProcessRequest(
+                            arguments=(
+                                "/usr/local/bin/codex",
+                                "--config",
+                                'model_provider="other"',
+                                "exec",
+                                "--model",
+                                "gpt-5.6-sol",
+                                "--",
+                                "prompt",
+                            ),
+                        )
+                    )
                 lease.execute_agent_process(
                     AgentProcessRequest(
                         arguments=(
                             "/usr/local/bin/codex",
-                            "--config",
-                            'model_provider="other"',
+                            "--ask-for-approval",
+                            "never",
+                            "--sandbox",
+                            "workspace-write",
                             "exec",
+                            "--json",
+                            "--ignore-user-config",
+                            "--skip-git-repo-check",
                             "--model",
                             "gpt-5.6-sol",
                             "--",
@@ -1397,27 +1432,10 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
                         ),
                     )
                 )
-            lease.execute_agent_process(
-                AgentProcessRequest(
-                    arguments=(
-                        "/usr/local/bin/codex",
-                        "--ask-for-approval",
-                        "never",
-                        "--sandbox",
-                        "workspace-write",
-                        "exec",
-                        "--json",
-                        "--ignore-user-config",
-                        "--skip-git-repo-check",
-                        "--model",
-                        "gpt-5.6-sol",
-                        "--",
-                        "prompt",
-                    ),
-                )
-            )
+        phase_evidence = lease.evidence
     if provider is AgentProvider.CODEX:
-        assert len(agent_process_calls) == 1
+        assert len(agent_process_calls) == (0 if pause_requested else 1)
+    if provider is AgentProvider.CODEX and not pause_requested:
         codex_exec = agent_process_calls[0]
         codex_index = codex_exec.index("/usr/local/bin/codex")
         assert codex_exec[codex_index + 1 : codex_index + 21] == (
@@ -1444,15 +1462,16 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
         )
         assert all("chatgpt_base_url" not in argument for argument in codex_exec)
     assert len(rotation_registrar.records) == 1
-    assert lease.evidence.credential_rotation_registration == (rotation_registrar.records[0])
-    assert lease.evidence.credential_rotation_registration.coding_task_id == "task-1"
-    assert (
-        lease.evidence.credential_rotation_registration.secret_registration.generation_id
-        == "attempt-1:oauth-rotation"
+    rotation = phase_evidence.credential_rotation_registration
+    assert rotation == rotation_registrar.records[0]
+    assert rotation.coding_task_id == "task-1"
+    assert rotation.secret_registration.generation_id == "attempt-1:oauth-rotation"
+    assert phase_evidence.exit_reason is (
+        AgentPhaseExitReason.EXCEPTION if pause_requested else AgentPhaseExitReason.NORMAL
     )
     assert task._credential_materialization is not None
     assert (
-        lease.evidence.credential_rotation_registration.secret_registration.registration_context_sha256
+        rotation.secret_registration.registration_context_sha256
         == credential_registration_context_sha256(task._credential_materialization.plan)
     )
     assert task.close().close_evidence.environment_closed is True

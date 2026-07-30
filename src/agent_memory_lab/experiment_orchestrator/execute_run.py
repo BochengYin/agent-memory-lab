@@ -18,6 +18,7 @@ from agent_memory_lab.execution.environment_cleanup import (
     execute_environment_cleanup_commands,
 )
 from agent_memory_lab.experiment_orchestrator.execute_diagnostic_run import (
+    DiagnosticRunPaused,
     DiagnosticRunRequest,
     RawDiagnosticRunResult,
     execute_raw_diagnostic_run,
@@ -39,9 +40,11 @@ from agent_memory_lab.models.execution import (
     CodingTaskHookAuthorization,
 )
 from agent_memory_lab.models.experiment import ScheduledBenchmarkRun
+from agent_memory_lab.models.experiment_execution import PauseSignal
 from agent_memory_lab.models.outcomes import (
     BenchmarkRunDisposition,
     BenchmarkRunIncident,
+    FailedAt,
     IncidentActor,
     IncidentKind,
     RunAbort,
@@ -49,6 +52,7 @@ from agent_memory_lab.models.outcomes import (
     RunPhase,
 )
 from agent_memory_lab.models.run_records import (
+    BenchmarkRunPauseEvidence,
     EmergencyEnvironmentCleanupAttemptEvidence,
     EmergencyEnvironmentCleanupEvidence,
     EnvironmentCloseEvidence,
@@ -137,6 +141,28 @@ class RawFormalRunExecution:
     recorder: RunRecorder
     raw_execution: RawDiagnosticRunResult | None
     emergency_cleanup: EmergencyEnvironmentCleanupEvidence | None
+    pause_evidence: BenchmarkRunPauseEvidence | None = None
+
+
+class FormalRunPaused(FormalRunExecutionError):
+    """A cooperative pause sealed neutral evidence without reducing a run outcome."""
+
+    def __init__(
+        self,
+        *,
+        run: RawFormalRunExecution,
+        isolation_proven: bool,
+    ) -> None:
+        if type(run) is not RawFormalRunExecution or run.raw_execution is not None:
+            raise TypeError("FormalRunPaused requires a raw-outcome-less formal run")
+        if type(run.pause_evidence) is not BenchmarkRunPauseEvidence:
+            raise TypeError("FormalRunPaused requires durable pause evidence")
+        if type(isolation_proven) is not bool:
+            raise TypeError("isolation_proven must be a bool")
+        self.run = run
+        self.evidence = run.pause_evidence
+        self.isolation_proven = isolation_proven
+        super().__init__("formal BenchmarkRun paused at a safe lifecycle seam")
 
 
 class FormalRunAborted(FormalRunExecutionError):
@@ -246,6 +272,7 @@ def execute_run(
     execution_environment_factory: FormalRunEnvironmentFactory,
     recorder_clock: Callable[[], datetime] | None = None,
     monotonic_clock: Callable[[], float] = time.monotonic,
+    pause_signal: PauseSignal | None = None,
 ) -> RawFormalRunExecution:
     """Execute one schedule member through raw seal or an excluded pre-position abort."""
 
@@ -360,25 +387,33 @@ def execute_run(
                 verified_tool_artifacts=runtime.verified_tool_artifacts,
                 formal_tool_authorizations=formal_tool_authorizations,
                 formal_hook_authorizations=formal_hook_authorizations,
+                pause_signal=pause_signal,
             )
         )
+        if type(raw_execution.raw_benchmark_run_outcome) is FailedAt and pause_signal is not None:
+            publish_pause = getattr(pause_signal, "set", None)
+            if not callable(publish_pause):
+                raise TypeError("FailedAt pause_signal must expose callable set()")
+            # Publish before run-level isolation validation returns to the lane
+            # worker, closing the parent-dispatch window at this composition seam.
+            publish_pause()
     except BaseException as error:
         failure = error
     finally:
         registered_cleanup_ids = cleanup_registry.registered_cleanup_ids
         environment_isolation_proven = (
-            failure is None
-            and raw_execution is not None
-            and _environment_isolation_is_proven(recorder)
-        )
+            (failure is None and raw_execution is not None)
+            or (isinstance(failure, DiagnosticRunPaused) and failure.evidence.isolation_proven)
+        ) and _environment_isolation_is_proven(recorder)
         if environment_isolation_proven:
             cleanup_registry.dismiss()
         else:
             cleanup_result = cleanup_registry.close()
 
-    can_seal_unreached_abort = failure is not None and _requires_unreached_infrastructure_abort(
-        recorder,
-        failure,
+    can_seal_unreached_abort = (
+        failure is not None
+        and not isinstance(failure, DiagnosticRunPaused)
+        and _requires_unreached_infrastructure_abort(recorder, failure)
     )
     cleanup_evidence: EmergencyEnvironmentCleanupEvidence | None = None
     if cleanup_result is not None:
@@ -397,6 +432,26 @@ def execute_run(
             recorder.record_emergency_environment_cleanup(cleanup_evidence)
 
     if failure is not None:
+        if isinstance(failure, DiagnosticRunPaused):
+            paused_run = RawFormalRunExecution(
+                scheduled_run=scheduled_run,
+                scenario=scenario,
+                runtime=runtime,
+                mechanism_id=variant.mechanism_id,
+                run_root=run_root,
+                recorder=recorder,
+                raw_execution=None,
+                emergency_cleanup=cleanup_evidence,
+                pause_evidence=failure.evidence,
+            )
+            isolation_proven = failure.evidence.isolation_proven and (
+                environment_isolation_proven
+                or (cleanup_evidence is not None and cleanup_evidence.resource_cleanup_safe)
+            )
+            raise FormalRunPaused(
+                run=paused_run,
+                isolation_proven=isolation_proven,
+            ) from None
         if can_seal_unreached_abort:
             _record_unreached_infrastructure_abort(
                 recorder=recorder,

@@ -97,6 +97,180 @@ class PositionSealed:
             raise ValueError("task_position must be a positive integer")
 
 
+class BenchmarkRunPauseSeam(str, Enum):
+    """Lifecycle boundary at which one non-terminal run observed a global pause."""
+
+    BEFORE_CODING_TASK = "before_coding_task"
+    BEFORE_ATTEMPT = "before_attempt"
+    AGENT_PHASE_CLOSE = "agent_phase_close"
+    AFTER_AGENT_PHASE = "after_agent_phase"
+    AFTER_ATTEMPT = "after_attempt"
+
+
+@dataclass(frozen=True)
+class BenchmarkRunPauseRequest:
+    """Durable neutral observation written before partial-run cleanup begins."""
+
+    benchmark_run_id: str
+    seam: BenchmarkRunPauseSeam
+    target_task_position: int
+    completed_task_positions: tuple[int, ...]
+    attempt_number: int | None = None
+    agent_phase_evidence: AgentPhaseEvidence | None = None
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("benchmark_run_id", self.benchmark_run_id)
+        if type(self.seam) is not BenchmarkRunPauseSeam:
+            raise ValueError("seam must be a BenchmarkRunPauseSeam")
+        if (
+            isinstance(self.target_task_position, bool)
+            or not isinstance(self.target_task_position, int)
+            or self.target_task_position <= 0
+        ):
+            raise ValueError("target_task_position must be a positive integer")
+        if self.completed_task_positions != tuple(range(1, self.target_task_position)):
+            raise ValueError(
+                "completed_task_positions must be the exact prefix before the pause target"
+            )
+        if self.attempt_number is not None and (
+            isinstance(self.attempt_number, bool)
+            or not isinstance(self.attempt_number, int)
+            or self.attempt_number <= 0
+        ):
+            raise ValueError("attempt_number must be a positive integer or None")
+        before_task = self.seam is BenchmarkRunPauseSeam.BEFORE_CODING_TASK
+        before_attempt = self.seam is BenchmarkRunPauseSeam.BEFORE_ATTEMPT
+        after_attempt = self.seam is BenchmarkRunPauseSeam.AFTER_ATTEMPT
+        agent_boundary = self.seam in {
+            BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE,
+            BenchmarkRunPauseSeam.AFTER_AGENT_PHASE,
+        }
+        if before_task and (
+            self.attempt_number is not None or self.agent_phase_evidence is not None
+        ):
+            raise ValueError("before-CodingTask pause cannot retain Attempt evidence")
+        if (before_attempt or after_attempt) and (
+            self.attempt_number is None or self.agent_phase_evidence is not None
+        ):
+            raise ValueError("Attempt-boundary pause requires only an Attempt number")
+        if agent_boundary and self.attempt_number is None:
+            raise ValueError("Agent-boundary pause requires an Attempt number")
+        if (
+            self.seam is BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE
+            and self.agent_phase_evidence is not None
+            and self.agent_phase_evidence.exit_reason is not AgentPhaseExitReason.EXCEPTION
+        ):
+            raise ValueError(
+                "sealed active Agent pause evidence requires the frozen EXCEPTION "
+                "process-stop reason"
+            )
+        if self.seam is BenchmarkRunPauseSeam.AFTER_AGENT_PHASE and (
+            self.agent_phase_evidence is None
+        ):
+            raise ValueError("post-Agent pause must retain the already selected exit reason")
+        if agent_boundary and self.agent_phase_evidence is not None:
+            expected_suffix = f":attempt-{self.attempt_number}"
+            if not self.agent_phase_evidence.attempt_id.endswith(expected_suffix):
+                raise ValueError("Agent pause evidence does not match attempt_number")
+
+
+@dataclass(frozen=True)
+class BenchmarkRunPauseEvidence:
+    """Neutral partial-run seal; it is neither a run outcome nor a disposition."""
+
+    request: BenchmarkRunPauseRequest
+    candidate_evidence: AttemptCandidateEvidence | None
+    memory_cleanup_phase_evidence_id: str | None
+    environment_close_phase_evidence_id: str | None
+    memory_cleanup_complete: bool
+    environment_closed: bool
+    credential_state_destroyed: bool
+    evidence_integrity: bool
+    isolation_proven: bool
+
+    def __post_init__(self) -> None:
+        if type(self.request) is not BenchmarkRunPauseRequest:
+            raise ValueError("request must be a BenchmarkRunPauseRequest")
+        if (
+            self.candidate_evidence is not None
+            and type(self.candidate_evidence) is not AttemptCandidateEvidence
+        ):
+            raise ValueError("candidate_evidence must be AttemptCandidateEvidence or None")
+        for name in (
+            "memory_cleanup_complete",
+            "environment_closed",
+            "credential_state_destroyed",
+            "evidence_integrity",
+            "isolation_proven",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a bool")
+        before_task = self.seam is BenchmarkRunPauseSeam.BEFORE_CODING_TASK
+        agent_boundary = self.seam in {
+            BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE,
+            BenchmarkRunPauseSeam.AFTER_AGENT_PHASE,
+        }
+        if not agent_boundary and self.candidate_evidence is not None:
+            raise ValueError("only an Agent-boundary pause can retain candidate evidence")
+        if self.candidate_evidence is not None and (
+            self.candidate_evidence.task_position != self.target_task_position
+            or self.candidate_evidence.attempt_number != self.attempt_number
+            or self.request.agent_phase_evidence is None
+            or self.candidate_evidence.attempt_id != self.request.agent_phase_evidence.attempt_id
+        ):
+            raise ValueError("pause candidate evidence identity does not match its Attempt")
+        if agent_boundary and self.candidate_evidence is None and self.evidence_integrity:
+            raise ValueError("trustworthy Agent-boundary pause requires partial candidate evidence")
+        if before_task:
+            if (
+                self.memory_cleanup_phase_evidence_id is not None
+                or self.environment_close_phase_evidence_id is not None
+            ):
+                raise ValueError("before-CodingTask pause cannot reference task cleanup")
+            expected_isolation = (
+                self.memory_cleanup_complete
+                and self.environment_closed
+                and self.credential_state_destroyed
+                and self.evidence_integrity
+            )
+        else:
+            if (
+                not isinstance(self.memory_cleanup_phase_evidence_id, str)
+                or not self.memory_cleanup_phase_evidence_id
+                or not isinstance(self.environment_close_phase_evidence_id, str)
+                or not self.environment_close_phase_evidence_id
+            ):
+                raise ValueError("reached pause requires cleanup and environment-close evidence")
+            expected_isolation = (
+                self.memory_cleanup_complete
+                and self.environment_closed
+                and self.credential_state_destroyed
+                and self.evidence_integrity
+            )
+        if self.isolation_proven is not expected_isolation:
+            raise ValueError("isolation_proven must equal the exact lifecycle evidence")
+
+    @property
+    def benchmark_run_id(self) -> str:
+        return self.request.benchmark_run_id
+
+    @property
+    def seam(self) -> BenchmarkRunPauseSeam:
+        return self.request.seam
+
+    @property
+    def target_task_position(self) -> int:
+        return self.request.target_task_position
+
+    @property
+    def completed_task_positions(self) -> tuple[int, ...]:
+        return self.request.completed_task_positions
+
+    @property
+    def attempt_number(self) -> int | None:
+        return self.request.attempt_number
+
+
 class EnvironmentResourceDisposition(str, Enum):
     NOT_CREATED = "not_created"
     DESTROYED = "destroyed"
@@ -511,6 +685,8 @@ RunRecordPayload: TypeAlias = (
     PolicyResolutionRecord
     | PositionReached
     | PositionSealed
+    | BenchmarkRunPauseRequest
+    | BenchmarkRunPauseEvidence
     | AgentPhaseClosePartialRecord
     | CodingTaskResult
     | RunAbort

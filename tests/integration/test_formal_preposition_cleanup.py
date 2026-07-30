@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import sys
 import time
@@ -14,10 +15,23 @@ from agent_memory_lab.execution.environment_cleanup import (
 )
 from agent_memory_lab.experiment_orchestrator.execute_run import (
     FormalRunAborted,
+    FormalRunPaused,
     execute_run,
 )
-from agent_memory_lab.models.outcomes import BenchmarkRunIncident, RunAbort
-from agent_memory_lab.models.run_records import PositionReached
+from agent_memory_lab.models.outcomes import (
+    BenchmarkRunDisposition,
+    BenchmarkRunIncident,
+    CompletedBenchmarkRun,
+    FailedAt,
+    FailedBetweenPositions,
+    RunAbort,
+)
+from agent_memory_lab.models.run_records import (
+    BenchmarkRunPauseEvidence,
+    BenchmarkRunPauseRequest,
+    BenchmarkRunPauseSeam,
+    PositionReached,
+)
 from agent_memory_lab.run_records.recorder import RunRecorder
 from tests.integration.test_formal_experiment_execution import _admit, _OrderedUtcClock
 from tests.support.credential_free_trace import CredentialFreeTraceEnvironment
@@ -94,6 +108,52 @@ def test_formal_cleanup_evidence_uses_the_run_injected_monotonic_clock(
     assert evidence.started_monotonic == 20.0
     assert evidence.deadline_monotonic == 80.0
     assert evidence.ended_monotonic == 20.25
+
+
+def test_formal_run_pause_before_first_task_is_neutral_and_runs_emergency_cleanup(
+    tmp_path: Path,
+) -> None:
+    _, admission = _admit(tmp_path)
+    scheduled_run = admission.planned_experiment.schedule.runs[0]
+    pause_signal = multiprocessing.get_context("fork").Event()
+    pause_signal.set()
+
+    with pytest.raises(FormalRunPaused) as raised:
+        execute_run(
+            admission=admission,
+            run_id=scheduled_run.run_id,
+            artifact_root=tmp_path / "paused-before-task",
+            execution_environment_factory=lambda request: CredentialFreeTraceEnvironment(),
+            recorder_clock=_OrderedUtcClock(),
+            pause_signal=pause_signal,
+        )
+
+    paused = raised.value
+    payloads = tuple(envelope.payload for envelope in paused.run.recorder.envelopes)
+    assert paused.run.raw_execution is None
+    assert paused.evidence.seam is BenchmarkRunPauseSeam.BEFORE_CODING_TASK
+    assert paused.evidence.target_task_position == 1
+    assert paused.isolation_proven is True
+    assert paused.run.emergency_cleanup is not None
+    assert paused.run.emergency_cleanup.resource_cleanup_safe is True
+    assert [
+        type(payload)
+        for payload in payloads
+        if isinstance(payload, (BenchmarkRunPauseRequest, BenchmarkRunPauseEvidence))
+    ] == [BenchmarkRunPauseRequest, BenchmarkRunPauseEvidence]
+    assert not any(
+        isinstance(
+            payload,
+            (
+                CompletedBenchmarkRun,
+                FailedAt,
+                FailedBetweenPositions,
+                RunAbort,
+                BenchmarkRunDisposition,
+            ),
+        )
+        for payload in payloads
+    )
 
 
 def test_cleanup_command_rejects_a_cwd_resolved_executable() -> None:

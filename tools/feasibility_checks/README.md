@@ -96,10 +96,10 @@ PYTHONDONTWRITEBYTECODE=1 UV_CACHE_DIR=/tmp/uv-cache uv run python \
 The implementation and free topology contracts are complete. D71 Claude v5 and
 Codex v3 READY reuse envelopes and one complete H2 v12 sanitized live result were
 sealed; the resulting runtime lock and exact formal manifest were then used by the
-authorized Step 10 execution. D72 changed the host gateway-program commitment to
+authorized formal benchmark execution. D72 changed the host gateway-program commitment to
 close a stream-error ambiguity, and D73 made that exact digest part of the H2 v10
 canonical preimage. The READY/H2/runtime-lock gates therefore require fresh no-UI
-evidence before another formal execution. One-time enrollment and no-UI reuse are
+evidence before another formal benchmark execution. One-time enrollment and no-UI reuse are
 documented in `project_oauth_enrollment/README.md`. Claude v4 and Codex v2 are
 historical-only formats rejected by the current runtime lock; the pre-D51
 live-login entrypoints are retired and cannot satisfy a current gate.
@@ -204,7 +204,7 @@ Fresh D78 READY/H2 evidence produced two byte-identical then-current runtime loc
 SHA-256 `6abf5714717e07fec10578580cbff4bf4ebae95eaddb417fffbe78366b441a35`;
 two production-bound manifests were likewise byte-identical with SHA-256
 `05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`,
-which was exactly authorized for D79 Step 10. The canonical command completed all six
+which was exactly authorized for D79 formal benchmark execution. The canonical command completed all six
 scheduled runs with `Scored` dispositions, `clean` audits, sealed source commitments,
 and zero infrastructure-invalid, benchmark-invalid, or contaminated outcomes. Codex
 completed prefix 4 for all three variants; Claude completed prefix 2 for all three and
@@ -230,11 +230,19 @@ or report was produced. The repaired sidecar SHA-256 is
 Its bounded-state Codex observer validates large events without accumulating
 irrelevant fields; fatal UTF-8, component-array path identity, and exact JSON
 whitespace rules fail closed, while Claude keeps its 4 MiB event bound. This source change
-makes the D90 H2 result, runtime lock, and D91/D92 manifest historical evidence;
-the current gate is open pending fresh READY-reuse H2 evidence.
+made the D90 H2 result, runtime lock, and D91/D92 manifest historical evidence and opened
+the replacement gates at that time. D96 later retained passing current H2 evidence,
+byte-identical runtime locks, and byte-identical manifest
+`3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`.
+That manifest was subsequently authorized and partially executed; its authorization is
+consumed and it produced no formal score. New formal benchmark execution manifests bind
+provider-isolated Claude/Codex FIFO lanes (total two, per provider one), global
+`FailedAt` pause behavior, partial status, and exact manifest/status/records/suffix-bound
+resume. These feasibility tools do not authorize OAuth repair/enrollment, H2, resume, or
+a provider-backed BenchmarkRun; there is no current live formal benchmark execution authorization.
 Post-run identity checks found no `aml-*` container, network, or volume. The historical D75 manifest
 `cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
-was authorized; Step 10 sealed the first scheduled Codex run and then
+was authorized; formal benchmark execution sealed the first scheduled Codex run and then
 stopped at the second run's reached task-position-4 `RunAbort`: the Agent close safe
 prefix reached `before_usage_seal_completed`, `usage_sealed` failed closed, emergency
 cleanup was safe, and the remaining four runs did not start. The experiment correctly

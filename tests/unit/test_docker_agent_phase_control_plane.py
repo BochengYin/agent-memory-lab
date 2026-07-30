@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import multiprocessing
 import os
 import signal
 import subprocess
@@ -25,6 +26,7 @@ from agent_memory_lab.implementations.execution.docker import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentPhasePauseRequested,
     AgentProcessDeadlineExceeded,
     AgentProcessOutputLimitExceeded,
     CodingTaskEnvironmentOpenError,
@@ -44,6 +46,7 @@ from agent_memory_lab.models.execution import (
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
+from agent_memory_lab.models.experiment_execution import PausableOpenAgentPhaseRequest
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
@@ -901,6 +904,166 @@ def test_watchdog_closes_phase_when_body_never_uses_transport(tmp_path: Path) ->
         assert evidence.environment_quiescent is True
         assert evidence.active_request_count_at_seal == 0
         assert evidence.close_deadline_monotonic == evidence.close_started_monotonic + 2
+    finally:
+        environment.close()
+
+
+def test_process_safe_pause_signal_revokes_an_active_agent_phase_at_the_close_barrier(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    pause_signal = multiprocessing.get_context("fork").Event()
+
+    try:
+        with (
+            pytest.raises(AgentPhasePauseRequested) as raised,
+            environment.agent_phase(
+                PausableOpenAgentPhaseRequest(
+                    "attempt-1",
+                    AttemptPolicy(1, 5),
+                    deadlines(),
+                    pause_signal=pause_signal,
+                )
+            ) as lease,
+        ):
+            pause_signal.set()
+            assert runner.pause_seen.wait(1.5)
+
+        assert raised.value.evidence == lease.evidence
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert lease.evidence.environment_quiescent is True
+        assert lease.evidence.active_request_count_at_seal == 0
+        operations = tuple(runner._operation(call) for call in runner.calls)
+        assert "stop-agent-processes" in operations
+        assert "pause" in operations
+    finally:
+        environment.close()
+
+
+def test_pause_stops_and_reaps_an_inflight_agent_process_before_sealing(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    runner.block_agent_process = True
+    environment = open_environment(tmp_path, runner)
+    pause_signal = multiprocessing.get_context("fork").Event()
+
+    def request_pause_after_process_starts() -> None:
+        assert runner.agent_process_started.wait(1)
+        pause_signal.set()
+
+    requester = threading.Thread(target=request_pause_after_process_starts)
+    requester.start()
+    try:
+        with (
+            pytest.raises(AgentPhasePauseRequested),
+            environment.agent_phase(
+                PausableOpenAgentPhaseRequest(
+                    "attempt-1",
+                    AttemptPolicy(1, 5),
+                    deadlines(),
+                    pause_signal=pause_signal,
+                )
+            ) as lease,
+        ):
+            lease.execute_agent_process(AgentProcessRequest(("codex", "exec")))
+
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
+        assert lease.evidence.streams_drained is True
+        assert lease.evidence.environment_quiescent is True
+        assert lease.evidence.process_transcript[0].output_evidence is not None
+        assert lease.evidence.process_transcript[0].output_evidence.process_reaped is True
+    finally:
+        requester.join()
+        environment.close()
+
+
+def test_pause_close_barrier_failure_remains_a_pause_not_infrastructure(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    runner = AgentControlPlaneRunner(clock)
+    runner.fail_operation = "pause"
+    environment = open_environment(tmp_path, runner)
+    pause_signal = multiprocessing.get_context("fork").Event()
+    pause_signal.set()
+
+    try:
+        with pytest.raises(AgentPhasePauseRequested) as raised:
+            with environment.agent_phase(
+                PausableOpenAgentPhaseRequest(
+                    "attempt-1",
+                    AttemptPolicy(1, 5),
+                    deadlines(),
+                    pause_signal=pause_signal,
+                )
+            ):
+                pytest.fail("an already-requested pause must close before yielding")
+
+        assert raised.value.evidence is None
+        assert isinstance(raised.value.close_error, DockerExecutionError)
+        assert raised.value.close_error.evidence_integrity is True
+        assert any(call[1:3] == ("rm", "-f") for call in runner.calls)
+    finally:
+        environment.close()
+
+
+def test_duplicate_pause_observation_closes_exactly_once(tmp_path: Path) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner)
+    pause_signal = multiprocessing.get_context("fork").Event()
+
+    try:
+        with (
+            pytest.raises(AgentPhasePauseRequested),
+            environment.agent_phase(
+                PausableOpenAgentPhaseRequest(
+                    "attempt-1",
+                    AttemptPolicy(1, 5),
+                    deadlines(),
+                    pause_signal=pause_signal,
+                )
+            ),
+        ):
+            pause_signal.set()
+        operations = tuple(runner._operation(call) for call in runner.calls)
+        assert operations.count("pause") == 1
+    finally:
+        environment.close()
+
+
+def test_deadline_wins_a_pre_yield_pause_race_without_a_false_pause_seal(
+    tmp_path: Path,
+) -> None:
+    clock_values = iter((0.0, 1.0))
+
+    def clock() -> float:
+        return next(clock_values, 1.0)
+
+    runner = AgentControlPlaneRunner([0.0])
+    pause_signal = multiprocessing.get_context("fork").Event()
+    pause_signal.set()
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=clock,
+        attempt_policy=AttemptPolicy(1, 1),
+    )
+
+    try:
+        with pytest.raises(AgentPhaseDeadlineExceeded):
+            with environment.agent_phase(
+                PausableOpenAgentPhaseRequest(
+                    "attempt-1",
+                    AttemptPolicy(1, 1),
+                    deadlines(),
+                    pause_signal=pause_signal,
+                )
+            ):
+                pytest.fail("deadline/pause race must close before yielding")
+        assert runner.pause_seen.is_set()
     finally:
         environment.close()
 

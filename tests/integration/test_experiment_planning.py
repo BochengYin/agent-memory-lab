@@ -190,6 +190,8 @@ def test_planned_experiment_manifest_round_trips_schedule_and_policy_source(
     assert loaded.suite_is_subset is False
 
     wire = yaml.safe_load(destination.read_text(encoding="utf-8"))
+    assert wire["schema_version"] == 3
+    assert "execution_lane_protocol" not in wire
     assert wire["policy_resolution"]["source"] == "suite_canonical"
     assert wire["schedule"]["runs"][0]["planned_ordinal"] == 1
     assert "formal_execution_authorized" not in wire

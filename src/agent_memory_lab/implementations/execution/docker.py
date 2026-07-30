@@ -40,6 +40,7 @@ from agent_memory_lab.implementations.evaluators.swebench_staging import (
 from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
+    AgentPhasePauseRequested,
     AgentProcessDeadlineExceeded,
     AgentProcessOutputLimitExceeded,
     CodingTaskEnvironment,
@@ -92,6 +93,7 @@ from agent_memory_lab.models.execution import (
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
+from agent_memory_lab.models.experiment_execution import PauseSignal, pause_is_requested
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecyclePhaseEvidence,
@@ -852,23 +854,27 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         repository_source=request.repository_source,
                         scenario_root=scenario_root,
                     ) as invocation_candidate:
-                        observation, detail, removed, failure, evidence = (
-                            self._run_guard_invocation(
-                                candidate=invocation_candidate,
-                                candidate_python_path=request.candidate_python_path,
-                                guard_overlay=overlay,
-                                guard=guard,
-                                evaluator_binding=evaluator_binding,
-                                invocation_id=invocation.invocation_id,
-                                invocation_tracker=invocation_tracker,
-                                invocation_timeout=float(
-                                    request.phase_deadline_policy.evaluation_invocation_timeout_seconds
-                                ),
-                                phase_deadline=phase_tracker.deadline_monotonic,
-                                removal_timeout=float(
-                                    request.phase_deadline_policy.environment_close_timeout_seconds
-                                ),
-                            )
+                        (
+                            observation,
+                            detail,
+                            removed,
+                            failure,
+                            evidence,
+                        ) = self._run_guard_invocation(
+                            candidate=invocation_candidate,
+                            candidate_python_path=request.candidate_python_path,
+                            guard_overlay=overlay,
+                            guard=guard,
+                            evaluator_binding=evaluator_binding,
+                            invocation_id=invocation.invocation_id,
+                            invocation_tracker=invocation_tracker,
+                            invocation_timeout=float(
+                                request.phase_deadline_policy.evaluation_invocation_timeout_seconds
+                            ),
+                            phase_deadline=phase_tracker.deadline_monotonic,
+                            removal_timeout=float(
+                                request.phase_deadline_policy.environment_close_timeout_seconds
+                            ),
                         )
                     observations.append(observation)
                     details.append(detail)
@@ -1041,16 +1047,12 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         relative_mount = guard.evaluator_mount_path.relative_to("/authoritative")
         patch = guard_overlay / Path(*relative_mount.parts)
         if repository_source is None:
-            raise GuardAssetDivergence(
-                "repository-test evaluation has no task repository source"
-            )
+            raise GuardAssetDivergence("repository-test evaluation has no task repository source")
         lexical_bundle = scenario_root / Path(*repository_source.bundle_path.parts)
         bundle = lexical_bundle.resolve()
         if bundle != lexical_bundle or not bundle.is_relative_to(scenario_root):
             raise GuardAssetDivergence("repository baseline bundle escaped its scenario")
-        with tempfile.TemporaryDirectory(
-            prefix="agent-memory-lab-repository-test-"
-        ) as staging_raw:
+        with tempfile.TemporaryDirectory(prefix="agent-memory-lab-repository-test-") as staging_raw:
             try:
                 staged = stage_repository_test_candidate(
                     candidate=candidate,
@@ -1078,13 +1080,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         invocation_timeout: float,
         phase_deadline: float,
         removal_timeout: float,
-    ) -> tuple[
-        TestObservation,
-        PrivateTestDetail,
-        bool,
-        str | None,
-        LifecyclePhaseEvidence,
-    ]:
+    ) -> tuple[TestObservation, PrivateTestDetail, bool, str | None, LifecyclePhaseEvidence,]:
         container_id: str | None = None
         uncertain_container_name: str | None = None
         uncertain_cleanup_deadline: float | None = None
@@ -1816,22 +1812,32 @@ class _AgentPhaseCloseController:
         agent_deadline_monotonic: float,
         close_timeout_seconds: float,
         monotonic_clock: Callable[[], float],
+        pause_signal: PauseSignal | None,
     ) -> None:
         self._environment = environment
         self._transport = transport
         self._agent_deadline_monotonic = agent_deadline_monotonic
         self._close_timeout_seconds = close_timeout_seconds
         self._monotonic_clock = monotonic_clock
+        self._pause_signal = pause_signal
         self._lock = threading.Lock()
         self._close_done = threading.Event()
         self._deadline_expired = threading.Event()
+        self._pause_requested = threading.Event()
         self._close_started = False
+        self._selected_exit_reason: AgentPhaseExitReason | None = None
         self._close_error: BaseException | None = None
         self._watchdog: threading.Timer | None = None
+        self._pause_watchdog: threading.Thread | None = None
+        self._pause_watchdog_stop = threading.Event()
 
     @property
     def deadline_expired(self) -> bool:
         return self._deadline_expired.is_set()
+
+    @property
+    def pause_requested(self) -> bool:
+        return self._pause_requested.is_set()
 
     def start_watchdog(self) -> None:
         remaining = self._agent_deadline_monotonic - self._monotonic_clock()
@@ -1846,27 +1852,49 @@ class _AgentPhaseCloseController:
         except RuntimeError as error:
             self._watchdog = None
             raise DockerExecutionError("Agent deadline watchdog failed to start") from error
+        self._start_pause_watchdog()
 
     def finish(self, body_error: BaseException | None) -> None:
         now = self._monotonic_clock()
-        deadline_reached = self.deadline_expired or now >= self._agent_deadline_monotonic
-        if deadline_reached:
-            self._deadline_expired.set()
-        elif not self.deadline_expired:
+        with self._lock:
+            selected_exit_reason = self._selected_exit_reason
+        if (
+            selected_exit_reason is None
+            and now < self._agent_deadline_monotonic
+            and pause_is_requested(self._pause_signal)
+        ):
+            self._request_pause()
+            with self._lock:
+                selected_exit_reason = self._selected_exit_reason
+        pause_selected = self.pause_requested
+        deadline_selected = self.deadline_expired
+        deadline_due = deadline_selected or (
+            selected_exit_reason is None and now >= self._agent_deadline_monotonic
+        )
+        if selected_exit_reason is None and now < self._agent_deadline_monotonic:
             self._stop_watchdog()
-        if isinstance(body_error, AgentPhaseDeadlineExceeded) and not self.deadline_expired:
-            body_error = DockerExecutionError(
-                "Agent deadline was reported before the resolved deadline"
-            )
+        if isinstance(body_error, AgentPhaseDeadlineExceeded) and not deadline_due:
+            if pause_selected:
+                body_error = None
+            else:
+                body_error = DockerExecutionError(
+                    "Agent deadline was reported before the resolved deadline"
+                )
         control_plane_error = (
             body_error
             if isinstance(body_error, ExecutionEnvironmentError)
             and not isinstance(body_error, AgentPhaseDeadlineExceeded)
             else None
         )
-        if self.deadline_expired:
+        if deadline_due:
             exit_reason = AgentPhaseExitReason.DEADLINE
             agent_ended = max(now, self._agent_deadline_monotonic)
+        elif pause_selected:
+            # The frozen execution evidence vocabulary has no experiment-level
+            # pause outcome.  EXCEPTION records the controlled process stop; the
+            # neutral BenchmarkRunPauseEvidence above this layer disambiguates it.
+            exit_reason = AgentPhaseExitReason.EXCEPTION
+            agent_ended = min(now, self._agent_deadline_monotonic)
         elif body_error is None:
             exit_reason = AgentPhaseExitReason.NORMAL
             agent_ended = now
@@ -1874,8 +1902,21 @@ class _AgentPhaseCloseController:
             exit_reason = AgentPhaseExitReason.EXCEPTION
             agent_ended = now
         self._request_close(exit_reason=exit_reason, agent_ended_monotonic=agent_ended)
+        pause_selected = self.pause_requested
         self._stop_watchdog()
+        self._stop_pause_watchdog()
         if self._close_error is not None:
+            if pause_selected:
+                close_error = self._close_error
+                if not isinstance(close_error, ExecutionEnvironmentError):
+                    close_error = DockerExecutionError(
+                        "Agent pause close barrier failed",
+                        evidence_integrity=False,
+                    )
+                raise AgentPhasePauseRequested(
+                    evidence=None,
+                    close_error=close_error,
+                ) from self._close_error
             if control_plane_error is not None:
                 close_error = self._close_error
                 evidence_integrity = (
@@ -1902,20 +1943,38 @@ class _AgentPhaseCloseController:
                     agent_phase_close_partial_record=partial_record,
                 ) from close_error
             raise self._close_error
-        if control_plane_error is not None:
-            raise control_plane_error.with_traceback(control_plane_error.__traceback__)
-        if self.deadline_expired:
+        sealed_exit_reason = self._transport.evidence.exit_reason
+        if pause_selected:
+            if sealed_exit_reason is not AgentPhaseExitReason.EXCEPTION:
+                raise DockerExecutionError(
+                    "Agent pause close barrier sealed an inconsistent exit reason",
+                    evidence_integrity=False,
+                )
+            raise AgentPhasePauseRequested(evidence=self._transport.evidence) from body_error
+        if sealed_exit_reason is AgentPhaseExitReason.DEADLINE:
+            self._deadline_expired.set()
             if isinstance(body_error, AgentProcessDeadlineExceeded):
                 raise body_error.with_traceback(body_error.__traceback__)
             raise AgentPhaseDeadlineExceeded("Agent phase deadline expired") from body_error
+        if control_plane_error is not None:
+            raise control_plane_error.with_traceback(control_plane_error.__traceback__)
         if body_error is not None:
             raise body_error.with_traceback(body_error.__traceback__)
 
     def _expire(self) -> None:
-        self._deadline_expired.set()
         self._request_close(
             exit_reason=AgentPhaseExitReason.DEADLINE,
             agent_ended_monotonic=max(self._monotonic_clock(), self._agent_deadline_monotonic),
+        )
+
+    def _request_pause(self) -> None:
+        self._request_close(
+            exit_reason=AgentPhaseExitReason.EXCEPTION,
+            agent_ended_monotonic=min(
+                self._monotonic_clock(),
+                self._agent_deadline_monotonic,
+            ),
+            pause_requested=True,
         )
 
     def _request_close(
@@ -1923,11 +1982,17 @@ class _AgentPhaseCloseController:
         *,
         exit_reason: AgentPhaseExitReason,
         agent_ended_monotonic: float,
+        pause_requested: bool = False,
     ) -> None:
         with self._lock:
             close_owner = not self._close_started
             if close_owner:
                 self._close_started = True
+                self._selected_exit_reason = exit_reason
+                if exit_reason is AgentPhaseExitReason.DEADLINE:
+                    self._deadline_expired.set()
+                elif pause_requested:
+                    self._pause_requested.set()
         if close_owner:
             try:
                 self._environment._close_agent_phase(
@@ -1949,6 +2014,37 @@ class _AgentPhaseCloseController:
         self._watchdog.cancel()
         if self._watchdog is not threading.current_thread():
             self._watchdog.join()
+
+    def _start_pause_watchdog(self) -> None:
+        if self._pause_signal is None:
+            return
+        if pause_is_requested(self._pause_signal):
+            self._request_pause()
+            return
+
+        def watch_pause_signal() -> None:
+            while not self._pause_watchdog_stop.wait(0.01):
+                if pause_is_requested(self._pause_signal):
+                    self._request_pause()
+                    return
+
+        self._pause_watchdog = threading.Thread(
+            target=watch_pause_signal,
+            name="formal-agent-pause-watchdog",
+            daemon=True,
+        )
+        try:
+            with _block_deadline_signal():
+                self._pause_watchdog.start()
+        except RuntimeError as error:
+            self._pause_watchdog = None
+            raise DockerExecutionError("Agent pause watchdog failed to start") from error
+
+    def _stop_pause_watchdog(self) -> None:
+        self._pause_watchdog_stop.set()
+        watcher = self._pause_watchdog
+        if watcher is not None and watcher is not threading.current_thread():
+            watcher.join()
 
 
 class _DockerCodingTaskEnvironment(CodingTaskEnvironment):
@@ -2174,6 +2270,7 @@ while True:
             agent_deadline_monotonic=agent_deadline,
             close_timeout_seconds=close_timeout,
             monotonic_clock=self._monotonic_clock,
+            pause_signal=getattr(request, "pause_signal", None),
         )
         try:
             controller.start_watchdog()
@@ -2185,6 +2282,13 @@ while True:
                     self._state = _LeaseState.QUIESCENT
 
         if controller.deadline_expired:
+            try:
+                controller.finish(None)
+            finally:
+                if self._state is _LeaseState.REVOKED:
+                    self._state = _LeaseState.QUIESCENT
+
+        if controller.pause_requested:
             try:
                 controller.finish(None)
             finally:

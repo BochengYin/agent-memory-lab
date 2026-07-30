@@ -16,7 +16,10 @@ from agent_memory_lab.execution.container_image_admission import (
 )
 from agent_memory_lab.experiment_orchestrator.execute_experiment import (
     FormalExperimentExecutionResult,
+    FormalExperimentPauseBlockedExecutionResult,
+    FormalExperimentPausedExecutionResult,
     execute_experiment,
+    resume_experiment,
 )
 from agent_memory_lab.experiment_orchestrator.execute_run import (
     FormalRunEnvironmentFactory,
@@ -203,20 +206,26 @@ class ExecutionEnvironmentRuntimeFactory(Protocol):
     """One immutable source of both environment construction and authorization data."""
 
     @property
-    def implementation_id(self) -> str: ...
+    def implementation_id(self) -> str:
+        ...
 
     @property
-    def implementation_version(self) -> str: ...
+    def implementation_version(self) -> str:
+        ...
 
     @property
-    def construction_spec(self) -> ExecutionEnvironmentConstructionSpec: ...
+    def construction_spec(self) -> ExecutionEnvironmentConstructionSpec:
+        ...
 
     @property
-    def declaration(self) -> ExecutionEnvironmentRuntimeDeclaration: ...
+    def declaration(self) -> ExecutionEnvironmentRuntimeDeclaration:
+        ...
 
-    def preflight_before_artifact_creation(self) -> None: ...
+    def preflight_before_artifact_creation(self) -> None:
+        ...
 
-    def create(self, request: FormalRunEnvironmentRequest) -> ExecutionEnvironment: ...
+    def create(self, request: FormalRunEnvironmentRequest) -> ExecutionEnvironment:
+        ...
 
 
 @dataclass(frozen=True)
@@ -301,12 +310,41 @@ class FormalExperimentApplication:
     recorder_clock: Callable[[], datetime] | None = None
     monotonic_clock: Callable[[], float] = time.monotonic
 
-    def execute(self) -> FormalExperimentExecutionResult:
+    def execute(
+        self,
+    ) -> (
+        FormalExperimentExecutionResult
+        | FormalExperimentPausedExecutionResult
+        | FormalExperimentPauseBlockedExecutionResult
+    ):
         return execute_experiment(
             admission=self.admission,
             artifact_root=self.artifact_root,
             execution_environment_factory=self.execution_environment_factory,
             pre_artifact_runtime_preflight=(self.pre_artifact_runtime_preflight),
+            recorder_clock=self.recorder_clock,
+            monotonic_clock=self.monotonic_clock,
+        )
+
+    def resume(
+        self,
+        *,
+        paused_status_path: Path,
+        resume_authorization_request_path: Path,
+        exact_resume_authorization_sha256: str,
+    ) -> (
+        FormalExperimentExecutionResult
+        | FormalExperimentPausedExecutionResult
+        | FormalExperimentPauseBlockedExecutionResult
+    ):
+        return resume_experiment(
+            admission=self.admission,
+            artifact_root=self.artifact_root,
+            paused_status_path=paused_status_path,
+            resume_authorization_request_path=resume_authorization_request_path,
+            exact_resume_authorization_sha256=exact_resume_authorization_sha256,
+            execution_environment_factory=self.execution_environment_factory,
+            pre_artifact_runtime_preflight=self.pre_artifact_runtime_preflight,
             recorder_clock=self.recorder_clock,
             monotonic_clock=self.monotonic_clock,
         )
@@ -377,9 +415,7 @@ def admit_and_build_application(
     construction_spec = runtime_bindings.execution_environment_runtime.construction_spec
     evaluator = construction_spec.evaluator
     flat_evaluator = evaluator if type(evaluator) is ExecutionEvaluatorBinding else None
-    catalog_evaluator = (
-        evaluator if type(evaluator) is ExecutionEvaluatorCatalogBinding else None
-    )
+    catalog_evaluator = evaluator if type(evaluator) is ExecutionEvaluatorCatalogBinding else None
     admission = admit_formal_experiment(
         FormalExperimentAdmissionRequest(
             planned_experiment=planned_experiment,
@@ -391,9 +427,7 @@ def admit_and_build_application(
                 None if flat_evaluator is None else flat_evaluator.configuration_sha256
             ),
             evaluator_image=(None if flat_evaluator is None else flat_evaluator.image),
-            evaluator_catalog=(
-                None if catalog_evaluator is None else catalog_evaluator.catalog
-            ),
+            evaluator_catalog=(None if catalog_evaluator is None else catalog_evaluator.catalog),
         )
     )
     if admission.runtime_declaration != observed_runtime_declaration:
@@ -424,9 +458,7 @@ def build_formal_runtime_declaration(
         raise TypeError("runtime_bindings must be FormalRuntimeBindings")
     evaluator = runtime_bindings.execution_environment_runtime.construction_spec.evaluator
     flat_evaluator = evaluator if type(evaluator) is ExecutionEvaluatorBinding else None
-    catalog_evaluator = (
-        evaluator if type(evaluator) is ExecutionEvaluatorCatalogBinding else None
-    )
+    catalog_evaluator = evaluator if type(evaluator) is ExecutionEvaluatorCatalogBinding else None
     return describe_formal_runtime(
         planned_experiment,
         agents=runtime_bindings.agents,

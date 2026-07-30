@@ -63,6 +63,9 @@ from agent_memory_lab.models.regressions import ScenarioRegressionLedger
 from agent_memory_lab.models.run_records import (
     AgentPhaseClosePartialRecord,
     AttemptRecord,
+    BenchmarkRunPauseEvidence,
+    BenchmarkRunPauseRequest,
+    BenchmarkRunPauseSeam,
     BenchmarkRunSummaryCommitment,
     EmergencyEnvironmentCleanupEvidence,
     EnvironmentCloseEvidence,
@@ -137,6 +140,8 @@ class CodingTaskPositionJournal:
         self._candidate_evidence_by_attempt: dict[int, AttemptCandidateEvidence] = {}
         self._partial_attempt_record: PartialAttemptRecord | None = None
         self._agent_phase_close_partial_record: AgentPhaseClosePartialRecord | None = None
+        self._pause_request: BenchmarkRunPauseRequest | None = None
+        self._pause_evidence: BenchmarkRunPauseEvidence | None = None
         self._attempt_grant_ids: set[str] = set()
         self._gateway_identity_id: str | None = None
         self._finalization_evidence: FinalizationEvidence | None = None
@@ -391,7 +396,19 @@ class CodingTaskPositionJournal:
         self._ensure_open()
         if self._terminal_recorded:
             raise PositionJournalStateError("candidate evidence cannot follow a terminal record")
-        self._ensure_accepts_new_work("candidate evidence")
+        pause_accepts_candidate = (
+            self._pause_request is not None
+            and self._pause_request.seam
+            in {
+                BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE,
+                BenchmarkRunPauseSeam.AFTER_AGENT_PHASE,
+            }
+            and self._pause_request.attempt_number == evidence.attempt_number
+            and self._pause_request.agent_phase_evidence is not None
+            and self._pause_request.agent_phase_evidence.attempt_id == evidence.attempt_id
+        )
+        if not pause_accepts_candidate:
+            self._ensure_accepts_new_work("candidate evidence")
         if len(self._evaluation_results) != 2:
             raise PositionJournalStateError(
                 "candidate evidence requires PreSetupEvaluation and TaskEntryEvaluation"
@@ -415,7 +432,14 @@ class CodingTaskPositionJournal:
         """Append an unsealed Agent close safe-prefix before its incident."""
 
         self._ensure_open()
-        self._ensure_accepts_new_work("partial Agent close")
+        pause_accepts_partial = (
+            self._pause_request is not None
+            and self._pause_request.seam is BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE
+            and self._pause_request.agent_phase_evidence is None
+            and record.attempt_id.endswith(f":attempt-{self._pause_request.attempt_number}")
+        )
+        if not pause_accepts_partial:
+            self._ensure_accepts_new_work("partial Agent close")
         if type(record) is not AgentPhaseClosePartialRecord:
             raise TypeError("record must be AgentPhaseClosePartialRecord")
         if record.task_position != self.task_position:
@@ -473,6 +497,128 @@ class CodingTaskPositionJournal:
         self._recorder._attempt_ids.add(record.attempt_id)
         self._attempt_grant_ids.add(record.grant_id)
         self._gateway_identity_id = binding.gateway_identity_id
+
+    def record_pause_request(self, request: BenchmarkRunPauseRequest) -> None:
+        """Persist a neutral pause observation before lifecycle cleanup begins."""
+
+        self._ensure_open()
+        self._ensure_accepts_new_work("pause request")
+        if type(request) is not BenchmarkRunPauseRequest:
+            raise TypeError("request must be a BenchmarkRunPauseRequest")
+        if request.target_task_position != self.task_position:
+            raise PositionJournalStateError("pause target does not match the position journal")
+        if request.completed_task_positions != tuple(range(1, self.task_position)):
+            raise PositionJournalStateError("pause completed prefix does not match the run")
+        if self._pause_request is not None or self._recorder._pause_request is not None:
+            raise PositionJournalStateError("run already has a pause request")
+        if self._finalization_evidence is not None or self._cleanup_record is not None:
+            raise PositionJournalStateError("pause request must precede finalization and cleanup")
+        if self._terminal_failure_events or self._incidents:
+            raise PositionJournalStateError(
+                "pause request cannot follow terminal failure or incident evidence"
+            )
+        prerequisite_phases = tuple(
+            result.snapshot.phase for result in self._evaluation_results[:2]
+        )
+        if prerequisite_phases != (
+            EvaluationPhase.PRE_SETUP,
+            EvaluationPhase.TASK_ENTRY,
+        ):
+            raise PositionJournalStateError(
+                "reached pause requires PreSetupEvaluation and TaskEntryEvaluation"
+            )
+        completed_attempt_count = len(self._attempt_records)
+        expected_attempt = (
+            completed_attempt_count
+            if request.seam is BenchmarkRunPauseSeam.AFTER_ATTEMPT
+            else completed_attempt_count + 1
+        )
+        if request.attempt_number != expected_attempt:
+            raise PositionJournalStateError("pause Attempt number is not the next safe seam")
+        phase_evidence = request.agent_phase_evidence
+        if phase_evidence is not None:
+            resolution = self._recorder._policy_resolution_record
+            if resolution is None:
+                raise PositionJournalStateError("Agent pause requires a recorded policy resolution")
+            if (
+                phase_evidence.resolved_agent_phase_timeout_seconds
+                != resolution.policies.attempt_policy.agent_phase_timeout_seconds
+                or phase_evidence.resolved_agent_phase_close_timeout_seconds
+                != resolution.policies.phase_deadline_policy.agent_phase_close_timeout_seconds
+            ):
+                raise PositionJournalStateError(
+                    "Agent pause evidence does not match resolved timeout policy"
+                )
+            if (
+                phase_evidence.attempt_id in self._recorder._attempt_ids
+                or phase_evidence.grant_id in self._attempt_grant_ids
+                or phase_evidence.evidence_segment_id in self._recorder._agent_evidence_segment_ids
+            ):
+                raise PositionJournalStateError(
+                    "Agent pause requires a new AttemptGrant and evidence segment"
+                )
+            gateway = phase_evidence.authoritative_gateway_close
+            if gateway is not None:
+                self._validate_gateway_identity(
+                    coding_task_id=gateway.coding_task_id,
+                    gateway_identity_id=gateway.gateway_identity_id,
+                )
+        self._recorder._append(request, task_position=self.task_position)
+        self._pause_request = request
+        self._recorder._pause_request = request
+        if phase_evidence is not None:
+            self._recorder._attempt_ids.add(phase_evidence.attempt_id)
+            self._recorder._agent_evidence_segment_ids.add(phase_evidence.evidence_segment_id)
+            self._attempt_grant_ids.add(phase_evidence.grant_id)
+            gateway = phase_evidence.authoritative_gateway_close
+            if gateway is not None:
+                self._gateway_identity_id = gateway.gateway_identity_id
+
+    def record_pause_evidence(self, evidence: BenchmarkRunPauseEvidence) -> None:
+        """Seal one reached partial run after cleanup and environment close."""
+
+        self._ensure_open()
+        if type(evidence) is not BenchmarkRunPauseEvidence:
+            raise TypeError("evidence must be BenchmarkRunPauseEvidence")
+        if self._pause_request is None or evidence.request != self._pause_request:
+            raise PositionJournalStateError("pause evidence must match the recorded request")
+        if self._pause_evidence is not None:
+            raise PositionJournalStateError("position already has pause evidence")
+        if self._cleanup_record is None or self._environment_close_evidence is None:
+            raise PositionJournalStateError(
+                "pause evidence requires cleanup and environment-close evidence"
+            )
+        cleanup_complete = self._cleanup_record.status is not MemoryCleanupStatus.CLEANUP_FAILED
+        close = self._environment_close_evidence
+        sealed_candidate = self._candidate_evidence_by_attempt.get(evidence.attempt_number or -1)
+        candidate_matches = (
+            evidence.candidate_evidence is not None
+            and evidence.candidate_evidence == sealed_candidate
+        )
+        expected_integrity = close.evidence_integrity and (
+            candidate_matches
+            if evidence.seam
+            in {
+                BenchmarkRunPauseSeam.AGENT_PHASE_CLOSE,
+                BenchmarkRunPauseSeam.AFTER_AGENT_PHASE,
+            }
+            else evidence.candidate_evidence is None
+        )
+        if (
+            evidence.memory_cleanup_phase_evidence_id != self._cleanup_record.phase_evidence_id
+            or evidence.environment_close_phase_evidence_id != close.phase_evidence_id
+            or evidence.memory_cleanup_complete is not cleanup_complete
+            or evidence.environment_closed is not close.environment_closed
+            or evidence.credential_state_destroyed is not close.credential_state_destroyed
+            or evidence.evidence_integrity is not expected_integrity
+        ):
+            raise PositionJournalStateError(
+                "pause evidence must exactly project cleanup and close records"
+            )
+        self._recorder._append(evidence, task_position=self.task_position)
+        self._pause_evidence = evidence
+        self._recorder._pause_evidence = evidence
+        self._terminal_recorded = True
 
     def record_finalization(self, evidence: FinalizationEvidence) -> None:
         self._ensure_open()
@@ -658,9 +804,11 @@ class CodingTaskPositionJournal:
             self._finalization_evidence is None
             and not self._terminal_failure_events
             and not self._incidents
+            and self._pause_request is None
         ):
             raise PositionJournalStateError(
-                "MemoryCleanupRecord requires FinalizationEvidence or terminal failure evidence"
+                "MemoryCleanupRecord requires FinalizationEvidence, terminal failure, "
+                "or pause evidence"
             )
         if self._cleanup_record is not None:
             raise PositionJournalStateError("position already has MemoryCleanupRecord")
@@ -728,6 +876,8 @@ class CodingTaskPositionJournal:
 
     def record_run_abort(self, abort: RunAbort) -> None:
         self._ensure_open()
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause request excludes RunAbort")
         if abort.reached_task_position != self.task_position:
             raise PositionJournalStateError("reached RunAbort position does not match journal")
         self._ensure_terminal_evidence()
@@ -741,7 +891,9 @@ class CodingTaskPositionJournal:
     def seal(self) -> None:
         self._ensure_open()
         if not self._terminal_recorded:
-            raise PositionJournalStateError("position cannot seal before raw outcome or RunAbort")
+            raise PositionJournalStateError(
+                "position cannot seal before raw outcome, RunAbort, or pause evidence"
+            )
         if self._cleanup_record is None or self._environment_close_evidence is None:
             raise PositionJournalStateError(
                 "position cannot seal before cleanup and environment-close evidence"
@@ -750,6 +902,8 @@ class CodingTaskPositionJournal:
         self._sealed = True
 
     def _record_terminal(self, payload: CodingTaskResult | RunAbort) -> None:
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause request excludes CodingTaskResult and RunAbort")
         if self._terminal_recorded:
             raise PositionJournalStateError("position already has a raw outcome or RunAbort")
         self._ensure_terminal_evidence()
@@ -795,6 +949,8 @@ class CodingTaskPositionJournal:
             )
 
     def _ensure_accepts_new_work(self, action: str) -> None:
+        if self._pause_request is not None:
+            raise PositionJournalStateError(f"{action} cannot follow a pause request")
         if self._agent_phase_close_partial_record is not None:
             raise PositionJournalStateError(f"{action} cannot follow a partial Agent close")
         if self._terminal_failure_events:
@@ -919,6 +1075,8 @@ class RunRecorder:
         self._journals: dict[int, CodingTaskPositionJournal] = {}
         self._raw_benchmark_run_outcome: BenchmarkRunOutcome | None = None
         self._run_abort: RunAbort | None = None
+        self._pause_request: BenchmarkRunPauseRequest | None = None
+        self._pause_evidence: BenchmarkRunPauseEvidence | None = None
         self._required_abort_disposition: BenchmarkRunDisposition | None = None
         self._disposition: BenchmarkRunDisposition | None = None
         self._memory_audit_verdict: MemoryAuditVerdict | None = None
@@ -1001,6 +1159,8 @@ class RunRecorder:
             raise PositionJournalStateError(
                 "a terminal BenchmarkRunOutcome or RunAbort prevents reaching another position"
             )
+        if self._pause_request is not None:
+            raise PositionJournalStateError("a pause request prevents reaching another position")
         if self._policy_resolution_record is None:
             raise PositionJournalStateError(
                 "PolicyResolutionRecord must be recorded before PositionReached"
@@ -1026,6 +1186,65 @@ class RunRecorder:
             raise RunRecorderError("PolicyResolutionRecord is already recorded")
         self._append(record, task_position=None)
         self._policy_resolution_record = record
+
+    def record_pause_before_coding_task_request(
+        self,
+        request: BenchmarkRunPauseRequest,
+    ) -> None:
+        """Persist a pause observed before opening the next CodingTask position."""
+
+        if type(request) is not BenchmarkRunPauseRequest:
+            raise TypeError("request must be a BenchmarkRunPauseRequest")
+        if request.seam is not BenchmarkRunPauseSeam.BEFORE_CODING_TASK:
+            raise PositionJournalStateError(
+                "run-level pause request must use BEFORE_CODING_TASK seam"
+            )
+        if self._pause_request is not None:
+            raise PositionJournalStateError("run already has a pause request")
+        if self._policy_resolution_record is None:
+            raise PositionJournalStateError("pause request requires a recorded policy resolution")
+        expected_target = len(self._journals) + 1
+        if request.target_task_position != expected_target:
+            raise PositionJournalStateError("pause target must be the next CodingTask")
+        if self.reached_positions != tuple(range(1, expected_target)):
+            raise PositionJournalStateError("pause requires an exact reached-position prefix")
+        if any(not journal.sealed for journal in self._journals.values()):
+            raise PositionJournalStateError("pause requires every reached position to be sealed")
+        if any(
+            journal._raw_coding_task_result is None
+            or not isinstance(journal._raw_coding_task_result.outcome, Completed)
+            for journal in self._journals.values()
+        ):
+            raise PositionJournalStateError(
+                "pause before a CodingTask requires a completed prior prefix"
+            )
+        if self._raw_benchmark_run_outcome is not None or self._run_abort is not None:
+            raise PositionJournalStateError("terminal run evidence excludes pause")
+        self._append(request, task_position=None)
+        self._pause_request = request
+
+    def record_pause_before_coding_task_evidence(
+        self,
+        evidence: BenchmarkRunPauseEvidence,
+    ) -> None:
+        """Seal a run-level pause at a resource-free CodingTask boundary."""
+
+        if type(evidence) is not BenchmarkRunPauseEvidence:
+            raise TypeError("evidence must be BenchmarkRunPauseEvidence")
+        if self._pause_request is None or evidence.request != self._pause_request:
+            raise PositionJournalStateError("pause evidence must match the recorded request")
+        if evidence.seam is not BenchmarkRunPauseSeam.BEFORE_CODING_TASK:
+            raise PositionJournalStateError(
+                "run-level pause evidence must use BEFORE_CODING_TASK seam"
+            )
+        if self._pause_evidence is not None:
+            raise PositionJournalStateError("run already has pause evidence")
+        self._append(evidence, task_position=None)
+        self._pause_evidence = evidence
+
+    @property
+    def pause_evidence(self) -> BenchmarkRunPauseEvidence | None:
+        return self._pause_evidence
 
     def record_emergency_environment_cleanup(
         self,
@@ -1239,6 +1458,8 @@ class RunRecorder:
         self._evaluation_snapshot_ids.add(snapshot_id)
 
     def record_benchmark_run_outcome(self, outcome: BenchmarkRunOutcome) -> None:
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause evidence excludes BenchmarkRunOutcome")
         if isinstance(outcome, FailedBetweenPositions):
             raise RunRecorderError(
                 "use record_failed_between_positions so the incident is sealed first"
@@ -1251,6 +1472,8 @@ class RunRecorder:
         self._raw_benchmark_run_outcome = outcome
 
     def record_run_abort(self, abort: RunAbort) -> None:
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause evidence excludes RunAbort")
         if abort.reached_task_position is not None:
             raise RunRecorderError("a reached RunAbort must be recorded in its position journal")
         self._validate_unreached_abort_target(abort)
@@ -1303,6 +1526,8 @@ class RunRecorder:
         self._required_abort_disposition = required_disposition
 
     def _validate_unreached_abort_target(self, abort: RunAbort) -> None:
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause evidence excludes RunAbort")
         if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
             raise RunRecorderError("run already has BenchmarkRunOutcome or RunAbort")
         reached_positions = self.reached_positions
@@ -1339,6 +1564,8 @@ class RunRecorder:
             raise ValueError("disposition must be a BenchmarkRunDisposition")
         if self._disposition is not None:
             raise RunRecorderError("BenchmarkRunDisposition is already recorded")
+        if self._pause_request is not None:
+            raise RunRecorderError("pause evidence excludes BenchmarkRunDisposition")
         if self._raw_benchmark_run_outcome is None and self._run_abort is None:
             raise RunRecorderError("disposition requires BenchmarkRunOutcome or RunAbort")
         if self._run_abort is not None and disposition is BenchmarkRunDisposition.SCORED:
@@ -1398,6 +1625,8 @@ class RunRecorder:
             self._summary_commitment = commitment
 
     def record_scenario_regression_ledger(self, ledger: ScenarioRegressionLedger) -> None:
+        if self._pause_request is not None:
+            raise RunRecorderError("pause evidence excludes ScenarioRegressionLedger")
         if any(not journal.sealed for journal in self._journals.values()):
             raise RunRecorderError(
                 "ScenarioRegressionLedger requires every reached position to be sealed"
@@ -1414,6 +1643,8 @@ class RunRecorder:
         before_task_position: int,
         incident: BenchmarkRunIncident,
     ) -> FailedBetweenPositions:
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause evidence excludes boundary failure")
         prior = self._journals.get(after_task_position)
         if prior is None or not prior.sealed:
             raise PositionJournalStateError("boundary failure requires a sealed prior position")
@@ -1478,6 +1709,8 @@ class RunRecorder:
         task_position: int,
         incidents: tuple[BenchmarkRunIncident, ...],
     ) -> None:
+        if self._pause_request is not None:
+            raise PositionJournalStateError("pause evidence excludes RunAbort")
         if self._run_abort is not None or self._raw_benchmark_run_outcome is not None:
             raise PositionJournalStateError("run already has BenchmarkRunOutcome or RunAbort")
         excluded_incidents = tuple(

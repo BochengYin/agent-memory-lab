@@ -81,6 +81,19 @@ One independent execution of one Variant against one RepositoryScenario for one 
 isolated workspace, memory, feedback, credentials, and run records.
 _Avoid_: Trial, arm run, suite run
 
+**FormalBenchmarkExecution**:
+The separately authorized stage that executes the exact bytes of one production-bound experiment
+manifest. Its manifest records the provider-lane identities, lane-local FIFO order, and concurrency
+limits.
+_Avoid_: Implicit batch continuation, an authorization inherited from planning or tests
+
+**FormalExecutionLane**:
+One manifest-bound, provider-isolated FIFO of BenchmarkRuns for exactly one CodingAgent/provider
+identity. A formal comparison may run one Claude lane and one Codex lane concurrently, with at most
+one active BenchmarkRun in each lane and two active BenchmarkRuns in total. OAuth lease, gateway,
+container, workspace, recorder, and candidate-evidence state are never shared across lanes.
+_Avoid_: Worker pool, provider concurrency greater than one, an unrecorded implementation detail
+
 **CodingTask**:
 One ordered coding problem inside a RepositoryScenario.
 _Avoid_: Task, Step
@@ -97,7 +110,7 @@ session under the same AttemptPolicy.
 _Avoid_: Independent agent invocation, new session, retry process
 
 **CodingAgent**:
-The problem-solving role filled by Claude Code or Codex in formal runs.
+The problem-solving role filled by Claude Code or Codex during formal benchmark execution.
 _Avoid_: Model, runner
 
 **ProjectOAuthEnrollment**:
@@ -306,6 +319,88 @@ evidence-integrity verdict sealed when an excluded run stops before an honest te
 BenchmarkRunOutcome exists. A workspace-transition failure can target position k before it is
 reached; a reached unresolved task is never mislabeled NotReached.
 _Avoid_: CodingTaskOutcome for infrastructure failure, empty run result
+
+**ExperimentPaused**:
+The neutral experiment-level status sealed after a `FailedAt` requests a global pause and every
+active lane has reached a safe lifecycle seam. It binds the triggering run/outcome, all completed
+run ids and record commitments, trigger-time closing runs, neutral partial runs, and the exact
+lane-local NotStarted suffix. It is partial progress and can never claim MemoryAudit, a complete
+summary, or a formal score.
+_Avoid_: InfrastructureInvalid for a requested pause, BenchmarkInvalid, ExperimentContaminated,
+marking remaining runs failed
+
+**ExperimentPauseBlocked**:
+The typed, scoreless experiment-level status used when the requested pause seals a neutral partial
+record graph but cleanup or lane isolation is not proven, or when the completed triggering
+`FailedAt` run itself lacks sufficient isolation evidence. It is also used when the bounded pause
+drain expires: the host force-stops and reaps the isolated worker process group, preserves an exact
+opaque record-prefix observation up to the fixed 64 MiB protocol ceiling when available, and
+explicitly leaves lifecycle seam, credential,
+environment, and isolation proof false. It retains completed, closing, safe paused,
+blocked-partial, timed-out, and NotStarted partitions, fixes `resume_permitted=false`, and creates
+no `ResumeAuthorizationRequest`. It is not a BenchmarkRun failure disposition.
+_Avoid_: Authorizing resume from unproven isolation, RunAbort for a neutral pause, silently dropping
+the blocked prefix, generating a formal score
+
+**WorkerExitedUnsealedRunEvidence**:
+A reaped active lane worker that produced no accepted BenchmarkRun terminal or neutral-pause
+terminal while another recoverable `FailedAt` requested the experiment pause. Ready workers are
+recovered as one two-phase batch, bounded by the same 64 MiB raw-record ceiling, so manifest order
+cannot let this worker mask the `FailedAt`. Evidence records the truthful bounded exit code and an
+opaque interrupted-record observation while fixing lifecycle seam, credential destruction,
+environment close, isolation, resume, RunAbort, and failure-disposition claims to false. It makes
+the experiment `PAUSE_BLOCKED`. Without a recoverable `FailedAt`, the original worker/recovery
+error remains authoritative and this pause evidence is not created.
+Every reaped worker is first recovered through a pinned artifact-root/no-follow records path,
+including a worker whose `BaseProcess.start()` raised after fork. A durable `Completed`,
+`FailedAt`, `RunAbort`, or neutral pause therefore keeps its real meaning; this evidence is legal
+only after that recovery finds no accepted terminal.
+
+**FormalLaneStartReservation**:
+The short, process-shared linearization point ordering pause publication against a BenchmarkRun or
+Attempt lifecycle start. Its lock protects only the reservation decision and is released before
+`BaseProcess.start()` or Agent/container I/O, so a dead worker cannot strand pause publication.
+The same gate exposes a one-shot wait notification beside worker sentinels, so publication wakes
+the parent to establish the bounded drain deadline instead of leaving it in an unbounded wait or
+misreporting the wake as a timeout.
+Only a failure proven to precede invocation of `BaseProcess.start()` can release the claim and
+remain NotStarted while a concurrent durable `FailedAt` is recovered. At or after that invocation,
+process creation is uncertain and the run cannot be NotStarted. With a separate recoverable
+`FailedAt`, a conclusively reaped partial start is first recovered from durable records and becomes
+non-resumable `WorkerExitedUnsealedRunEvidence` in `PAUSE_BLOCKED` only when no accepted terminal
+exists; without that trigger the original launch error remains authoritative. The pool retains and
+boundedly stop/reaps the process group even if
+its first cleanup fails, and no pause status may claim reap when final cleanup remains unproven.
+_Avoid_: Holding a cross-process lock across lifecycle I/O, treating a partial fork as NotStarted,
+masking unproven cleanup with ExperimentPaused
+
+**ResumeAuthorizationRequest**:
+The canonical request for a fresh exact authorization to resume an `ExperimentPaused` execution.
+It binds the original manifest bytes, paused-status bytes, completed and neutral-partial record
+commitments plus their canonical `records.jsonl` paths, and remaining lane suffix. Status carries
+only an allowlisted `FailedAt` projection; arbitrary `ProtocolFailed.reason` text remains solely
+behind the committed run-record source and is never copied into status or resume bytes.
+Terminal-sealed completed BenchmarkRuns are never rerun.
+A neutral partial BenchmarkRun is retained as its old epoch and, after complete cleanup, restarts
+from its initial state in a new epoch; candidate patches and provider sessions are not carried over.
+Every earlier manifest or dispatched resume authorization is recorded as consumed. Runtime
+preflight is reversible: a failure before dispatch leaves the current request unconsumed, while a
+successful preflight is revalidated and then durably consumes the request immediately before the
+first lane can dispatch.
+Control artifacts are read from a pinned artifact-root descriptor through a no-follow ancestor
+chain; the entire path identity is revalidated after preflight. Each final epoch filename is
+published only by an atomic no-replace rename of a fully written and fsynced private staging file,
+so a crash cannot expose truncated status bytes as the public commit marker. Control-directory
+creation uses the same pinned root and fsyncs every bound parent link even when retry observes a
+pre-existing directory; one-shot authorization consumption applies the same rule before publishing
+its marker.
+Completed `RunAbort` prefixes are restored only after re-proving an unreached first-position
+abort, absence of any `PositionReached`, emergency cleanup and batch-continuation safety, and the
+exact incident kind/actor/integrity-to-disposition mapping. Live records and paused/blocked run-tree
+moves use the same rooted, owner-controlled no-follow authority; each required ancestor link is
+fsynced after binding before epoch publication by atomic no-replace directory rename.
+_Avoid_: Reusing an exact-manifest authorization, continuing a provider session, restoring a
+candidate patch, treating a neutral partial run as NotStarted
 
 **AgentPhaseCloseFailureReason**:
 An allowlisted, provider-data-free reason retained only when the Agent close barrier diagnoses a

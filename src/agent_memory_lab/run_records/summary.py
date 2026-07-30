@@ -61,7 +61,7 @@ from agent_memory_lab.models.run_records import (
     PositionSealed,
     RunRecordEnvelope,
 )
-from agent_memory_lab.run_records.recorder import RunRecorder
+from agent_memory_lab.run_records.resume import BenchmarkRunFinalizationRecorder
 from agent_memory_lab.run_records.source_seal import build_run_record_source_seal
 
 
@@ -72,15 +72,15 @@ class RunSummaryWireError(ValueError):
 def produce_benchmark_run_summary(
     *,
     identity: BenchmarkRunIdentity,
-    recorder: RunRecorder,
+    recorder: BenchmarkRunFinalizationRecorder,
     scenario: RepositoryScenario,
 ) -> BenchmarkRunSummary:
     """Derive, commit, and return one summary from recorder-owned run facts."""
 
     if type(identity) is not BenchmarkRunIdentity:
         raise TypeError("identity must be a BenchmarkRunIdentity")
-    if type(recorder) is not RunRecorder:
-        raise TypeError("recorder must be a RunRecorder")
+    if not isinstance(recorder, BenchmarkRunFinalizationRecorder):
+        raise TypeError("recorder must be a BenchmarkRunFinalizationRecorder")
     if type(scenario) is not RepositoryScenario:
         raise TypeError("scenario must be a RepositoryScenario")
     if identity.scenario_id != scenario.scenario_id:

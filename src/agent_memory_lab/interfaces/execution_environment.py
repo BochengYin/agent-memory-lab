@@ -6,6 +6,8 @@ from contextlib import AbstractContextManager
 from agent_memory_lab.interfaces.transport import AgentPhaseLease, FinalizationPhaseLease
 from agent_memory_lab.models.evaluation import EvaluationPhaseRequest
 from agent_memory_lab.models.execution import (
+    AgentPhaseEvidence,
+    AgentPhaseExitReason,
     AgentProcessOutputEvidence,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
@@ -107,6 +109,28 @@ class CodingTaskEnvironmentOpenError(ExecutionEnvironmentError):
 
 class AgentPhaseDeadlineExceeded(ExecutionEnvironmentError):
     """Agent work exhausted its clock; a successful close barrier may still permit evaluation."""
+
+
+class AgentPhasePauseRequested(RuntimeError):
+    """The scheduler stopped an active Agent phase, with full or partial close proof."""
+
+    def __init__(
+        self,
+        *,
+        evidence: AgentPhaseEvidence | None,
+        close_error: ExecutionEnvironmentError | None = None,
+    ) -> None:
+        if evidence is not None and type(evidence) is not AgentPhaseEvidence:
+            raise TypeError("evidence must be AgentPhaseEvidence or None")
+        if evidence is not None and (evidence.exit_reason is not AgentPhaseExitReason.EXCEPTION):
+            raise ValueError("pause evidence must use the frozen EXCEPTION process-stop reason")
+        if close_error is not None and not isinstance(close_error, ExecutionEnvironmentError):
+            raise TypeError("close_error must be an ExecutionEnvironmentError or None")
+        if (evidence is None) is (close_error is None):
+            raise ValueError("pause requires exactly one of evidence or close_error")
+        self.evidence = evidence
+        self.close_error = close_error
+        super().__init__("formal benchmark execution pause requested")
 
 
 class AgentProcessDeadlineExceeded(AgentPhaseDeadlineExceeded):

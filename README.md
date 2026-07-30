@@ -1,26 +1,31 @@
 # Agent Memory Lab
 
 Agent Memory Lab is a controlled experiment platform for comparing external memory
-mechanisms across ordered coding work. The frozen v8.1 protocol and implementation
+mechanisms across ordered coding work. The current v8.2 protocol and implementation
 order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
-The working tree implements Steps 1 through 10 as credential-free/local vertical
-slices plus immutable retained evidence from completed and safely stopped,
-exactly authorized formal executions. The D79 core-v1 exact-manifest Step 10
-completed all six scheduled BenchmarkRuns. The later long-v1 attempts remain
-non-scoreable incident evidence. The exactly authorized D92 execution of the D91
-manifest safely stopped during the twenty-first BenchmarkRun and produced no audit,
-summary, or score. Its recurrence of the terminal `usage_sealed` surface is now
-repaired without another fixed-size Codex completed-event buffer, and the production
-evidence gates were intentionally opened again. A later D94 READY-reuse check passed for
-both providers, but its canonical H2 stopped before formal execution because the Codex
-app-server close path rejected an already parsed, valid terminal notification. That
-ordering race is now covered by a real-subprocess regression. After an explicit Codex
-project-source repair, D96 retained fresh passing H2 evidence, two byte-identical
-runtime-lock builds, and two byte-identical production-bound manifests. Formal execution
-is now blocked only on fresh authorization for the exact current manifest described
-below. The implementation includes:
+The working tree implements the credential-free/local build stages plus the separately
+authorized **formal benchmark execution** workflow. The historical D79 core-v1 formal
+benchmark execution completed all six scheduled BenchmarkRuns and its score is unchanged.
+Later long-v1 executions remain
+non-scoreable retained evidence. Most recently, the authorized D96 manifest
+`3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`
+started a retained execution: nine BenchmarkRuns each sealed `FailedAt` at position 1
+after five Attempts; the old scheduler incorrectly continued after each one; the tenth
+Claude / Django run stopped after its third Attempt during production Agent close as
+`RunAbort` / `InfrastructureInvalid`; the
+remaining fourteen never started. No experiment MemoryAudit, complete summary, formal
+score, or report was produced.
+
+The redesigned scheduler records one provider-isolated FIFO lane for Claude and one for
+Codex in the manifest, permits at most one active BenchmarkRun per provider and two in
+total, and atomically requests an experiment pause after any `FailedAt`. An active peer
+closes at a safe lifecycle seam and seals neutral partial evidence rather than an invalid
+disposition. Partial status is never scoreable; resume is bound to exact manifest/status/
+records/suffix commitments and always needs fresh exact authorization. The D96 and every
+earlier manifest authorization are consumed; there is currently no authorization for a
+live provider-backed formal benchmark execution. The implementation includes:
 
 - Disposable container and process feasibility checks that do not inspect host
   credentials.
@@ -42,14 +47,16 @@ below. The implementation includes:
   [`docs/long-v1.md`](docs/long-v1.md).
 - A separately namespaced LongCodeBench context-pressure diagnostic, explicitly
   excluded from both core and long memory scores.
-- Deterministic experiment manifests, a balanced scheduler, outcome/regression/
-  efficiency metrics, JSON and Markdown reports, and the `memorylab` CLI.
+- Deterministic experiment manifests with provider lane identities/FIFO/concurrency,
+  an experiment-level pause/resume scheduler, outcome/regression/efficiency metrics,
+  partial status artifacts, JSON and Markdown reports, and the `memorylab` CLI.
 - A separate three-run Claude D79 forensic plan that reacquires per-Attempt candidate
   evidence without running Codex or changing the historical core-v1 score. See
   [`docs/claude-d79-forensic-rerun.md`](docs/claude-d79-forensic-rerun.md).
 
-Steps 1 through 9 have passed repository-wide credential-free/local verification. The
-historical core-v1 Step 10 exact-manifest gate completed: all six D79 formal
+The credential-free/local implementation stages have passed repository-wide verification.
+The historical core-v1 formal benchmark execution exact-manifest gate completed: all six
+D79 formal
 BenchmarkRuns were sealed, audited, and scored without an infrastructure-invalid,
 benchmark-invalid, or experiment-contaminated disposition. This single repetition is
 execution evidence, not a statistically sufficient mechanism comparison. The older D71
@@ -62,14 +69,15 @@ the later fixed 4 MiB event buffer. Codex now uses bounded-state selective strea
 JSON validation, so irrelevant large response fields are neither accumulated nor
 persisted; Claude retains its 4 MiB event bound. D90 H2 evidence, its runtime lock,
 and the executed D91/D92 manifest are historical because their gateway-program
-commitment predates this repair. D96 closed the replacement live-evidence and
-deterministic-build gates. The current formal gate now requires only a new authorization
-for exact manifest
-`3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`;
-Step 10 has not run for those bytes. Final post-repair repository verification is
-`3373 passed / 13 skipped`, including all 45 reference positions through their exact
-routed evaluators, both large-event streaming regressions, and the final exact-byte/
-JSON/UTF-8 review regressions.
+commitment predates this repair. D96 closed the then-current replacement live-evidence
+and deterministic-build gates. Its exact manifest was subsequently authorized and
+partially executed as described above; that authorization is consumed and the digest is
+retained as historical evidence, not a live-run capability. Future formal benchmark
+execution requires a newly generated production-bound manifest that records the lane
+protocol, plus fresh authorization for its exact bytes. The pre-redesign post-repair
+repository baseline was `3373 passed / 13 skipped`, including all 45 reference positions
+through their exact routed evaluators, both large-event streaming regressions, and the
+final exact-byte/JSON/UTF-8 review regressions.
 
 Useful free local commands include:
 
@@ -131,7 +139,8 @@ catalog and image build lock. All 45 reference solutions and all 12 exact image
 admissions pass locally, including exact dependency-version checks. Production
 artifact creation also pins the exact catalog and build-lock file bytes. These
 images do not reuse, rebuild, or retag the frozen
-`core-v1` image; readiness and manifest generation still do not authorize a formal run.
+`core-v1` image; readiness and manifest generation still do not authorize formal
+benchmark execution.
 
 `memorylab plan` validates and displays the resolved run count, balanced order,
 independent Agent/close deadlines, and maximum-duration estimate without starting a
@@ -144,6 +153,92 @@ exactly match the resolved manifest; and requires a current-invocation
 authorization is intentionally not stored in the plan or resolved manifest. The command
 still fails closed without a complete production runtime composition and does not create
 the requested artifact root before that composition and plan-wide formal admission pass.
+
+A production-bound formal manifest also binds `provider_lanes_fifo`: one lane for each
+CodingAgent/provider identity, lane-local run ids in FIFO order, total concurrency at most
+two, and per-lane/provider concurrency exactly one. Claude and Codex lane resources are
+isolated end to end, including OAuth leases, gateways, containers, workspaces, recorders,
+candidate evidence, and teardown evidence. If any BenchmarkRun seals `FailedAt`, the
+experiment scheduler enters `PAUSE_REQUESTED` atomically and issues no new run. An active
+peer may only close at its next safe lifecycle seam; it cannot begin another Attempt,
+CodingTask, or BenchmarkRun, and the pause is sealed as neutral partial evidence rather
+than an infrastructure, benchmark, or contamination failure.
+
+The resulting `ExperimentPaused` artifact reports completed runs, trigger-time closing
+runs, neutral partial runs, and each lane's exact NotStarted manifest suffix. It is a
+partial status only: MemoryAudit, complete summary, formal score, and report remain
+disabled until every manifest BenchmarkRun reaches a protocol terminal state. Resume
+verifies exact original manifest and pause-status bytes, completed and partial record
+commitments, and the remaining suffix. Completed runs are never replayed. A neutral
+partial run restarts in a new epoch only after complete cleanup, with a new workspace,
+credential environment, gateway, recorder path, and candidate-evidence context; no
+candidate patch or provider session is restored. Every prior authorization is consumed,
+so resume requires a new exact authorization for its canonical request.
+
+If the neutral record graph seals but cleanup or lane isolation cannot be proven—or the
+completed `FailedAt` trigger itself lacks an isolation proof—the scheduler instead seals
+`ExperimentPauseBlocked`. This remains neutral, partial, and scoreless; it is not rewritten
+as `RunAbort` or any failure disposition. It records the blocked run partition, fixes
+`resume_permitted=false`, and creates no resume-authorization request.
+
+If the bounded pause drain itself expires, the scheduler first closes the global start gate,
+force-stops and reaps every remaining isolated worker process group, then seals a distinct
+timed-out partition in `ExperimentPauseBlocked`. That evidence never claims a safe lifecycle seam,
+credential destruction, environment close, or isolation; any stable record bytes are bound only by
+an opaque digest/size observation up to the fixed 64 MiB interrupted-records ceiling. Group cleanup
+also covers descendants when the lane leader has already exited. The timed-out run is not
+NotStarted and its later lane suffix is.
+The parent wait includes a one-shot process-shared pause notification alongside worker sentinels,
+so a child that publishes `FailedAt` wakes an otherwise unbounded wait and starts the drain
+deadline; that wake alone is not misclassified as deadline expiry.
+
+Ready workers are reduced as one two-phase batch under the same 64 MiB raw-record recovery
+ceiling: every reaped worker—including one whose `Process.start()` returned an uncertain
+post-fork error—is first recovered from its durable records, and every recoverable `FailedAt` is
+sealed before a lower-ordinal peer error can abort the batch. `Completed`, `FailedAt`, `RunAbort`,
+and neutral pause records keep their protocol meaning. Only if that peer has no accepted terminal
+does the parent, after proving reap, archive a bounded opaque record observation and record
+`WorkerExitedUnsealedRunEvidence` with the truthful exit code and every cleanup/isolation claim
+false. The experiment is `PAUSE_BLOCKED`, scoreless, and non-resumable. If the batch contains no
+recoverable `FailedAt`, the original worker/recovery error remains authoritative and no pause is
+invented.
+
+The pause-or-start reservation is the lifecycle start's linearization point, but the shared
+cross-process lock is released before any `Process.start()` or Agent/container I/O. Only an error
+proved to occur before `BaseProcess.start()` was invoked may release the claim, remain
+`NotStarted`, and be deferred while a concurrent durable `FailedAt` is recovered. Once process
+creation may have begun, the run cannot be `NotStarted`. After conclusive reap, durable records are
+recovered before classification: an accepted terminal is preserved, while only a run with no
+accepted terminal becomes `WorkerExitedUnsealedRunEvidence` when an independent recoverable
+`FailedAt` exists. Without a true trigger the original launch error remains authoritative. The
+pool retains any partially started
+process after a first cleanup failure and retries bounded process-group stop/reap. If reap still
+cannot be proven, no pause artifact may claim it succeeded.
+
+`memorylab status --artifact-root <artifacts>` safely renders the latest canonical
+completed, paused, or pause-blocked status (or `--status-path <epoch.json>` selects an exact
+artifact).
+`memorylab resume` requires the same artifact root, exact paused-status and
+resume-request paths, the frozen plan/suite/scenario inputs, and a fresh
+`--authorize-exact-resume-request-sha256` matching the request bytes. The old
+`--authorize-exact-manifest-sha256` value is deliberately invalid for resume. Runtime preflight
+starts no BenchmarkRun and does not consume the request when it fails. After successful preflight,
+manifest/status/request bytes and every completed or partial records commitment/path are
+revalidated; the accepted request is then durably consumed immediately before dispatch. Replaying
+a consumed request starts no BenchmarkRun. Status/request reads pin the artifact root and every
+no-follow ancestor before and after preflight. Control directories are also created below that
+pinned root; every parent-to-child link is fsynced after binding even on retry or a concurrent mkdir
+winner. Writers fully stage and fsync each artifact, then use an atomic no-replace rename; request is
+published first and status last, so a truncated status can never become the epoch commit marker. The
+CLI applies the same canonical-root and 1 MiB request bound before hashing authorization bytes.
+Restored `RunAbort` records must independently re-prove an unreached first-position abort, no
+`PositionReached` prefix, safe emergency cleanup, lane continuation, and the exact incident
+kind/actor/integrity-to-disposition mapping before preflight or authorization consumption. Live
+record recovery and every paused/blocked run-tree archive likewise stay below pinned
+owner-controlled artifact-root directories; every required archive ancestor link is fsynced after
+binding before the atomic cross-directory no-replace rename, so a retry, ancestor symlink, or epoch
+race cannot redirect, overwrite, or make unreachable workspace, candidate-evidence, or record
+trees.
 
 `memorylab score` and `memorylab report` require one `--run-record-file` for every
 `--run-summary`, paired in argument order. Each summary is a deterministic cache bound
@@ -228,7 +323,7 @@ The D90 runtime lock was regenerated twice from its fresh live evidence with
 byte-identical output; its historical SHA-256 is
 `e9cafe6d27437d011e22cc3e2f1ee77019feddb3436caf064bf98a6525529bb4`.
 Two independently resolved, production-bound manifests were also byte-identical;
-the resulting D91/D92 long-v1 Step 10 manifest SHA-256 was
+the resulting D91/D92 long-v1 formal benchmark execution manifest SHA-256 was
 `3d854dc05b8e1c9b10e042e09aa6cccb106dd8fbcc6a4f958d53050af3b595d6`.
 It was exactly authorized and executed once. Twenty BenchmarkRuns sealed raw
 `FailedAt` outcomes; the twenty-first, Codex / Django / AI Wiki No Router, completed
@@ -244,8 +339,8 @@ two independent runtime-lock builds were byte-identical at
 `8f98f44761c3eb5c767decfbd2c73d7075725627c7dff8a03f1fbdf4a91b0df7`, and two
 production-bound long-v1 manifests were byte-identical at
 `3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`.
-The latter binds 24 BenchmarkRuns and 270 CodingTask positions and has not been run;
-Step 10 requires fresh authorization for that exact digest. The historical D79 manifest
+The latter binds 24 BenchmarkRuns and 270 CodingTask positions and was later partially
+executed; its authorization is consumed. The historical D79 manifest
 `05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`
 was exactly authorized and completed all six scheduled core-v1 runs. Every disposition is
 `Scored`, every audit is `clean`, every terminal summary commitment re-scores from its
@@ -268,7 +363,7 @@ regression-introducing Attempt (`1/13`) and therefore has regression-free-run ra
 Codex is `0/4` for each variant. Latency and monetary cost were unobserved for all six
 runs, so the report does not invent either metric.
 The historical D75 manifest `cdc396845899af8f6734c3764e8658e46fbd6d8f51f7fe4536e5c9f39950bc66`
-was also exactly authorized, but its D76 formal execution safely stopped at a reached
+was also exactly authorized, but its D76 formal benchmark execution safely stopped at a reached
 `RunAbort` in task position 4 of the Codex AI Wiki No Router run. That close barrier
 completed through `before_usage_seal_completed` but `usage_sealed` failed closed; the
 run was classified `InfrastructureInvalid`, emergency cleanup was proven safe, the
@@ -291,7 +386,7 @@ clean benchmark outcome rather than an evidence or infrastructure failure.
 These D71/D72 hashes remain immutable historical evidence. Their old or absent
 gateway-program binding could not close the then-current D73 gates and cannot bind the
 historical D77/D78 gateway/runtime evidence; the D90 commitments above supersede
-them for any new formal execution.
+them for any new formal benchmark execution.
 
 The separate credential-free D53 proof runs the current production image with
 `--cap-drop ALL` and adds exactly `CHOWN`, `DAC_READ_SEARCH`, `KILL`, `SETGID`,
@@ -311,7 +406,7 @@ coverage of transient, deleted, or derived encodings. The credential-free hook
 relay assigns one non-reusable dispatch id per provider delivery and only replays a cached
 result for a transport retry of that same id; it does not claim provider-level
 exactly-once. These checks are documented under `tools/feasibility_checks`; no formal
-rerun is implicitly authorized by the completed Step 10 execution. Any future formal
+rerun is implicitly authorized by the completed formal benchmark execution. Any future formal
 execution remains subject to a newly generated exact manifest and its own authorization.
 
 Claude READY-reuse materialization failures retain only one of four fixed outer phases.
