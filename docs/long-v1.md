@@ -287,6 +287,26 @@ now share the exact same allowlist and identity validation. The contract binds t
 ordering policy, while unknown, response, duplicate terminal, late item, and mismatched
 identity frames remain fail closed. The D94 failed H2 remains immutable historical
 evidence and cannot satisfy the fresh-H2 gate.
+
+The next authorized H2 attempt stopped before model execution because the Codex project
+source had fail-closed to `UNCERTAIN`; its cleanup-proven artifact SHA-256 is
+`d6df7ceae8aa33ed7bb006e667448b79ceb7a4543f889eb9b527ca7478978cb4`.
+An independently authorized official-UI repair returned that source to `READY`
+generation 1. One later authorized H2 process exited successfully, but its stdout was
+not retained and therefore was deliberately excluded from the evidence chain. A fresh
+authorization produced the retained D96 passing artifact SHA-256
+`07726e4e0f7348dddf7744b5480bfc0979be178245e22d3b99586d93b157505c`.
+It binds the current contract and sidecar exactly, proves cleanup, persists no raw
+credential values, and retains received/provider/denied counts of Claude `5/5/0` and
+`5/5/0`, plus Codex `10/5/5` and `8/5/3`, across 14 of the allowed 16 model turns.
+
+Two independent D96 runtime-lock builds were byte-identical at SHA-256
+`8f98f44761c3eb5c767decfbd2c73d7075725627c7dff8a03f1fbdf4a91b0df7`.
+After updating the checked runtime lock, two independently resolved production-bound
+manifests were byte-identical at SHA-256
+`3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`.
+The manifest binds 24 BenchmarkRuns and 270 CodingTask positions. It has not been run;
+only a fresh user authorization naming that exact digest may start Step 10.
 The complete post-review repository suite is `3373 passed / 13 skipped`, including
 both 8 MiB-plus streaming-event regressions, the catalog exact-byte and streaming
 JSON/UTF-8 regressions, and all long-v1 reference chains.

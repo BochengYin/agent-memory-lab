@@ -13,11 +13,14 @@ non-scoreable incident evidence. The exactly authorized D92 execution of the D91
 manifest safely stopped during the twenty-first BenchmarkRun and produced no audit,
 summary, or score. Its recurrence of the terminal `usage_sealed` surface is now
 repaired without another fixed-size Codex completed-event buffer, and the production
-evidence gates are intentionally open again. A later D94 READY-reuse check passed for
+evidence gates were intentionally opened again. A later D94 READY-reuse check passed for
 both providers, but its canonical H2 stopped before formal execution because the Codex
 app-server close path rejected an already parsed, valid terminal notification. That
-ordering race is now covered by a real-subprocess regression; fresh H2 evidence is
-still required:
+ordering race is now covered by a real-subprocess regression. After an explicit Codex
+project-source repair, D96 retained fresh passing H2 evidence, two byte-identical
+runtime-lock builds, and two byte-identical production-bound manifests. Formal execution
+is now blocked only on fresh authorization for the exact current manifest described
+below. The implementation includes:
 
 - Disposable container and process feasibility checks that do not inspect host
   credentials.
@@ -59,9 +62,11 @@ the later fixed 4 MiB event buffer. Codex now uses bounded-state selective strea
 JSON validation, so irrelevant large response fields are neither accumulated nor
 persisted; Claude retains its 4 MiB event bound. D90 H2 evidence, its runtime lock,
 and the executed D91/D92 manifest are historical because their gateway-program
-commitment predates this repair. The current formal gate is open pending fresh
-READY-reuse H2 evidence, two byte-identical runtime-lock/manifest builds, and a new
-exact-manifest authorization. Final post-repair repository verification is
+commitment predates this repair. D96 closed the replacement live-evidence and
+deterministic-build gates. The current formal gate now requires only a new authorization
+for exact manifest
+`3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`;
+Step 10 has not run for those bytes. Final post-repair repository verification is
 `3373 passed / 13 skipped`, including all 45 reference positions through their exact
 routed evaluators, both large-event streaming regressions, and the final exact-byte/
 JSON/UTF-8 review regressions.
@@ -233,8 +238,14 @@ positions 1 through 6 on Attempt 1 and reached position 7 before Agent close fai
 The remaining three runs did not start, cleanup was proven safe, and no experiment
 audit, summary, score, or report was produced. The D90 H2 result, runtime lock, and
 D91 manifest are now historical evidence only because the current gateway source and
-H2 contract commitments changed. No new exact manifest can be formed until fresh H2
-evidence and two byte-identical runtime-lock/manifest builds exist. The historical D79 manifest
+H2 contract commitments changed. D96 retained a passing H2 artifact with SHA-256
+`07726e4e0f7348dddf7744b5480bfc0979be178245e22d3b99586d93b157505c`;
+two independent runtime-lock builds were byte-identical at
+`8f98f44761c3eb5c767decfbd2c73d7075725627c7dff8a03f1fbdf4a91b0df7`, and two
+production-bound long-v1 manifests were byte-identical at
+`3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20`.
+The latter binds 24 BenchmarkRuns and 270 CodingTask positions and has not been run;
+Step 10 requires fresh authorization for that exact digest. The historical D79 manifest
 `05e8da70bf7b86cd38eda6ce8b247713592bb4137093bcd742d05e451db5c22f`
 was exactly authorized and completed all six scheduled core-v1 runs. Every disposition is
 `Scored`, every audit is `clean`, every terminal summary commitment re-scores from its
