@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
 
@@ -13,7 +13,15 @@ from agent_memory_lab.models.benchmark import (
     GuardVisibility,
     TaskRepositorySource,
 )
+from agent_memory_lab.models.learning_evidence import EvaluationSemanticCommitment
+from agent_memory_lab.models.learning_feedback import (
+    EvaluationPartition,
+    EvaluationPartitionStatus,
+    EvaluationPartitionVerdict,
+)
+from agent_memory_lab.models.learning_validation import require_lowercase_sha256
 from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
+from agent_memory_lab.models.memory import validate_stable_identifier
 from agent_memory_lab.models.outcomes import IncidentActor
 from agent_memory_lab.models.policies import PhaseDeadlinePolicy, ResolvedPolicies
 
@@ -59,12 +67,23 @@ class EvaluationInvocation:
     visibility: GuardVisibility
     order: int
     expected_phase: ExpectedEvaluationPhase = ExpectedEvaluationPhase.ALL_SNAPSHOTS
+    # Transient learning-v1 routing metadata.  `compare=False` deliberately keeps
+    # schema-1 RunRecord bytes and resume decoding byte-compatible with historical
+    # core-v1/long-v1 records.  Learning evidence persists the derived safe
+    # partition verdicts in its own versioned types instead.
+    partition: EvaluationPartition | None = field(
+        default=None,
+        compare=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if not self.invocation_id or not self.guard_id:
             raise ValueError("invocation_id and guard_id must not be empty")
         if isinstance(self.order, bool) or self.order <= 0:
             raise ValueError("invocation order must be positive")
+        if self.partition is not None and type(self.partition) is not EvaluationPartition:
+            raise ValueError("partition must be an EvaluationPartition or None")
 
     def runs_in(self, phase: EvaluationPhase) -> bool:
         return self.expected_phase is ExpectedEvaluationPhase.ALL_SNAPSHOTS or (
@@ -87,9 +106,13 @@ class EvaluationInvocationPlan:
         ):
             raise ValueError("required_partitions must be a frozenset of GuardVisibility values")
         invocation_ids = [invocation.invocation_id for invocation in self.invocations]
-        guard_ids = [invocation.guard_id for invocation in self.invocations]
-        if len(invocation_ids) != len(set(invocation_ids)) or len(guard_ids) != len(set(guard_ids)):
-            raise ValueError("invocation ids and guard ids must be unique")
+        guard_partition_ids = [
+            (invocation.guard_id, invocation.partition) for invocation in self.invocations
+        ]
+        if len(invocation_ids) != len(set(invocation_ids)) or len(guard_partition_ids) != len(
+            set(guard_partition_ids)
+        ):
+            raise ValueError("invocation ids and guard ids must be unique within a partition")
         if [invocation.order for invocation in self.invocations] != list(
             range(1, len(self.invocations) + 1)
         ):
@@ -125,6 +148,38 @@ class EvaluationInvocationPlan:
             required_partitions=frozenset(guard.visibility for guard in guards),
         )
 
+    @classmethod
+    def learning_target_regression(
+        cls,
+        guards: tuple[AuthoritativeGuardDescriptor, ...],
+    ) -> EvaluationInvocationPlan:
+        ordered_guards = tuple(
+            guard for guard in guards if guard.visibility is GuardVisibility.VISIBLE
+        ) + tuple(guard for guard in guards if guard.visibility is GuardVisibility.HIDDEN)
+        invocations: list[EvaluationInvocation] = []
+        for guard in ordered_guards:
+            plan = guard.repository_test
+            if plan is None or not plan.fail_to_pass or not plan.pass_to_pass:
+                raise ValueError(
+                    "learning target/regression plan requires repository tests with "
+                    "fail_to_pass and pass_to_pass selectors"
+                )
+            for partition in (EvaluationPartition.TARGET, EvaluationPartition.REGRESSION):
+                invocations.append(
+                    EvaluationInvocation(
+                        invocation_id=f"guard:{guard.guard_id}:{partition.value}",
+                        guard_id=guard.guard_id,
+                        visibility=guard.visibility,
+                        order=len(invocations) + 1,
+                        expected_phase=guard.expected_phase,
+                        partition=partition,
+                    )
+                )
+        return cls(
+            invocations=tuple(invocations),
+            required_partitions=frozenset(guard.visibility for guard in guards),
+        )
+
     @property
     def required_invocation_count(self) -> int:
         return len(self.invocations)
@@ -141,6 +196,13 @@ class TestObservation:
     outcome: TestOutcome
     execution_state: TestExecutionState
     attribution: EvaluationAttribution
+    # See EvaluationInvocation.partition: this is control-plane routing state,
+    # never a new field in the legacy RunRecord schema.
+    partition: EvaluationPartition | None = field(
+        default=None,
+        compare=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if not self.invocation_id or not self.test_id:
@@ -153,6 +215,8 @@ class TestObservation:
         ):
             if not isinstance(value, enum_type):
                 raise ValueError(f"{field_name} must be a {enum_type.__name__}")
+        if self.partition is not None and type(self.partition) is not EvaluationPartition:
+            raise ValueError("partition must be an EvaluationPartition or None")
         if self.outcome is TestOutcome.TIMEOUT and (
             self.execution_state is not TestExecutionState.TIMED_OUT
             or self.attribution is not EvaluationAttribution.CANDIDATE
@@ -196,9 +260,48 @@ class EvaluationSnapshot:
         invocation_ids = [observation.invocation_id for observation in self.observations]
         if len(invocation_ids) != len(set(invocation_ids)):
             raise ValueError("snapshot invocation ids must be unique")
-        test_ids = [observation.test_id for observation in self.observations]
-        if len(test_ids) != len(set(test_ids)):
-            raise ValueError("snapshot test ids must be unique")
+        test_partition_ids = [
+            (observation.test_id, observation.partition)
+            for observation in self.observations
+        ]
+        if len(test_partition_ids) != len(set(test_partition_ids)):
+            raise ValueError("snapshot test ids must be unique within each partition")
+
+
+def derive_evaluation_partition_verdicts(
+    observations: tuple[TestObservation, ...],
+) -> tuple[EvaluationPartitionVerdict, ...]:
+    """Derive safe target/regression verdicts without consulting private details."""
+    if type(observations) is not tuple or any(
+        type(observation) is not TestObservation for observation in observations
+    ):
+        raise ValueError("observations must be a tuple of TestObservation values")
+    partitioned = tuple(
+        observation for observation in observations if observation.partition is not None
+    )
+    if partitioned and len(partitioned) != len(observations):
+        raise ValueError("partitioned evaluation cannot mix unpartitioned observations")
+    verdicts: list[EvaluationPartitionVerdict] = []
+    for partition in (EvaluationPartition.TARGET, EvaluationPartition.REGRESSION):
+        selected = tuple(
+            observation
+            for observation in partitioned
+            if observation.partition is partition
+        )
+        if not selected:
+            continue
+        if any(
+            observation.attribution is EvaluationAttribution.INFRASTRUCTURE
+            or observation.outcome is TestOutcome.NOT_RUN
+            for observation in selected
+        ):
+            status = EvaluationPartitionStatus.INFRASTRUCTURE_FAILURE
+        elif all(observation.outcome is TestOutcome.PASS for observation in selected):
+            status = EvaluationPartitionStatus.PASS
+        else:
+            status = EvaluationPartitionStatus.FAIL
+        verdicts.append(EvaluationPartitionVerdict(partition, status))
+    return tuple(verdicts)
 
 
 @dataclass(frozen=True)
@@ -240,6 +343,11 @@ class EvaluationExecutionResult:
     phase_evidence_id: str
     invocation_evidence_ids: tuple[str, ...]
     infrastructure_failure_reason: str | None = None
+    semantic_commitment: EvaluationSemanticCommitment | None = field(
+        default=None,
+        compare=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if type(self.private_result) is not PrivateEvaluationResult:
@@ -259,6 +367,12 @@ class EvaluationExecutionResult:
             or not self.infrastructure_failure_reason
         ):
             raise ValueError("infrastructure_failure_reason must be a non-empty string or None")
+        if self.semantic_commitment is not None and type(
+            self.semantic_commitment
+        ) is not EvaluationSemanticCommitment:
+            raise ValueError(
+                "semantic_commitment must be an EvaluationSemanticCommitment or None"
+            )
         if len(self.invocation_evidence_ids) != len(set(self.invocation_evidence_ids)):
             raise ValueError("invocation_evidence_ids must be unique")
         if self.phase_evidence_id in self.invocation_evidence_ids:
@@ -297,6 +411,26 @@ class EvaluationExecutionResult:
 
 
 @dataclass(frozen=True)
+class EvaluatorSemanticDescriptor:
+    """Safe evaluator identity supplied by the harness on an evaluation request."""
+
+    evaluator_id: str
+    evaluator_runtime_sha256: str
+    evaluator_configuration_sha256: str
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("evaluator_id", self.evaluator_id)
+        require_lowercase_sha256(
+            "evaluator_runtime_sha256",
+            self.evaluator_runtime_sha256,
+        )
+        require_lowercase_sha256(
+            "evaluator_configuration_sha256",
+            self.evaluator_configuration_sha256,
+        )
+
+
+@dataclass(frozen=True)
 class EvaluationPhaseRequest:
     snapshot_id: str
     phase: EvaluationPhase
@@ -310,12 +444,24 @@ class EvaluationPhaseRequest:
     policies: ResolvedPolicies
     candidate_python_path: PurePosixPath = PurePosixPath(".")
     repository_source: TaskRepositorySource | None = None
+    evaluator_semantic_descriptor: EvaluatorSemanticDescriptor | None = field(
+        default=None,
+        compare=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy_resolution_id, str) or not self.policy_resolution_id:
             raise ValueError("policy_resolution_id must be a non-empty string")
         if not isinstance(self.policies, ResolvedPolicies):
             raise ValueError("policies must be ResolvedPolicies")
+        if self.evaluator_semantic_descriptor is not None and type(
+            self.evaluator_semantic_descriptor
+        ) is not EvaluatorSemanticDescriptor:
+            raise ValueError(
+                "evaluator_semantic_descriptor must be an "
+                "EvaluatorSemanticDescriptor or None"
+            )
         if (
             not isinstance(self.candidate_python_path, PurePosixPath)
             or self.candidate_python_path.is_absolute()
@@ -371,9 +517,11 @@ def validate_evaluation_result_for_request(
         raise ValueError(
             "evaluation result observations must exactly match the phase invocation plan"
         )
-    test_ids = tuple(observation.test_id for observation in observations)
-    if len(test_ids) != len(set(test_ids)):
-        raise ValueError("evaluation observation test ids must be unique")
+    test_partition_ids = tuple(
+        (observation.test_id, observation.partition) for observation in observations
+    )
+    if len(test_partition_ids) != len(set(test_partition_ids)):
+        raise ValueError("evaluation observation test ids must be unique within each partition")
 
     guards = {guard.guard_id: guard for guard in request.authoritative_guards}
     for observation, invocation in zip(observations, expected_invocations, strict=True):
@@ -385,6 +533,8 @@ def validate_evaluation_result_for_request(
             or observation.visibility is not guard.visibility
         ):
             raise ValueError("evaluation observation visibility does not match its guard")
+        if observation.partition is not invocation.partition:
+            raise ValueError("evaluation observation partition does not match its invocation")
 
     infrastructure_reason = result.infrastructure_failure_reason
     if infrastructure_reason == "":

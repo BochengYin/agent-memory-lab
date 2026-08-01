@@ -6,11 +6,19 @@ from pathlib import PurePosixPath
 from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.models.benchmark import AuthoritativeGuardDescriptor
 from agent_memory_lab.models.evaluation import TestOutcome
+from agent_memory_lab.models.learning_feedback import EvaluationPartition
 
 
 @dataclass(frozen=True)
 class PytestEvaluator(Evaluator):
-    def build_process_arguments(self, guard: AuthoritativeGuardDescriptor) -> tuple[str, ...]:
+    def build_process_arguments(
+        self,
+        guard: AuthoritativeGuardDescriptor,
+        *,
+        partition: EvaluationPartition | None = None,
+    ) -> tuple[str, ...]:
+        if partition is not None:
+            raise ValueError("partitioned evaluation requires SWEBenchEvaluator")
         if guard.repository_test is not None:
             raise ValueError(f"repository test guard requires SWEBenchEvaluator: {guard.guard_id}")
         selector_parts = guard.selector.split("::", maxsplit=1)

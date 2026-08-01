@@ -20,6 +20,7 @@ from agent_memory_lab.models.evaluation import (
     TestObservation as Observation,
     TestOutcome as ObservationOutcome,
 )
+from agent_memory_lab.models.learning_feedback import EvaluationPartition
 from agent_memory_lab.models.regressions import (
     BehaviorRegression,
     RegressionKind,
@@ -167,6 +168,32 @@ def test_infrastructure_not_run_is_coverage_gap_not_regression_or_recovery() -> 
     assert timeline.regressions == ()
     assert timeline.recoveries == ()
     assert timeline.coverage_incomplete_guard_ids == frozenset({"visible-stable"})
+
+
+def test_legacy_regression_reducer_rejects_partitioned_learning_snapshots() -> None:
+    partitioned = EvaluationSnapshot(
+        "learning-attempt-1",
+        EvaluationPhase.ATTEMPT,
+        1,
+        1,
+        (
+            Observation(
+                "guard:visible-stable:target",
+                "visible-stable",
+                GuardVisibility.VISIBLE,
+                ObservationOutcome.FAIL,
+                ObservationExecutionState.COMPLETED,
+                EvaluationAttribution.CANDIDATE,
+                EvaluationPartition.TARGET,
+            ),
+        ),
+    )
+
+    with pytest.raises(ValueError, match="learning-v1 reducer"):
+        derive_regression_timeline(
+            guards=(guard("visible-stable", GuardVisibility.VISIBLE),),
+            snapshots=(partitioned,),
+        )
 
 
 @pytest.mark.parametrize(

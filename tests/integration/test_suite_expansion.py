@@ -113,6 +113,108 @@ def write_suite(path: Path, content_sha256: str) -> None:
     path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
 
 
+def write_learning_scenario(root: Path) -> None:
+    repository = root / "public/repository"
+    tasks = root / "public/coding_tasks"
+    hidden_guards = root / "private/hidden_tests"
+    repository.mkdir(parents=True)
+    tasks.mkdir(parents=True)
+    hidden_guards.mkdir(parents=True)
+    (repository / "product.py").write_text("answer = 42\n", encoding="utf-8")
+    (tasks / "task.md").write_text("Preserve answer.\n", encoding="utf-8")
+    patch = hidden_guards / "repository-tests.patch"
+    patch.write_text(
+        "diff --git a/tests/test_product.py b/tests/test_product.py\n"
+        "new file mode 100644\n"
+        "--- /dev/null\n"
+        "+++ b/tests/test_product.py\n"
+        "@@ -0,0 +1,5 @@\n"
+        "+def test_target():\n"
+        "+    assert True\n"
+        "+\n"
+        "+def test_regression():\n"
+        "+    assert True\n",
+        encoding="utf-8",
+    )
+    manifest = {
+        "schema_version": 2,
+        "scenario_id": "learning-sequence",
+        "version": "1",
+        "source_revision": "0123456789abcdef",
+        "repository_source_path": "public/repository",
+        "code_state_policy": "reset",
+        "coding_tasks": [
+            {
+                "coding_task_id": "preserve-answer",
+                "position": 1,
+                "specification_path": "public/coding_tasks/task.md",
+            }
+        ],
+        "authoritative_guards": [
+            {
+                "guard_id": "repository-tests",
+                "visibility": "hidden",
+                "source_path": "private/hidden_tests/repository-tests.patch",
+                "content_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
+                "evaluator_mount_path": "/authoritative/hidden/repository-tests.patch",
+                "selector": "repository-tests",
+                "role": "both",
+                "flaky_policy": "stable",
+                "expected_phase": "attempt",
+                "repository_test": {
+                    "runner": "swebench_pytest",
+                    "fail_to_pass": ["tests/test_product.py::test_target"],
+                    "pass_to_pass": ["tests/test_product.py::test_regression"],
+                },
+            }
+        ],
+    }
+    (root / "scenario.yaml").write_text(
+        yaml.safe_dump(manifest, sort_keys=False),
+        encoding="utf-8",
+    )
+
+
+def write_learning_suite(path: Path, content_sha256: str) -> None:
+    manifest = {
+        "schema_version": 2,
+        "benchmark_id": "coding_agent_memory_continuity",
+        "suite_id": "learning-v1",
+        "version": "1.0.0",
+        "scoring_protocol_id": "evaluation-driven-learning-v1",
+        "learning_policy": {
+            "max_diagnostic_attempts_per_coding_task": 3,
+            "diagnostic": {
+                "effort": "medium",
+                "absolute_timeout_seconds": 1200,
+                "no_progress_timeout_seconds": 600,
+            },
+            "capture": {
+                "effort": "low",
+                "absolute_timeout_seconds": 90,
+                "no_progress_timeout_seconds": None,
+            },
+            "unchanged_candidate_limit": 2,
+            "ordinary_unsolved_continues": True,
+            "feedback_policy": "structured_target_and_regression",
+        },
+        "phase_deadline_policy": {
+            "agent_phase_close_timeout_seconds": 10,
+            "memory_setup_timeout_seconds": 10,
+            "evaluation_invocation_timeout_seconds": 20,
+            "evaluation_phase_timeout_seconds": 50,
+            "evaluation_overhead_margin_seconds": 10,
+            "finalization_timeout_seconds": 10,
+            "memory_cleanup_timeout_seconds": 10,
+            "environment_close_timeout_seconds": 10,
+        },
+        "repository_scenarios": [
+            {"scenario_id": "learning-sequence", "content_sha256": content_sha256}
+        ],
+    }
+    path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+
 def test_suite_expansion_validates_scenario_content_hash_before_building_tasks(
     tmp_path: Path,
 ) -> None:
@@ -226,3 +328,35 @@ def test_suite_deadline_bound_uses_the_largest_task_plan_not_all_scenario_guards
     assert scenario.evaluation_invocation_plan.required_invocation_count == 4
     assert scenario.evaluation_invocation_plan_for_task(1).required_invocation_count == 2
     assert scenario.evaluation_invocation_plan_for_task(2).required_invocation_count == 2
+
+
+def test_learning_suite_expansion_binds_split_target_and_regression_plan(
+    tmp_path: Path,
+) -> None:
+    scenario_root = tmp_path / "scenarios/learning-sequence"
+    write_learning_scenario(scenario_root)
+    suite_path = tmp_path / "learning-suite.yaml"
+    write_learning_suite(suite_path, scenario_content_hash(scenario_root))
+
+    expansion = expand_benchmark_suite(suite_path, tmp_path / "scenarios")
+    scenario = expansion.repository_scenarios[0]
+    plan = scenario.learning_evaluation_invocation_plan_for_task(1)
+
+    assert [invocation.partition.value for invocation in plan.invocations] == [
+        "target",
+        "regression",
+    ]
+    assert plan.required_invocation_count == 2
+
+
+def test_learning_suite_deadline_validation_counts_both_partitions(tmp_path: Path) -> None:
+    scenario_root = tmp_path / "scenarios/learning-sequence"
+    write_learning_scenario(scenario_root)
+    suite_path = tmp_path / "learning-suite.yaml"
+    write_learning_suite(suite_path, scenario_content_hash(scenario_root))
+    manifest = yaml.safe_load(suite_path.read_text(encoding="utf-8"))
+    manifest["phase_deadline_policy"]["evaluation_phase_timeout_seconds"] = 49
+    suite_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(BenchmarkSuiteExpansionError, match="at least 50"):
+        expand_benchmark_suite(suite_path, tmp_path / "scenarios")

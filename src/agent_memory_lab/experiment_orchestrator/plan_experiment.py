@@ -58,6 +58,10 @@ def load_experiment_plan_manifest(
     manifest = MANIFEST.load_mapping(plan_manifest_path)
     MANIFEST.required_schema_version(manifest)
     suite = load_benchmark_suite(suite_manifest_path)
+    if type(suite) is not BenchmarkSuite:
+        raise ExperimentPlanValidationError(
+            "schema-2 learning suites require the learning protocol manifest planner"
+        )
     suite_id = MANIFEST.required_identifier(manifest, "suite_id")
     suite_version = MANIFEST.required_string(manifest, "suite_version")
     if suite_id != suite.suite_id or suite_version != suite.version:

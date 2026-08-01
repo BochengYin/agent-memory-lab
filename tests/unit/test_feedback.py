@@ -5,9 +5,16 @@ from agent_memory_lab.feedback.sanitized_failure_feedback import (
     FeedbackLeakViolation,
     SanitizedFailureFeedbackProjector,
 )
+from agent_memory_lab.feedback.structured_diagnostic_feedback import (
+    StructuredDiagnosticFeedbackProjector,
+)
+from agent_memory_lab.interfaces.feedback_projector import FeedbackProjectionError
 from agent_memory_lab.models.benchmark import GuardVisibility
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
+    EvaluationPartition,
+    EvaluationPartitionStatus,
+    EvaluationPartitionVerdict,
     EvaluationPhase,
     EvaluationSnapshot,
     PrivateEvaluationResult,
@@ -18,6 +25,7 @@ from agent_memory_lab.models.evaluation import (
     TestOutcome as ObservationOutcome,
 )
 from agent_memory_lab.models.feedback import PublicFeedback
+from agent_memory_lab.models.learning_feedback import StructuredDiagnosticFeedback
 
 
 @pytest.mark.parametrize(
@@ -112,6 +120,117 @@ def test_sanitized_feedback_exposes_only_typed_visible_failure_counts() -> None:
                 visible_failure_count=0,
             ),
             rendered_text=feedback.rendered_text,
+        )
+
+
+def test_structured_feedback_exposes_only_partition_verdicts_and_fixed_action_hints() -> None:
+    private_result = PrivateEvaluationResult(
+        snapshot=EvaluationSnapshot(
+            snapshot_id="attempt-1",
+            phase=EvaluationPhase.ATTEMPT,
+            task_position=1,
+            attempt_number=1,
+            observations=(
+                Observation(
+                    invocation_id="guard:hidden-secret:target",
+                    test_id="hidden-secret",
+                    visibility=GuardVisibility.HIDDEN,
+                    outcome=ObservationOutcome.FAIL,
+                    execution_state=ObservationExecutionState.COMPLETED,
+                    attribution=EvaluationAttribution.CANDIDATE,
+                    partition=EvaluationPartition.TARGET,
+                ),
+                Observation(
+                    invocation_id="guard:hidden-secret:regression",
+                    test_id="hidden-secret",
+                    visibility=GuardVisibility.HIDDEN,
+                    outcome=ObservationOutcome.PASS,
+                    execution_state=ObservationExecutionState.COMPLETED,
+                    attribution=EvaluationAttribution.CANDIDATE,
+                    partition=EvaluationPartition.REGRESSION,
+                ),
+            ),
+        ),
+        correctness=TaskCorrectnessVerdict.FAIL,
+        details=(
+            PrivateTestDetail(
+                invocation_id="guard:hidden-secret:target",
+                stdout="private assertion value",
+                stderr="/private/hidden_tests/test_secret.py",
+            ),
+        ),
+    )
+
+    feedback = StructuredDiagnosticFeedbackProjector().project(
+        source_attempt_id="run-1:task-1:attempt-1",
+        private_result=private_result,
+    )
+
+    assert type(feedback) is StructuredDiagnosticFeedback
+    assert feedback.partition_verdicts == (
+        EvaluationPartitionVerdict(
+            EvaluationPartition.TARGET,
+            EvaluationPartitionStatus.FAIL,
+        ),
+        EvaluationPartitionVerdict(
+            EvaluationPartition.REGRESSION,
+            EvaluationPartitionStatus.PASS,
+        ),
+    )
+    assert feedback.action_hints == (
+        "Revisit the requested behavior and its edge cases.",
+    )
+    assert feedback.rendered_text == (
+        "Evaluation failed. Target checks did not pass. "
+        "Revisit the requested behavior and its edge cases. "
+        "Regression checks passed."
+    )
+    for forbidden in (
+        "hidden-secret",
+        "private assertion value",
+        "test_secret.py",
+        "hidden_tests",
+    ):
+        assert forbidden not in repr(feedback)
+        assert forbidden not in feedback.rendered_text
+
+
+def test_structured_feedback_rejects_infrastructure_results() -> None:
+    private_result = PrivateEvaluationResult(
+        snapshot=EvaluationSnapshot(
+            snapshot_id="attempt-1",
+            phase=EvaluationPhase.ATTEMPT,
+            task_position=1,
+            attempt_number=1,
+            observations=(
+                Observation(
+                    invocation_id="guard:hidden-secret:target",
+                    test_id="hidden-secret",
+                    visibility=GuardVisibility.HIDDEN,
+                    outcome=ObservationOutcome.NOT_RUN,
+                    execution_state=ObservationExecutionState.NOT_RUN,
+                    attribution=EvaluationAttribution.INFRASTRUCTURE,
+                    partition=EvaluationPartition.TARGET,
+                ),
+                Observation(
+                    invocation_id="guard:hidden-secret:regression",
+                    test_id="hidden-secret",
+                    visibility=GuardVisibility.HIDDEN,
+                    outcome=ObservationOutcome.NOT_RUN,
+                    execution_state=ObservationExecutionState.NOT_RUN,
+                    attribution=EvaluationAttribution.INFRASTRUCTURE,
+                    partition=EvaluationPartition.REGRESSION,
+                ),
+            ),
+        ),
+        correctness=TaskCorrectnessVerdict.INFRASTRUCTURE_FAILURE,
+        details=(),
+    )
+
+    with pytest.raises(FeedbackProjectionError, match="infrastructure"):
+        StructuredDiagnosticFeedbackProjector().project(
+            source_attempt_id="run-1:task-1:attempt-1",
+            private_result=private_result,
         )
 
 

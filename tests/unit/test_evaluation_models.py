@@ -9,12 +9,17 @@ from agent_memory_lab.models.benchmark import (
     FlakyPolicy,
     GuardRole,
     GuardVisibility,
+    RepositoryTestPlan,
+    RepositoryTestRunner,
 )
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
     EvaluationExecutionResult,
     EvaluationInvocation,
     EvaluationInvocationPlan,
+    EvaluationPartition,
+    EvaluationPartitionStatus,
+    EvaluationPartitionVerdict,
     EvaluationPhase,
     EvaluationPhaseRequest,
     EvaluationSnapshot,
@@ -26,6 +31,7 @@ from agent_memory_lab.models.evaluation import (
     TestExecutionState as ObservationExecutionState,
     TestObservation as Observation,
     TestOutcome as ObservationOutcome,
+    derive_evaluation_partition_verdicts,
     validate_evaluation_result_for_request,
 )
 from agent_memory_lab.models.feedback import FeedbackPolicy
@@ -112,6 +118,49 @@ def test_invocation_plan_always_places_visible_guards_before_hidden_guards() -> 
     ]
 
 
+def test_learning_invocation_plan_splits_target_and_regression_without_changing_legacy() -> None:
+    hidden = replace(
+        guard("hidden-guard", GuardVisibility.HIDDEN),
+        repository_test=RepositoryTestPlan(
+            runner=RepositoryTestRunner.SWEBENCH_PYTEST,
+            fail_to_pass=("tests/test_feature.py::test_target",),
+            pass_to_pass=("tests/test_feature.py::test_regression",),
+        ),
+    )
+
+    learning = EvaluationInvocationPlan.learning_target_regression((hidden,))
+    legacy = EvaluationInvocationPlan.sequential((hidden,))
+
+    assert [invocation.invocation_id for invocation in learning.invocations] == [
+        "guard:hidden-guard:target",
+        "guard:hidden-guard:regression",
+    ]
+    assert [invocation.partition for invocation in learning.invocations] == [
+        EvaluationPartition.TARGET,
+        EvaluationPartition.REGRESSION,
+    ]
+    assert [invocation.invocation_id for invocation in legacy.invocations] == [
+        "guard:hidden-guard"
+    ]
+    assert legacy.invocations[0].partition is None
+
+
+def test_learning_invocation_plan_revalidates_both_repository_selector_sets() -> None:
+    repository_test = RepositoryTestPlan(
+        runner=RepositoryTestRunner.SWEBENCH_PYTEST,
+        fail_to_pass=("tests/test_feature.py::test_target",),
+        pass_to_pass=("tests/test_feature.py::test_regression",),
+    )
+    hidden = replace(
+        guard("hidden-guard", GuardVisibility.HIDDEN),
+        repository_test=repository_test,
+    )
+    object.__setattr__(repository_test, "fail_to_pass", ())
+
+    with pytest.raises(ValueError, match="fail_to_pass and pass_to_pass"):
+        EvaluationInvocationPlan.learning_target_regression((hidden,))
+
+
 def test_invocation_plan_rejects_visible_guard_after_hidden_guard() -> None:
     with pytest.raises(ValueError, match="visible invocations must precede hidden"):
         EvaluationInvocationPlan(
@@ -153,6 +202,69 @@ def test_observation_rejects_timeout_without_typed_execution_and_attribution() -
             execution_state=ObservationExecutionState.NOT_RUN,
             attribution=EvaluationAttribution.CANDIDATE,
         )
+
+
+def test_partition_verdicts_are_derived_only_from_partitioned_observations() -> None:
+    observations = (
+        Observation(
+            invocation_id="guard:task-tests:target",
+            test_id="task-tests",
+            visibility=GuardVisibility.HIDDEN,
+            outcome=ObservationOutcome.FAIL,
+            execution_state=ObservationExecutionState.COMPLETED,
+            attribution=EvaluationAttribution.CANDIDATE,
+            partition=EvaluationPartition.TARGET,
+        ),
+        Observation(
+            invocation_id="guard:task-tests:regression",
+            test_id="task-tests",
+            visibility=GuardVisibility.HIDDEN,
+            outcome=ObservationOutcome.PASS,
+            execution_state=ObservationExecutionState.COMPLETED,
+            attribution=EvaluationAttribution.CANDIDATE,
+            partition=EvaluationPartition.REGRESSION,
+        ),
+    )
+
+    assert derive_evaluation_partition_verdicts(observations) == (
+        EvaluationPartitionVerdict(
+            EvaluationPartition.TARGET,
+            EvaluationPartitionStatus.FAIL,
+        ),
+        EvaluationPartitionVerdict(
+            EvaluationPartition.REGRESSION,
+            EvaluationPartitionStatus.PASS,
+        ),
+    )
+
+    EvaluationSnapshot(
+        snapshot_id="partitioned-snapshot",
+        phase=EvaluationPhase.ATTEMPT,
+        task_position=1,
+        attempt_number=1,
+        observations=observations,
+    )
+
+
+def test_partition_verdict_preserves_infrastructure_failure_as_typed_state() -> None:
+    observations = (
+        Observation(
+            invocation_id="guard:task-tests:target",
+            test_id="task-tests",
+            visibility=GuardVisibility.HIDDEN,
+            outcome=ObservationOutcome.NOT_RUN,
+            execution_state=ObservationExecutionState.NOT_RUN,
+            attribution=EvaluationAttribution.INFRASTRUCTURE,
+            partition=EvaluationPartition.TARGET,
+        ),
+    )
+
+    assert derive_evaluation_partition_verdicts(observations) == (
+        EvaluationPartitionVerdict(
+            EvaluationPartition.TARGET,
+            EvaluationPartitionStatus.INFRASTRUCTURE_FAILURE,
+        ),
+    )
 
 
 @pytest.mark.parametrize(

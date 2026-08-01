@@ -14,6 +14,7 @@ from agent_memory_lab.models.benchmark import (
     RepositoryTestPlan,
     RepositoryTestRunner,
 )
+from agent_memory_lab.models.evaluation import EvaluationPartition
 
 
 def _guard(runner: RepositoryTestRunner) -> AuthoritativeGuardDescriptor:
@@ -51,6 +52,25 @@ def test_swebench_pytest_arguments_are_shell_free_and_bounded() -> None:
         "tests/test_feature.py::test_feature",
         "tests/test_feature.py::test_regression",
     )
+
+
+def test_swebench_pytest_selects_target_and_regression_partitions_independently() -> None:
+    evaluator = SWEBenchEvaluator()
+    guard = _guard(RepositoryTestRunner.SWEBENCH_PYTEST)
+
+    target = evaluator.build_process_arguments(
+        guard,
+        partition=EvaluationPartition.TARGET,
+    )
+    regression = evaluator.build_process_arguments(
+        guard,
+        partition=EvaluationPartition.REGRESSION,
+    )
+
+    assert target[-1:] == ("tests/test_feature.py::test_feature",)
+    assert "tests/test_feature.py::test_regression" not in target
+    assert regression[-1:] == ("tests/test_feature.py::test_regression",)
+    assert "tests/test_feature.py::test_feature" not in regression
 
 
 def test_swebench_pytest_uses_patch_paths_and_k_for_bare_names() -> None:

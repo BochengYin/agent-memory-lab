@@ -4,6 +4,12 @@
 replace or mutate `core-v1`; the completed `core-v1` formal results remain
 historically comparable.
 
+> Historical protocol note: this document continues to describe the unchanged
+> `long-v1` ordered-progress and formal benchmark execution history, including
+> D97. The new failure-to-memory-to-later-use experiment is versioned separately as
+> [`learning-v1`](learning-v1.md). It does not reinterpret or amend any
+> `long-v1` outcome, artifact, authorization, or score.
+
 ## Suite contents
 
 | RepositoryScenario | Source | Ordered CodingTasks | Purpose |

@@ -16,6 +16,7 @@ from agent_memory_lab.implementations.execution.docker import (
     EvaluatorResourceProfile,
     RepositoryRevisionEvaluatorBinding,
 )
+from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.models.benchmark import (
     AuthoritativeGuardDescriptor,
     ExpectedEvaluationPhase,
@@ -28,6 +29,7 @@ from agent_memory_lab.models.benchmark import (
 )
 from agent_memory_lab.models.evaluation import (
     EvaluationAttribution,
+    EvaluationInvocation,
     EvaluationInvocationPlan,
     EvaluationPhase,
     EvaluationPhaseRequest,
@@ -35,6 +37,7 @@ from agent_memory_lab.models.evaluation import (
     TestOutcome as ObservationOutcome,
 )
 from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.learning_feedback import EvaluationPartition
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecycleTerminationReason,
@@ -204,6 +207,25 @@ class SequenceClock:
         return self._last
 
 
+class PartitionRecordingEvaluator(Evaluator):
+    def __init__(self) -> None:
+        self.partitions: list[EvaluationPartition | None] = []
+
+    def build_process_arguments(
+        self,
+        guard: AuthoritativeGuardDescriptor,
+        *,
+        partition: EvaluationPartition | None = None,
+    ) -> tuple[str, ...]:
+        del guard
+        self.partitions.append(partition)
+        return ("true",)
+
+    def classify_completed_process(self, exit_code: int, output: str) -> ObservationOutcome:
+        del output
+        return ObservationOutcome.PASS if exit_code == 0 else ObservationOutcome.FAIL
+
+
 def resolved_policies(deadlines: PhaseDeadlinePolicy) -> ResolvedPolicies:
     attempt_policy = AttemptPolicy(1, 5)
     return ResolvedPolicies(
@@ -296,6 +318,56 @@ def test_evaluator_uses_the_scenario_candidate_python_path(tmp_path: Path) -> No
     )
     assert "PYTHONPATH=/workspace/src" in environment_values
     assert execution.result.passed is True
+
+
+def test_docker_evaluation_preserves_target_regression_partition_through_execution(
+    tmp_path: Path,
+) -> None:
+    request = evaluation_request(tmp_path)
+    guard = request.authoritative_guards[0]
+    request = replace(
+        request,
+        policies=resolved_policies(PhaseDeadlinePolicy(2, 2, 1, 3, 1, 2, 2, 2)),
+        invocation_plan=EvaluationInvocationPlan(
+            invocations=(
+                EvaluationInvocation(
+                    "guard:guard-1:target",
+                    guard.guard_id,
+                    guard.visibility,
+                    1,
+                    partition=EvaluationPartition.TARGET,
+                ),
+                EvaluationInvocation(
+                    "guard:guard-1:regression",
+                    guard.guard_id,
+                    guard.visibility,
+                    2,
+                    partition=EvaluationPartition.REGRESSION,
+                ),
+            ),
+            required_partitions=frozenset({GuardVisibility.VISIBLE}),
+        ),
+    )
+    runner = ScriptedDockerRunner()
+    evaluator = PartitionRecordingEvaluator()
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="partition-image",
+        evaluator=evaluator,
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+
+    execution = environment.run_evaluation_phase(request)
+
+    assert evaluator.partitions == [
+        EvaluationPartition.TARGET,
+        EvaluationPartition.REGRESSION,
+    ]
+    assert [observation.partition for observation in execution.result.snapshot.observations] == [
+        EvaluationPartition.TARGET,
+        EvaluationPartition.REGRESSION,
+    ]
 
 
 def test_repository_revision_selects_exact_evaluator_image_and_resources(

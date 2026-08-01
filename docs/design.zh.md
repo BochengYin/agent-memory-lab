@@ -1,4 +1,4 @@
-# Agent Memory Lab 设计方案 v8.2
+# Agent Memory Lab 设计方案 v8.3
 
 v2 的重点不是增加更多架构术语，而是让名称直接说明用途。本文统一替换了
 `world / domain / port / adapter / arm / trial / gold` 等不容易直觉理解的名称，
@@ -56,6 +56,18 @@ pause status、records commitments 与 remaining suffix 的 exact bytes，并取
 paused/blocked archive 必须在 pinned artifact root 下逐级 no-follow 打开，并在 retry/并发 mkdir winner
 情形也于发布或 move 前重新 fsync 每个父链接；恢复的 `RunAbort` 必须重证 incident
 kind/actor/integrity 到 excluded disposition 的精确映射。
+
+v8.3 新增独立的 `learning-v1` evaluation-driven learning protocol，不改写 `core-v1` 或
+`long-v1`。它把实验问题从“在 fail-fast Attempt 上限内一次解出”改成“权威失败是否形成 durable
+memory，并在下一道 CodingTask 的全新 session 中被回忆和应用”。每题最多三次 medium-effort
+diagnostic（absolute 1200 秒、trusted no-progress 600 秒），每次失败公开 target/regression 两类固定
+behavior-only feedback；exact candidate 与 evaluator semantics 未变时复用 sealed evaluation，连续两次
+未变即停止 diagnostic。仍未解出时执行一次 low-effort、90 秒、candidate-read-only capture phase，封存
+`Unsolved` 后继续下一题。任一 evidence/lifecycle failure 产生 scoreless partial；只有完整 sequence 与
+experiment all-terminal barrier 都满足时才允许生成明确标注的 non-formal method-performance report；
+它们只是正式评分的必要条件，不是授权。当前 `formal_score_allowed=false`，production 继续 fail closed，
+直到 Claude/Codex 分别取得 phase-specific fresh runtime evidence、新 runtime/manifest commitments 与新的
+exact authorization。详细协议见 [`learning-v1.md`](learning-v1.md)。
 
 Agent 生命周期以 CodingTask 为单位：一个 CodingTask 创建一个 `CodingTaskSession`，该 CodingTask 的所有
 Attempts 都在同一个 session 中继续；CodingTask 结束后销毁 session，下一个 CodingTask 使用全新
@@ -562,6 +574,256 @@ tracing 细节，因此不能声明 observer coverage。harness 再独立记录�
 但运行中没有观察到使用证据，仍是有效实验结果，因为 discoverability 和 activation 本来就是完整
 mechanism 表现的一部分。coverage 不完整只降低诊断证据强度，不单独使 Run invalid。
 
+## learning-v1 evaluation-driven learning protocol
+
+`core-v1` 与 `long-v1` 的 ordered-progress protocol 回答“在 Attempt 上限内能完成多少有序工作”；
+`learning-v1` 回答另一个问题：一次权威评估失败后，Agent 是否得到足够而安全的行为反馈，机制是否把
+它写入 durable memory，下一道 CodingTask 的全新 session 是否回忆并应用了这份信息。它是 schema-2
+`LearningBenchmarkSuite`，不是给 `long-v1` 临时覆盖 AttemptPolicy，也不回写任何历史 outcome 或 score。
+
+retained D97 execution 能证明前 9 个 BenchmarkRuns 都在 position 1 耗尽 5 Attempts，却不能证明
+“hidden tests 天生太难”或“所有 memory mechanism 都无效”。旧协议在 miss 后终止观察窗口，也没有把
+failure projection、capture、fresh-session recall 与 application 分成可验证 evidence。安全 aggregate
+timing metadata 还显示：68 个已完成 evaluation phases 合计约 205.9 秒、均值约 3.028 秒；48 个已观察
+candidate-work intervals 合计约 472 秒、均值约 9.833 秒；另有一个 Agent phase 用满 7200 秒并支配
+wall-clock。这些只是 historical descriptive aggregates，不读取 private evaluator detail，也不形成新的
+mechanism comparison。它们说明 retained sample 的主要 workflow 风险是无效重复与巨大 stall ceiling，
+不是 evaluator 自身的平均执行时间。
+
+canonical learning policy 固定为：
+
+| Policy field | `learning-v1` value |
+|---|---:|
+| `max_diagnostic_attempts_per_coding_task` | 3 |
+| diagnostic effort | `medium` |
+| diagnostic absolute / no-progress deadline | 1200 / 600 seconds |
+| `unchanged_candidate_limit` | 2 |
+| capture effort / absolute deadline | `low` / 90 seconds |
+| capture no-progress deadline | `null`（不适用） |
+| `ordinary_unsolved_continues` | `true` |
+| feedback policy | `structured_target_and_regression` |
+
+### Structured behavior-only feedback
+
+Private evaluator 仍运行 hash-pinned authoritative assets，并保留完整 private result。每次 diagnostic
+evaluation 未通过时，唯一允许越过 private-to-Agent seam 的
+`StructuredDiagnosticFeedback` 只有两个有序 partition：
+
+```text
+target:     pass | fail
+regression: pass | fail
+```
+
+projection 可以给出固定 action hints：“重新检查 requested behavior 与 edge cases”和“修改时保留
+existing behavior”。它不能包含 hidden test id/name、selector、path、assertion、source、raw output、
+trace、private evaluator implementation、provider payload、credential 或 candidate patch。这样 Agent
+能知道失败属于 target behavior、regression behavior 或两者，而不会得到 hidden suite 的答案。
+`infrastructure_failure` 不允许投影成 feedback；该路径产生 typed partial，不能伪装成普通行为失败。
+
+### Diagnostic、exact reuse 与 Unsolved continuation
+
+一个 position 使用同一个 CodingTaskSession 执行最多三次 diagnostic Attempts；每轮依次封存 Agent
+phase、candidate evidence，以及 fresh evaluation 或 exact reuse。通过必须同时满足 target 与 regression。
+未通过则发布本轮 structured feedback 供下一 Attempt 使用。
+
+diagnostic Agent phase 不是 scheduler thread 内不可取消的同步 provider call。每轮先取得
+`LearningDiagnosticHandle`，其 `start_async` 必须把 Agent 放到独立 execution context 后立即返回；只有在
+harness 已 freeze evaluator snapshot 且撤销该 invocation 的 candidate-write grant 后，handle 才能发布
+candidate completion。`LearningDiagnosticSupervisor` 独占 monotonic clock、completion timestamp、trusted
+progress sequence 与 deadline race：600 秒 no-progress 只允许严格连续的
+`model_response_completed` / `authoritative_tool_action_completed` 重置，1200 秒 absolute 不因任何 progress
+延后。completion 必须严格早于两条 deadline；在 deadline 时刻或之后到达的 late candidate 一律关闭
+ingress、拒绝 evaluator，不得在 cleanup race 中重新进入结果。
+
+任一 diagnostic deadline 触发固定且 exactly-once 的 `revoke → stop → reap → drain`。manifest 绑定
+`equal-four-step-bounded-v1`，把 `agent_phase_close` 总预算固定均分为四个顺序 control-operation budgets；
+supervisor 必须在 revoke 前锚定一条共享 aggregate start/deadline，每一步同时受 quarter-share 与剩余
+aggregate budget 约束。这两个 aggregate timestamps 进入 allowlisted lifecycle evidence，step 间空档不得
+把总预算外的四步伪装成 completed；某一步 unproven 后仍依次尝试其余安全 cleanup，但不得认证为完整关闭。
+每一步都必须异步启动并通过 bounded wait 返回 typed completion。四步全 proven 时产生 scoreless
+`DIAGNOSTIC_LIVENESS_STOPPED` partial；任何一步 timeout、operation failure、completion 类型/step 不匹配或
+无法证明时产生 scoreless `DIAGNOSTIC_STOP_BLOCKED` partial。二者都不是 ordinary `Unsolved` 或 evaluator
+infrastructure failure，也不会启动 evaluator/capture。stop evidence 绑定 exact Attempt id、position/Attempt
+number、Agent session、provider-session generation 与 session-start MemoryState；随后同步 session-close seam
+复用这份 lifecycle evidence：`agent_phase_close` 必须记录指向该 exact lifecycle evidence id 的
+`ReusedTiming`，不得再次执行或再占一份 Agent-close timeout budget；close aggregate 只覆盖后续
+finalization、memory、credential、environment 与 isolation surfaces，不能把 late candidate 写入 partial。
+close evidence 还必须逐项复制 lifecycle 的 completed、grant revoked、process stopped/reaped 与 streams
+drained facts；seal/status 重验两者完全一致。若 exact reused lifecycle 不完整、逐项 facts 一致且后续 close
+surfaces 全部安全，partial 保留 `DIAGNOSTIC_STOP_BLOCKED`；若后续 close 不安全，或 started work 缺少可用
+close evidence，则升级为 `POSITION_CLOSE_UNPROVEN`。两者都不能伪装成 infrastructure failure。
+
+exact reuse 只接受立即前一 Attempt 的下列全部事实：
+
+- current delta lineage 的 base 等于前一 evaluator snapshot tree；
+- current 与 source candidate product-tree SHA-256 完全相等；
+- evaluator id/runtime/configuration/invocation plan/authoritative guard assets 的
+  `EvaluationSemanticCommitment` 完全相等；
+- source evaluation 已完成、可计分且没有 infrastructure failure。
+
+满足时记录 `EvaluationReuseEvidence`、source evidence id 与 `ReusedTiming`，并明确
+`evaluator_not_invoked=true`；任何 tree、lineage、semantics 或 source eligibility drift 都重新执行
+evaluator，不能猜测结果。Attempt 2 exact-unchanged 形成 streak 1；Attempt 3 再次 exact-unchanged
+形成 streak 2 并以 `consecutive_unchanged_limit` 停止。all-unchanged 三轮路径因此只运行一次 evaluator，
+但仍完整保留三轮 Agent/candidate evidence。
+
+`EvaluationSemanticCommitment` 不能由 caller 以 opaque hashes 自报。harness 必须从实际 typed
+`EvaluationPhaseRequest` 用 domain-separated canonical JSON 编译：evaluator id/runtime/configuration、
+invocation identity/visibility/order/phase/target-regression partition 与 required partitions；每个 authoritative
+guard 的 id、visibility、source/mount path、content hash、selector、role、flaky policy、expected phase、active
+positions 及安全的 repository-test routing 字段；另以 `evaluation_request_context_sha256` 绑定 request phase、
+candidate Python path、repository source bundle/revision/upstream、policy resolution id 与完整 resolved policies。
+公开 evidence 只保留这些 canonical payload 的 digest，不披露 private evaluator 内容。candidate、manifest
+expectation 与 evaluator result 必须同时等于 compiled commitment，任一 request field drift 都 fail closed。
+
+若三轮上限或 unchanged cutoff 后仍未通过，position 的普通终态是 `Unsolved`。它不是 legacy
+`Exhausted`、`BenchmarkRunOutcome.FailedAt` 或任何 invalid disposition。只要后述 capture 与 close
+evidence 完整，scheduler 必须进入下一 CodingTask，不能因“这题没解出”终止对 memory learning 的观察。
+
+### Capture-only 与 fresh-session N+1 evidence
+
+最后一份 failed structured feedback 触发恰好一次 `LearningCaptureRequest`。capture 是独立的
+low-effort 90-second Agent phase，不是第四次 Attempt，不运行 evaluator，也没有 no-progress clock。
+它只把 behavior-level diagnostic 写入机制声明的 durable MemoryState；candidate code 在此阶段只读，
+manifest 绑定 `candidate-read-only-workspace-lease-v1`；harness 在 Agent start 前为 exact session、capture id
+与 candidate tree 签发 read-only lease，并封存 lease/enforcement ids、pre-start activation、全阶段没有
+candidate write capability、zero write attempts 与 lease close。`candidate_tree_before_sha256` 必须等于
+`candidate_tree_after_sha256`，但这只是 secondary integrity check：中途写入后复原仍违反 lease 并 fail
+closed。evidence 另行绑定 final Attempt/
+feedback ids、memory before/after hashes、measured timing、grant revoked、process reaped 与 streams
+drained。capture timeout、code mutation、identity drift 或 close-barrier 缺失都使 sequence partial，不能
+降级为普通 `Unsolved`。memory before/after 未变化仍是一条真实完成的 capture attempt，但
+`memory_write_observed=false`，不能提升为 captured learning signal。
+
+position N 完整关闭后销毁其 CodingTaskSession、credential/environment 和 task-scoped surfaces；position
+N+1 必须使用未出现过的新 session id 与 provider-session generation；同一 position 的全部 Attempts 必须
+绑定相同 generation 与 session-start MemoryState。每个 position close（包括 solved 与 unchanged-capture
+路径）都必须封存 `terminal_memory_state_sha256`；存在 capture 时该值必须等于
+`capture.memory_after_sha256`，并且 N 的 terminal hash 始终必须等于 N+1 的 session-start hash。只有
+capture id 能否成为 learning signal 取决于 observed write。跨题只保留该 BenchmarkRun 声明的 durable
+MemoryState。
+N+1 的 candidate evidence 用可用 capture-id 闭集记录 `recalled_capture_ids` 与
+`applied_capture_ids`，后者必须是前者子集。对 memory state 确实发生变化的 capture，
+finished/partial evidence reducer 必须按 position 顺序重建该闭集：candidate 只能引用更早且
+`memory_write_observed=true` 的 capture，不能引用本 position、future、foreign 或未写入的 capture；所有
+capture、read-only lease 与 enforcement evidence identity 在整个 sequence 内必须唯一。该检查不能只依赖
+runner 的瞬时内存列表，seal/status 时也要重新验证。
+`LearningSignalTrace` 把 N 的 signal 映射到 N+1 的
+`observed | not_observed | unknown` recall/application；如果 N 已是最后一个 position，没有 N+1
+opportunity，就诚实记录 `observed_task_position=null` 与 `unknown`。这些是 protocol-level observed
+evidence，不单凭它声称 memory 对后来通过具有因果作用。
+
+### Typed timing、partial 与 scoring barrier
+
+learning evidence 的 timing union 是：
+
+- `MeasuredTiming`：同一 named monotonic clock domain 的 start/end/duration；
+- `ReusedTiming`：指向 exact source evidence，不伪造执行时长；
+- `NotRunTiming`：固定 reason code 且没有 numeric duration。
+
+diagnostic no-progress clock 只接受 harness-owned、严格连续编号的
+`model_response_completed` 或 `authoritative_tool_action_completed`。candidate stdout、heartbeat、重复文本
+与 provider-private payload 都不能重置 clock。停止 evidence 区分 `absolute_timeout` 与
+`no_progress_timeout`，并绑定最后一个 trusted progress event。candidate 被接受后，runner 用 supervisor-owned
+clock domain、start/end 与 trusted-progress sequence 替换 adapter 提供的 diagnostic timing/progress；adapter
+不能靠自报时钟延长 deadline。`CandidateCompleted` 与 public candidate evidence 共用同一 replay rule：
+progress sequence 必须精确为 `1..N`，timestamps 不得回退或晚于 completion，每个 event 必须严格早于当时
+absolute/inactivity deadline，completion 也必须严格早于两者；seal/status 递归 replay，不能信任已构造的
+tuple。deadline stop 的 active-position evidence 不接受 late candidate，并保留完整
+stop identity 与四步 lifecycle。blocked lifecycle 使用独立的 `DIAGNOSTIC_STOP_BLOCKED` reason，不能改写成
+evaluation infrastructure failure。
+
+正常 candidate 路径的 position close 除逐段 measured timing 外，还必须证明 Agent close completed、candidate
+write grant revoked、process stopped、process reaped 与 streams drained；只有 aggregate timing 不构成关闭
+证明。deadline 路径使用 exact lifecycle 的 `ReusedTiming` 并逐项复制这些 facts。
+aggregate、各 close phase timing、credential destruction 与 isolation evidence identity 在 completed
+positions 和 active partial close 间必须全局唯一；seal/status 重建 registry，禁止把一个 session 的 close
+proof 拼接给另一个 session。artifact boundary 还必须在 allowlisted encoding/hash 前递归重验完整 typed
+evidence graph：position、Attempt、candidate、evaluation/reuse、feedback、timing、capture、close 以及 partial
+active evidence；不能让被篡改的 nested frozen value 借一个表面合法的 parent 进入 status。
+`agent_phase_close_safe` 与 `remaining_close_safe` 分开记录，只有两者都成立才是 `continuation_safe`。
+exact incomplete lifecycle、facts 一致且 remaining close safe 时保留 `DIAGNOSTIC_STOP_BLOCKED`；任一
+downstream close unsafe 或 started work 无 close evidence 时使用 `POSITION_CLOSE_UNPROVEN`。
+
+只有连续覆盖全部 declared positions、每题都封存 terminal MemoryState，且 Agent close、finalization、memory
+cleanup、environment close、credential destruction 与 isolation 都为 continuation-safe 的
+`LearningSequenceFinished` 才是 protocol-complete。
+一个完整 sequence 可以包含 `Solved` 与 ordinary `Unsolved`，并可进入明确标注为 non-formal 的
+method-performance report，分别报告 completed/solved/unsolved、capture attempts、observed memory
+writes、`captured_signal_count`、N+1 recalled 和 N+1 applied counts。只有 observed durable-memory
+writes 能成为 captured signals。当前 credential-free contract 即使完整也固定
+`formal_score_allowed=false`；protocol completeness 不能替代 production admission 或 fresh authorization。
+position-open/evaluator infrastructure、candidate lineage/reuse、capture 或 close evidence 任一失败均形成
+`LearningSequencePartial(formal_score_allowed=false)`；partial progress/status 可以保留，不能生成完整
+正式 score。experiment-level barrier 仍要求 exact manifest 的所有 BenchmarkRuns 都到达协议允许的终态，
+且每一个都是 `LearningSequenceFinished`，之后才生成独立的 non-formal `LearningExperimentReport`；
+NotStarted/partial 不能算 failure、从分母删除或进入 complete report。该 report 记录
+`protocol_complete=true` 与 `formal_score_allowed=false`，不是 formal summary 或 score。当前
+credential-free commit 不运行 MemoryAudit、formal summary 或 formal scoring；未来 formal path 除
+all-runs-complete 外还必须通过本 commit 尚未实现的 admitted exact production manifest、fresh live
+evidence 与 fresh exact authorization gate。
+
+公开 `LearningExecutionStatus` wire 把该 barrier 变成可验证 contract。`LearningExecutionCompleted` 绑定
+exact manifest bytes、manifest ordinal 顺序中的全部 runs，以及每个 run 从 position 1 开始的完整连续
+evidence commitments，并固定 `protocol_complete=true`；当前的 `memory_audit_completed`、
+`summary_generated`、`formal_score_allowed` 与 `formal_score_generated` 全为 false。独立
+`LearningExperimentReport` 可以聚合完整 evidence，但不改变这些 formal-stage flags。decoder 必须按
+manifest 中的 exact run ids、ordinals 与 position sets 重验，不能只比较一个 manifest hash。
+status 生成 commitment 前还必须把 recursively validated evidence 与 manifest-owned execution policy
+逐项 replay：diagnostic effort/absolute/no-progress、fresh evaluation duration、capture effort/absolute/duration、
+diagnostic-stop timeouts，以及 normal/reused close aggregate 与各 phase deadline。runner-time check 不能代替
+artifact replay。
+
+`LearningExecutionPartial` 则绑定 completed runs、零或多个 current partial runs（各自的 active position、
+已完成 position prefix 与 hash-only partial evidence seal）、这些 runs 的后续 positions 加所有未启动 runs
+构成的 exact NotStarted partition，以及固定 `LearningPartialReason`。pre-run interruption 保留全体 runs 为
+NotStarted。partial 的 `protocol_complete`、`memory_audit_completed`、`summary_generated`、
+`formal_score_allowed` 与 `formal_score_generated` 全部固定 false；exact full manifest cover 使用
+`LearningExecutionCompleted`，不另造 audit-incomplete partial reason。status 只允许 stable ids、ordinals、
+positions、SHA-256 与 byte counts，不能携带 raw provider/evaluator message、credential、private evaluator
+detail 或 candidate patch。provider lanes 并发时，较后 ordinal 的 peer 可以先完成，
+所以 completed runs 不要求是一个 global prefix；decoder 通过 exact manifest partition 与 lane-local FIFO
+重验把这种合法状态和跳过 run 区分开。
+
+### Conservative time bound 与 production admission
+
+只比较 protocol ceiling，历史 five-Attempt path 对一题最多允许 `5 × 7200 = 36000` 秒 Agent work；
+learning failure path 最多是 `3 × 1200 + 90 = 3690` 秒 diagnostics + capture，相差 32310 秒。这个差值
+不是 measured saving，也不含 evaluator/cleanup overhead。三次上限相对五次最多移除两次 diagnostic
+Agent phases 与两次 fresh evaluations；all-unchanged 三轮又能 exact-reuse 两次 evaluation。600 秒
+no-progress deadline 可能进一步提早停止，但没有 trusted evidence 时不承诺节省；capture 新增最多 90 秒，
+因为 memory formation 正是新协议的被测行为。
+
+`LearningProtocolManifest` 必须绑定 exact suite bytes/scoring protocol、CodingAgent ids、learning policy、
+每个 ordered BenchmarkRun 的 id/ordinal/scenario hash/CodingAgent/Variant/MemoryMechanism/repetition、每个
+position 的 CodingTask id 与 evaluator semantic commitment、provider-isolated lane identity、provider/
+CodingAgent binding、lane-local FIFO、总/每 lane 并发上限与 strict serial-per-provider rule、capture prompt、
+reuse/timing schema、`equal-four-step-bounded-v1` diagnostic-stop control policy，以及每个 CodingAgent 零或
+一个 `LearningRuntimeBinding`；每份现存 binding 必须按
+`diagnostic → capture` 精确包含两个 profiles。lanes 必须 exact partition 所有 declared runs。每个 phase
+runtime profile 绑定
+requested/resolved model ids、effort、deadlines、invocation profile SHA-256 和 fresh live-evidence SHA-256；
+重复、乱序或 policy drift 全部 fail closed；只有所有 declared CodingAgents 都具备 exact binding 时
+`phase_runtime_profiles_declared=true`。即使 profiles 齐全，当前 credential-free manifest 的
+`production_execution_admitted` 仍固定为 false，`require_production_runtime()` 必须拒绝 dispatch。
+因此 complete credential-free manifest cover 只能生成 non-formal method-performance report，不能设置
+`formal_score_allowed=true`、发布正式 leaderboard score 或声称 provider-backed benchmark result。
+
+当前 production runtime lock 只证明既有单一 profile：Codex 固定 `reasoning_effort=high`，不能满足
+diagnostic=`medium` 与 capture=`low`；Claude 使用不同 provider parameters 表达运行强度，不能凭名称假定
+与 Codex tier 等价。新的 Codex phase-specific declared-gateway profile 目前只是 credential-free contract
+preimage，不是 live admission。当前也没有 production `LearningDiagnosticHandle` adapter；evaluator、capture
+与 whole-session close 仍是同步 adapter seams。因此 async supervisor 只闭合 diagnostic Agent handle 与其
+四步 control lifecycle，不能宣称 provider-backed path 已具备 end-to-end live bounded execution。任何
+provider-backed formal learning execution 前，Claude/Codex 都必须取得
+phase-specific fresh runtime evidence，生成新的 production runtime/manifest exact bytes，并获得用户对该
+exact execution 的新授权。所有当前与历史 manifest authorization 均已消耗；tests、plan、文档或旧授权
+不能隐式授权 live work。
+
+当前工作不运行 OAuth repair/enrollment、H2 或 provider-backed BenchmarkRun，不读取或持久化 raw
+credentials、provider payload、private evaluator details 或 candidate patches，也不 rebuild、retag 或替换
+frozen production image。完整 wire/evidence 说明见 [`learning-v1.md`](learning-v1.md)。
+
 ## 命名原则
 
 名称应让第一次看到代码的人不阅读架构教材也能猜到用途。架构概念可以写在
@@ -616,7 +878,8 @@ Agent Memory Lab
 - `Coding Agent Memory Continuity Benchmark`：对外命名的评估协议，比较完整 MemoryMechanism
   能否让 agent 在连续 coding work 中更可靠、更高效地完成有序 CodingTasks。
 - `BenchmarkSuite`：不可变、版本化的 RepositoryScenario id/content-hash references，
-  加上一份 scoring 和 protocol manifest；例如 `core-v1`。
+  加上一份 scoring 和 protocol manifest；schema-1 的 `core-v1`/`long-v1` 使用 ordered-progress
+  AttemptPolicy，schema-2 的 `learning-v1` 使用 LearningEvaluationPolicy。
 - `RepositoryScenario`：一个 repo 随一系列有序 CodingTasks 演进的完整测试情境。
 - `CodingTask`：RepositoryScenario 中的一道具体代码修改要求。
 
@@ -657,7 +920,8 @@ ExperimentPlan
 
 - `ExperimentPlan`：必须 pin 一个 BenchmarkSuite；可以选择该 suite 的明确 scenario subset，
   并声明准备比较什么、每个配置运行几次和 scheduling policy。正式 comparison 只能 resolve
-  suite-owned canonical AttemptPolicy/PhaseDeadlinePolicy，不能静默重写。
+  suite-owned canonical ordered-progress AttemptPolicy 或 LearningEvaluationPolicy，以及共同的
+  PhaseDeadlinePolicy，不能静默重写。
 - `Variant`：一组固定配置，通常只改变 memory mechanism。
 - `BenchmarkRun`：一个 Variant × 一个 RepositoryScenario × 一次 repetition 的独立执行；
   拥有自己的 workspace 和 memory。
@@ -689,7 +953,9 @@ class PhaseDeadlinePolicy:
     environment_close_timeout_seconds: int
 ```
 
-`BenchmarkSuite` 是 canonical policy 的唯一所有者。ExperimentPlan 默认只引用并 resolve suite
+`BenchmarkSuite` 是 canonical policy 的唯一所有者。上面的 dataclass 是 schema-1 ordered-progress
+suite 的形状；schema-2 learning suite 使用上文单独列出的 `LearningEvaluationPolicy`，不把
+diagnostic/capture semantics 塞进 legacy AttemptPolicy。ExperimentPlan 默认只引用并 resolve suite
 policy；为了让 unit、smoke、diagnostic runs 可以快速验证 timeout path，CLI 可以接受显式 override，
 但必须把整个 plan 标为 `non-canonical`、`non-comparative`，在 manifest 记录 override 与原始 suite
 value，且不得生成官方 suite score。正式 Variant 之间不能使用不同 policy。
@@ -874,7 +1140,8 @@ agent-memory-lab/
 │       ├── repository_scenarios/     # benchmark-level immutable scenario store
 │       └── suites/
 │           ├── core-v1/              # 冻结的历史正式比较线
-│           └── long-v1/              # 45-task 长链新比较线
+│           ├── long-v1/              # 45-task ordered-progress 历史比较线
+│           └── learning-v1/          # 45-task failure→capture→N+1 use 协议
 ├── experiment_plans/                 # 要比较的 variants 与重复次数
 ├── tools/
 │   ├── scenario_builders/             # 离线制作 RepositoryScenario
@@ -890,7 +1157,8 @@ agent-memory-lab/
 - **上游**：interfaces、experiment_orchestrator 和所有 implementations 都会引用。
 - **负责**：保存不可变 typed data structures，例如 `ExperimentPlan`、`Variant`、
   `BenchmarkRunId`、`AttemptResult`、`TestObservation`、`EvaluationSnapshot`、
-  `TestVisibility`、events 和 typed errors。
+  `TestVisibility`、`LearningEvaluationPolicy`、structured learning feedback/reuse/timing evidence、
+  events 和 typed errors。
 - **下游**：无；不读文件、不运行 Docker、不调用网络。
 - **为什么需要**：让所有 module 对字段含义达成一致，避免跨层传裸 `dict`。
 
@@ -920,7 +1188,7 @@ agent-memory-lab/
 ```text
 读取 ExperimentPlan
 → resolve 并验证指定的 BenchmarkSuite version
-→ resolve suite-owned canonical AttemptPolicy/PhaseDeadlinePolicy；若存在显式 override，整份 plan
+→ resolve suite-owned canonical protocol policy/PhaseDeadlinePolicy；若存在显式 override，整份 plan
   强制标为 non-canonical/non-comparative
 → 选择 suite 内的 RepositoryScenarios（完整 suite 或明确标记的 subset）
 → 展开 RepositoryScenarios × Variants × repetitions
@@ -937,6 +1205,11 @@ agent-memory-lab/
 加载一个 RepositoryScenario，并严格执行下文“一次 BenchmarkRun 的生命周期”这一份
 canonical state machine。这里不维护第二份步骤清单，避免安全顺序、finalization 或
 evidence 规则发生漂移。
+
+`learning_evaluation.py` 是 schema-2 suite 的独立 protocol seam：它位于 provider session 与 evaluator
+interfaces 之上，拥有三轮 diagnostic、exact evaluation reuse、capture-only、ordinary `Unsolved`
+continuation、fresh-session N+1 evidence 与 complete/partial scoring gate。它不修改 schema-1
+Attempt/CodingTask outcome reducer。
 
 `execute_run` 只在每个 CodingTask setup 阶段调用 `MemorySetupManager`。Attempt 期间可能触发
 Claude/Codex 原生 hooks，但那是 CodingTask 开始前已经安装好的 runtime behavior，不是
@@ -1017,7 +1290,8 @@ overlay 与 memory mount）都必须在 render 参数前统一拒绝逗号。
 
 - **上游**：execute_experiment、`validate-suite` CLI 和 suite contract tests。
 - **负责**：加载并验证不可变的 BenchmarkSuite manifest、scenario membership、版本、canonical
-  AttemptPolicy/PhaseDeadlinePolicy 和 scoring/protocol metadata。
+  ordered-progress AttemptPolicy 或 schema-2 LearningEvaluationPolicy、PhaseDeadlinePolicy 和
+  scoring/protocol metadata。
 - **下游**：repository_scenario loader 和 models。
 - **为什么需要**：让公开 benchmark 的成员与评分协议可以被 hash、版本化和复现，避免
   experiment plan 临时拼目录后仍声称得到官方 suite score。
@@ -1078,6 +1352,11 @@ seam。它不同于所有 runs 结束后才执行的 MemoryAudit，也不属于 
 Visible guard 的名称和输出只有在 BenchmarkSuite feedback 白名单允许时才可投影；hidden guard
 的 id、路径、断言和原始输出永远不能直接进入 PublicFeedback。Regression reducer 读取 sealed
 private snapshots，不得绕过 FeedbackProjector 把 hidden regression 细节送回 Agent。
+
+`learning-v1` 使用更窄的 `StructuredDiagnosticFeedbackProjector`：只发布 target/regression 两个
+behavior partition 的 pass/fail 与固定 action hints。它在返回前经过专用 leak guard；任何 test-level
+identifier、selector/path、raw output/trace、private evaluator field、provider/credential/candidate data
+都会被拒绝，infrastructure failure 也不能通过该类型投影。
 
 ### `src/agent_memory_lab/authentication/`
 
@@ -1264,6 +1543,10 @@ ProtocolFailed）进入 ITT 分母；`InfrastructureInvalid`、`BenchmarkInvalid
 `ExperimentContaminated` 只进入 disposition/invalid counts，不进入机制效果估计，并由预声明的 block
 replacement policy 决定是否补足。任何实现都禁止用字符串包含 `invalid` 作为统一排除条件。
 
+schema-2 learning metrics 使用独立 reducer：complete sequence 分开统计 Solved/Unsolved、captured
+signals、N+1 recall/application 与 observation opportunity；`LearningSequencePartial` 直接拒绝 formal
+score。它不能复用 legacy `Exhausted`/FailedAt 分母，也不能把 `unknown` memory observation 算成 false。
+
 ### `src/agent_memory_lab/reports/`
 
 - **上游**：metrics results。
@@ -1282,6 +1565,10 @@ replacement policy 决定是否补足。任何实现都禁止用字符串包含 
 SelfImprovementLoop 与 local/docker 对象并注入 execute_experiment/execute_run。core-v1 绑定单一
 PytestEvaluator image；long-v1 绑定 SWEBenchEvaluator 与 12-route FormalEvaluatorCatalog，且该
 catalog 的 45 个 revision identities 必须精确覆盖 planned suite。
+
+`learning-v1` 当前只闭合 credential-free suite/protocol/manifest contracts；尚未进入 production
+`memorylab run` composition。任何未来 CLI admission 必须先取得 phase-specific runtime evidence 并绑定
+新的 exact production manifest，不能把本地 learning manifest 当作执行授权。
 
 `memorylab plan` 是只读操作：解析并验证 ExperimentPlan，展示 policy source、resolved
 AttemptPolicy/PhaseDeadlinePolicy、canonical/non-canonical verdict、完整 BenchmarkRun 数、平衡
@@ -1315,6 +1602,12 @@ partial experiment 送入 `memorylab score/report`。
 ```text
 benchmarks/coding_agent_memory_continuity/suites/core-v1/
 └── suite.yaml                       # scenarios + canonical policies + scoring protocol
+
+benchmarks/coding_agent_memory_continuity/suites/long-v1/
+└── suite.yaml                       # historical ordered-progress protocol
+
+benchmarks/coding_agent_memory_continuity/suites/learning-v1/
+└── suite.yaml                       # schema-2 evaluation-driven learning protocol
 
 benchmarks/coding_agent_memory_continuity/repository_scenarios/
 └── flask-extension-sequence/
@@ -1827,7 +2120,8 @@ process、filesystem、HOME 和实际执行命令的 `AgentProcessTransport`。A
 `agent_phase()` 是 Attempt 的原子 execution lease，而不是三个可被 orchestrator 分开调用的
 `resume / revoke / quiesce` helpers：
 
-`OpenAgentPhaseRequest` 携带 ExperimentPlan 已解析的 7200 秒 Agent-phase deadline 与
+schema-1 ordered-progress runtime 的 `OpenAgentPhaseRequest` 携带 ExperimentPlan 已解析的 7200 秒
+Agent-phase deadline 与
 `agent_phase_close_timeout_seconds`；两个 timeout 都由 ExecutionEnvironment 统一强制，不允许
 Claude/Codex adapters 各自 hardcode 不同默认值。
 
@@ -1893,6 +2187,10 @@ session id 恢复多个非交互 CLI 进程；它还可以使用 exec、tar impo
 snapshot。这些都是内部 seam，不是 experiment_orchestrator 必须学习的 interface。
 
 ## 一次 BenchmarkRun 的生命周期
+
+本节是 `core-v1` / `long-v1` schema-1 ordered-progress canonical state machine，保留其既有
+AttemptPolicy、`Exhausted` 与 fail-fast semantics。`learning-v1` 不修改这个 reducer；它使用上文独立的
+diagnostic→feedback→capture→ordinary-Unsolved continuation state machine。
 
 ```text
 加载并验证 RepositoryScenario
@@ -2195,6 +2493,10 @@ D1-D15 保留决定形成时使用的历史术语；D16 起定义当前 canonica
 | D97 | 用户授权 D96 exact manifest `3dd8c85b547ac15f544fa095f3959bfe55f9ef2bdd3d2ae6954eae8efbf18a20` 后，retained formal benchmark execution 的前 9 个 BenchmarkRuns 均在 position 1 耗尽 canonical 5 Attempts 并封存 `FailedAt`，但旧 experiment loop 错误地继续启动下一个 run；第 10 个已启动的 Claude / Django run 在第 3 次 Attempt 后于 production gateway Agent close 封存 `RunAbort` / `InfrastructureInvalid`，剩余 14 runs 未启动，没有完整 MemoryAudit、summary、正式 score 或 report。该 manifest authorization 与所有历史 manifest authorizations 均已消耗，当前没有 live formal benchmark execution authorization。v8.2 将 formal benchmark execution 提升为 manifest-bound scheduler protocol：Claude/Codex 使用 provider-isolated FIFO lanes，总并发 2、每 provider 1；lane identity、顺序与上限写入 manifest。任一 `FailedAt` 原子触发 experiment `PAUSE_REQUESTED` 并禁止所有新 run；active peer 不得开始下一 Attempt/CodingTask/BenchmarkRun，只能在安全 seam revoke grant、stop/reap process、drain stream、关闭 gateway/credential/environment，并封存 neutral partial evidence，不能伪装成 InfrastructureInvalid、BenchmarkInvalid 或 ExperimentContaminated。`ExperimentPaused` 绑定 trigger、completed records、closing/paused runs 与 NotStarted suffix，partial experiment 不生成完整 audit/summary/score。resume 绑定 original manifest/status bytes、completed/partial records commitments 与 lane suffix，拒绝任意 drift，且必须 fresh exact authorization；terminal-sealed completed runs 永不重跑，neutral partial run 完整 cleanup 后以新 epoch 从初始状态重启，不保留 candidate patch、provider session 或 raw provider/credential material。该修订不修改 core-v1、历史正式成绩或任何 retained digest，不 rebuild/retag frozen production image，也不授权 OAuth repair/enrollment、H2 或 provider-backed BenchmarkRun | 2026-07-30 |
 
 | D98 | D97 的 formal benchmark execution workflow 已按 diagnosing-bugs、codebase-design、TDD、implement 与双轴 code-review 完成实现。确定性 RED 回归先证明旧串行 experiment loop 在 `FailedAt` 后仍 claim 下一 BenchmarkRun；新的 experiment scheduler 位于 BenchmarkRun outcome reducer 之上，不改写 Attempt/CodingTask 终态。runtime manifest schema 5/6 绑定 Claude/Codex provider-isolated FIFO lanes、lane identity/order、总并发 2 与每 lane 并发 1；每个 run 使用隔离 child process、workspace、recorder、candidate evidence、gateway/environment 与 OAuth lease，process-shared start gate 和 one-shot pause notification 使 child `FailedAt` 能唤醒无限 sentinel wait，并在所有 lane 阻止新的 Attempt、CodingTask 或 BenchmarkRun。`ExperimentPaused` / `ExperimentPauseBlocked` 保留 completed、closing、neutral paused、blocked partial 与 NotStarted suffix 的互斥分区，partial status 固定 `memory_audit_completed=false`、`summary_generated=false`、`formal_score_generated=false`；超时或无可信 terminal 的 worker 只记录保守、非 resumable evidence，不伪造 RunAbort 或 invalid disposition。resume 在 preflight 与 one-shot authorization consumption 前重验 original manifest/status/request bytes、completed/partial records seals、lane suffix、unreached first-position `RunAbort` 的 cleanup/continuation 以及 incident kind/actor/integrity 到 excluded disposition 的精确映射；已封存 runs 不重跑。最终 review 还以 RED 回归关闭 parent pause wake、post-fork uncertain terminal recovery、rooted live sealing、paused/blocked archive symlink/no-replace、control-root 外写、archive/control/authorization retry fsync 与 descriptor cleanup；所有控制 artifact 与 run-tree move 均沿 pinned owner-controlled no-follow chain，发布或 move 前无条件 fsync 已绑定父链接。最终 repository suite 为 3612 passed / 13 skipped，Standards 与 Spec review 均为 0 actionable findings。全程未运行 provider-backed BenchmarkRun、OAuth repair/enrollment 或 H2，未读取或持久化 raw credential/provider payload/private evaluator/candidate patch，未 build/pull/retag frozen production image，未修改 core-v1、历史成绩或 retained artifact，也未 push；D96 与所有历史 manifest authorization 仍视为已消耗，任何 live execution 或 resume 都需要新的精确授权 | 2026-07-31 |
+
+| D99 | 新增独立 schema-2 `learning-v1`，不修改 `core-v1`、`long-v1` 或历史成绩。它把正式问题定义为 authoritative failure → structured behavior-only feedback → durable capture → fresh-session N+1 recall/application：每题最多三次 medium-effort diagnostic（1200 秒 absolute、600 秒 trusted no-progress），exact unchanged candidate + evaluator semantics 复用 sealed evaluation，连续 unchanged cutoff=2；最后失败后执行一次 low-effort 90 秒 candidate-read-only capture，普通 `Unsolved` 完整关闭后继续下一题。PublicFeedback 只含 target/regression pass/fail 与固定 hints，不含 hidden identity/path/assertion/output/trace、private evaluator detail、provider/credential 或 candidate patch。typed measured/reused/not-run timing、capture/close/isolation 与 complete/partial barrier 决定 protocol-complete、partial 与 non-formal method-performance aggregation；partial 永不生成 summary/formal score，当前 credential-free complete result 也固定 `formal_score_allowed=false`。retained aggregate evidence 表明 68 个 evaluations 约 205.9 秒、48 个 candidate intervals 约 472 秒，而一个 7200 秒 Agent phase 支配 wall-clock；因此新 ceiling 的 36000→3690 秒差值只作为 protocol arithmetic，不宣称测得百分比 savings。existing production lock 的 Codex high profile 与 Claude parameterization 都不能直接授权 medium/low phases；必须取得 phase-specific fresh live evidence、新 runtime/manifest exact bytes 与新授权。当前只闭合 credential-free protocol/model/tests，不运行 OAuth repair/enrollment、H2 或 provider-backed BenchmarkRun，不 rebuild/retag frozen image | 2026-08-01 |
+
+| D100 | `learning-v1` diagnostic liveness 改为真实 asynchronous supervised handle，不再在 candidate 已返回后检查 elapsed time。handle 仅能在 evaluator snapshot frozen 且 invocation candidate-write grant revoked 后发布 completion；supervisor 独占 monotonic timing/trusted progress，执行 600 秒 no-progress 与 1200 秒 absolute deadline，并拒绝 deadline 时/后的 late candidate。deadline 后 exactly-once 执行 `revoke → stop → reap → drain`；manifest-bound `equal-four-step-bounded-v1` 将 Agent-phase-close 总预算固定均分，完整 lifecycle 形成 scoreless `DIAGNOSTIC_LIVENESS_STOPPED`，任一步 unproven 形成 scoreless `DIAGNOSTIC_STOP_BLOCKED`，两者 evidence 都绑定 Attempt/session/provider generation/session-start memory state。当前没有 production handle adapter 或 live admission，evaluator、capture、whole-session close 仍为同步 seams，不能宣称 end-to-end live bounded；`long-v1` 与全部历史结果保持不变 | 2026-08-01 |
 
 ## Container execution feasibility checks
 

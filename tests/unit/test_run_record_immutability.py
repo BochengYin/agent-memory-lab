@@ -11,12 +11,18 @@ from agent_memory_lab.models.audit import (
     MemoryAuditBoundaryEvidence,
     MemoryAuditEvidenceKind,
 )
+from agent_memory_lab.models.benchmark import GuardVisibility
 from agent_memory_lab.models.evaluation import (
+    EvaluationAttribution,
     EvaluationExecutionResult,
     EvaluationPhase,
     EvaluationSnapshot,
     PrivateEvaluationResult,
+    PrivateTestDetail,
     TaskCorrectnessVerdict,
+    TestExecutionState as ObservationExecutionState,
+    TestObservation as Observation,
+    TestOutcome as ObservationOutcome,
 )
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
@@ -26,6 +32,7 @@ from agent_memory_lab.models.execution import (
 )
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.immutability import is_deeply_immutable
+from agent_memory_lab.models.learning_feedback import EvaluationPartition
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
     MemoryCleanupAttribution,
@@ -204,6 +211,47 @@ def test_run_record_encoder_rejects_nonstandard_json_numbers_after_tampering() -
 
     with pytest.raises(ValueError, match="JSON compliant"):
         encode_run_record_envelope(envelope)
+
+
+def test_transient_learning_partition_does_not_change_schema_1_record_bytes() -> None:
+    observation = Observation(
+        invocation_id="guard:hidden:target",
+        test_id="hidden",
+        visibility=GuardVisibility.HIDDEN,
+        outcome=ObservationOutcome.FAIL,
+        execution_state=ObservationExecutionState.COMPLETED,
+        attribution=EvaluationAttribution.CANDIDATE,
+        partition=EvaluationPartition.TARGET,
+    )
+    result = EvaluationExecutionResult(
+        private_result=PrivateEvaluationResult(
+            snapshot=EvaluationSnapshot(
+                snapshot_id="snapshot-1",
+                phase=EvaluationPhase.ATTEMPT,
+                task_position=1,
+                attempt_number=1,
+                observations=(observation,),
+            ),
+            correctness=TaskCorrectnessVerdict.FAIL,
+            details=(PrivateTestDetail("guard:hidden:target", "", ""),),
+        ),
+        guard_assets_verified=True,
+        evaluator_containers_removed=True,
+        phase_evidence_id="evaluation:phase",
+        invocation_evidence_ids=("evaluation:invocation",),
+    )
+    envelope = RunRecordEnvelope(
+        schema_version=1,
+        record_id="record-1",
+        sequence_number=1,
+        recorded_at_utc=datetime(2026, 7, 15, tzinfo=UTC),
+        task_position=1,
+        payload=result,
+    )
+
+    encoded = encode_run_record_envelope(envelope)
+
+    assert b'"partition"' not in encoded
 
 
 @pytest.mark.parametrize(

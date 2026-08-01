@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
 
 from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.learning_protocol import LearningEvaluationPolicy
 from agent_memory_lab.models.policies import AttemptPolicy, PhaseDeadlinePolicy
 
 
@@ -190,6 +191,18 @@ class RepositoryScenario:
 
         return EvaluationInvocationPlan.sequential(self.guards_for_task(task_position))
 
+    def learning_evaluation_invocation_plan_for_task(
+        self,
+        task_position: int,
+    ) -> EvaluationInvocationPlan:
+        """Build the learning-v1 target/regression plan without changing legacy plans."""
+
+        from agent_memory_lab.models.evaluation import EvaluationInvocationPlan
+
+        return EvaluationInvocationPlan.learning_target_regression(
+            self.guards_for_task(task_position)
+        )
+
 
 @dataclass(frozen=True)
 class RepositoryScenarioReference:
@@ -211,8 +224,25 @@ class BenchmarkSuite:
 
 
 @dataclass(frozen=True)
+class LearningBenchmarkSuite:
+    """A schema-2 suite for failure diagnosis, capture, and later reuse."""
+
+    schema_version: int
+    benchmark_id: str
+    suite_id: str
+    version: str
+    scoring_protocol_id: str
+    repository_scenarios: tuple[RepositoryScenarioReference, ...]
+    learning_policy: LearningEvaluationPolicy
+    phase_deadline_policy: PhaseDeadlinePolicy
+
+
+BenchmarkSuiteDefinition = BenchmarkSuite | LearningBenchmarkSuite
+
+
+@dataclass(frozen=True)
 class ExpandedBenchmarkSuite:
-    suite: BenchmarkSuite
+    suite: BenchmarkSuiteDefinition
     repository_scenarios: tuple[RepositoryScenario, ...]
     is_subset: bool
 

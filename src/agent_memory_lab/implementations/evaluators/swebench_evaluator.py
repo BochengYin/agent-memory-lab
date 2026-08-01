@@ -12,12 +12,35 @@ from agent_memory_lab.models.benchmark import (
     RepositoryTestRunner,
 )
 from agent_memory_lab.models.evaluation import TestOutcome
+from agent_memory_lab.models.learning_feedback import EvaluationPartition
 
 _SWE_CONTEXT_PSEUDO_NODE_MARKERS = frozenset({"context", "having"})
 
 
-def _pytest_arguments(plan: RepositoryTestPlan, guard_id: str) -> tuple[str, ...]:
-    selectors = (*plan.fail_to_pass, *plan.pass_to_pass)
+def _partition_selectors(
+    plan: RepositoryTestPlan,
+    partition: EvaluationPartition | None,
+) -> tuple[str, ...]:
+    if partition is None:
+        return (*plan.fail_to_pass, *plan.pass_to_pass)
+    if type(partition) is not EvaluationPartition:
+        raise ValueError("partition must be an EvaluationPartition or None")
+    selectors = (
+        plan.fail_to_pass
+        if partition is EvaluationPartition.TARGET
+        else plan.pass_to_pass
+    )
+    if not selectors:
+        raise ValueError(f"repository test plan has no {partition.value} selectors")
+    return selectors
+
+
+def _pytest_arguments(
+    plan: RepositoryTestPlan,
+    guard_id: str,
+    partition: EvaluationPartition | None,
+) -> tuple[str, ...]:
+    selectors = _partition_selectors(plan, partition)
     selected_names: list[str] = []
     direct_selectors: list[str] = []
     has_bare_names = False
@@ -102,11 +125,16 @@ def _django_test_label(value: str) -> str | None:
 class SWEBenchEvaluator(Evaluator):
     """Build argv-only invocations for a hash-pinned SWE-bench test patch."""
 
-    def build_process_arguments(self, guard: AuthoritativeGuardDescriptor) -> tuple[str, ...]:
+    def build_process_arguments(
+        self,
+        guard: AuthoritativeGuardDescriptor,
+        *,
+        partition: EvaluationPartition | None = None,
+    ) -> tuple[str, ...]:
         plan = guard.repository_test
         if plan is None:
             raise ValueError(f"guard requires repository_test metadata: {guard.guard_id}")
-        selectors = (*plan.fail_to_pass, *plan.pass_to_pass)
+        selectors = _partition_selectors(plan, partition)
         if plan.runner is RepositoryTestRunner.SWEBENCH_PYTEST:
             return (
                 "python",
@@ -116,7 +144,7 @@ class SWEBenchEvaluator(Evaluator):
                 "--no-header",
                 "-p",
                 "no:cacheprovider",
-                *_pytest_arguments(plan, guard.guard_id),
+                *_pytest_arguments(plan, guard.guard_id, partition),
             )
         if plan.runner is RepositoryTestRunner.SWEBENCH_DJANGO:
             labels = tuple(

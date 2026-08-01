@@ -7,7 +7,11 @@ from collections.abc import Collection
 from pathlib import Path
 
 from agent_memory_lab.benchmark_suite.validation import load_benchmark_suite
-from agent_memory_lab.models.benchmark import ExpandedBenchmarkSuite
+from agent_memory_lab.models.benchmark import (
+    ExpandedBenchmarkSuite,
+    LearningBenchmarkSuite,
+    RepositoryScenario,
+)
 from agent_memory_lab.repository_scenario.hashing import calculate_scenario_content_hash
 from agent_memory_lab.repository_scenario.validation import load_repository_scenario
 
@@ -54,9 +58,7 @@ def expand_benchmark_suite(
             )
         try:
             maximum_task_invocation_count = max(
-                scenario.evaluation_invocation_plan_for_task(
-                    task.position
-                ).required_invocation_count
+                _evaluation_invocation_count(suite, scenario, task.position)
                 for task in scenario.coding_tasks
             )
             suite.phase_deadline_policy.validate_sequential_evaluation(
@@ -73,3 +75,16 @@ def expand_benchmark_suite(
         repository_scenarios=tuple(scenarios),
         is_subset=selected_ids != all_ids,
     )
+
+
+def _evaluation_invocation_count(
+    suite: object,
+    scenario: RepositoryScenario,
+    task_position: int,
+) -> int:
+    plan = (
+        scenario.learning_evaluation_invocation_plan_for_task(task_position)
+        if type(suite) is LearningBenchmarkSuite
+        else scenario.evaluation_invocation_plan_for_task(task_position)
+    )
+    return plan.required_invocation_count

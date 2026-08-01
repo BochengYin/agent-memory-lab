@@ -45,6 +45,14 @@ def derive_regression_timeline(
 ) -> RegressionTimeline:
     """Derive immutable transitions from stable harness-owned guard observations."""
 
+    if any(
+        observation.partition is not None
+        for snapshot in snapshots
+        for observation in snapshot.observations
+    ):
+        raise ValueError(
+            "partitioned learning snapshots require the learning-v1 reducer"
+        )
     _validate_snapshot_sequence(snapshots)
     relevant_guards = _relevant_regression_guards(guards)
     observations_by_snapshot = {

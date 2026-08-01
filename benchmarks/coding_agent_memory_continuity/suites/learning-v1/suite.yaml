@@ -1,0 +1,36 @@
+schema_version: 2
+benchmark_id: coding_agent_memory_continuity
+suite_id: learning-v1
+version: 1.0.0
+scoring_protocol_id: evaluation-driven-learning-v1
+learning_policy:
+  max_diagnostic_attempts_per_coding_task: 3
+  diagnostic:
+    effort: medium
+    absolute_timeout_seconds: 1200
+    no_progress_timeout_seconds: 600
+  capture:
+    effort: low
+    absolute_timeout_seconds: 90
+    no_progress_timeout_seconds: null
+  unchanged_candidate_limit: 2
+  ordinary_unsolved_continues: true
+  feedback_policy: structured_target_and_regression
+phase_deadline_policy:
+  agent_phase_close_timeout_seconds: 120
+  memory_setup_timeout_seconds: 900
+  evaluation_invocation_timeout_seconds: 1800
+  evaluation_phase_timeout_seconds: 3780
+  evaluation_overhead_margin_seconds: 180
+  finalization_timeout_seconds: 180
+  memory_cleanup_timeout_seconds: 180
+  environment_close_timeout_seconds: 120
+repository_scenarios:
+  - scenario_id: swe-context-django-16
+    content_sha256: 62024becf55257a5eb13a4195ff55e02c8d0cbd96d9fa084ca4e09f2f5fdced4
+  - scenario_id: swe-context-sympy-10
+    content_sha256: 90cbd60582a7b85d2b789ed7192ec3a5db895e87b7df44f9ea97b9095c22da93
+  - scenario_id: swe-context-sphinx-16
+    content_sha256: f945968aa131644f935bc56bec23c2ad10dc2d9fef726ae18f9859fb6f414418
+  - scenario_id: featurebench-pandas-large-3
+    content_sha256: 6bd80bcc05f0012581222275d7c66a58869dabfbb75add603e1ee3a127fc0a31

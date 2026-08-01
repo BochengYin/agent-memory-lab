@@ -94,6 +94,7 @@ from agent_memory_lab.models.execution import (
     OpenFinalizationPhaseRequest,
 )
 from agent_memory_lab.models.experiment_execution import PauseSignal, pause_is_requested
+from agent_memory_lab.models.learning_feedback import EvaluationPartition
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecyclePhaseEvidence,
@@ -867,6 +868,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                             guard=guard,
                             evaluator_binding=evaluator_binding,
                             invocation_id=invocation.invocation_id,
+                            partition=invocation.partition,
                             invocation_tracker=invocation_tracker,
                             invocation_timeout=float(
                                 request.phase_deadline_policy.evaluation_invocation_timeout_seconds
@@ -1076,6 +1078,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         guard: AuthoritativeGuardDescriptor,
         evaluator_binding: RepositoryRevisionEvaluatorBinding,
         invocation_id: str,
+        partition: EvaluationPartition | None,
         invocation_tracker: LifecycleDeadlineTracker,
         invocation_timeout: float,
         phase_deadline: float,
@@ -1096,6 +1099,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         guard_overlay,
                         guard,
                         evaluator_binding,
+                        partition=partition,
                         container_name=container_name,
                     ),
                     self._remaining_invocation_seconds(invocation_tracker),
@@ -1140,6 +1144,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         TestOutcome.TIMEOUT,
                         TestExecutionState.TIMED_OUT,
                         EvaluationAttribution.CANDIDATE,
+                        partition,
                     ),
                     PrivateTestDetail(invocation_id, "", "candidate invocation timed out"),
                     None,
@@ -1178,6 +1183,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         outcome,
                         TestExecutionState.COMPLETED,
                         EvaluationAttribution.CANDIDATE,
+                        partition,
                     ),
                     PrivateTestDetail(invocation_id, logs.stdout, logs.stderr),
                     None,
@@ -1186,24 +1192,34 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             termination_reason = LifecycleTerminationReason.DEADLINE
             termination_attribution = IncidentActor.INFRASTRUCTURE
             invocation_result = self._infrastructure_invocation_result(
-                invocation_id, guard, str(error)
+                invocation_id, guard, partition, str(error)
             )
         except _InvocationInfrastructureFailure as error:
             termination_reason = LifecycleTerminationReason.ERROR
             termination_attribution = IncidentActor.INFRASTRUCTURE
             invocation_result = self._infrastructure_invocation_result(
-                invocation_id, guard, str(error)
+                invocation_id, guard, partition, str(error)
             )
         except subprocess.TimeoutExpired:
             reason = "evaluator control-plane operation timed out"
             termination_reason = LifecycleTerminationReason.ERROR
             termination_attribution = IncidentActor.INFRASTRUCTURE
-            invocation_result = self._infrastructure_invocation_result(invocation_id, guard, reason)
+            invocation_result = self._infrastructure_invocation_result(
+                invocation_id,
+                guard,
+                partition,
+                reason,
+            )
         except OSError:
             reason = "evaluator control-plane operation failed"
             termination_reason = LifecycleTerminationReason.ERROR
             termination_attribution = IncidentActor.INFRASTRUCTURE
-            invocation_result = self._infrastructure_invocation_result(invocation_id, guard, reason)
+            invocation_result = self._infrastructure_invocation_result(
+                invocation_id,
+                guard,
+                partition,
+                reason,
+            )
         if termination_reason is LifecycleTerminationReason.COMPLETED:
             evidence = invocation_tracker.seal_completed_or_deadline(IncidentActor.INFRASTRUCTURE)
         else:
@@ -1217,6 +1233,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             invocation_result = self._infrastructure_invocation_result(
                 invocation_id,
                 guard,
+                partition,
                 "evaluation invocation deadline expired",
             )
         removed = True
@@ -1281,6 +1298,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         guard: AuthoritativeGuardDescriptor,
         evaluator_binding: RepositoryRevisionEvaluatorBinding,
         *,
+        partition: EvaluationPartition | None,
         container_name: str,
     ) -> tuple[str, ...]:
         try:
@@ -1326,11 +1344,18 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             "--env",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
             evaluator_binding.evaluator_image,
-            *evaluator_binding.evaluator.build_process_arguments(guard),
+            *evaluator_binding.evaluator.build_process_arguments(
+                guard,
+                partition=partition,
+            ),
         )
 
     def _infrastructure_invocation_result(
-        self, invocation_id: str, guard: AuthoritativeGuardDescriptor, reason: str
+        self,
+        invocation_id: str,
+        guard: AuthoritativeGuardDescriptor,
+        partition: EvaluationPartition | None,
+        reason: str,
     ) -> tuple[TestObservation, PrivateTestDetail, str]:
         return (
             TestObservation(
@@ -1340,6 +1365,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 TestOutcome.NOT_RUN,
                 TestExecutionState.NOT_RUN,
                 EvaluationAttribution.INFRASTRUCTURE,
+                partition,
             ),
             PrivateTestDetail(invocation_id, "", reason),
             reason,
@@ -1355,6 +1381,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 TestOutcome.NOT_RUN,
                 TestExecutionState.NOT_RUN,
                 EvaluationAttribution.INFRASTRUCTURE,
+                invocation.partition,
             )
             for invocation in invocations
         )

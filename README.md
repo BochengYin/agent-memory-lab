@@ -45,6 +45,18 @@ live provider-backed formal benchmark execution. The implementation includes:
   and a 12-route digest-pinned evaluator catalog. It leaves the completed
   `core-v1` suite unchanged. See
   [`docs/long-v1.md`](docs/long-v1.md).
+- The separate schema-2 `learning-v1` protocol: three supervised diagnostic
+  Attempts, behavior-only feedback, exact unchanged-candidate evaluation reuse,
+  harness-compiled evaluator semantics, read-only-lease capture memory formation,
+  and fresh-session/provider N+1 recall/application evidence. Its asynchronous
+  diagnostic supervisor owns the 600-second
+  no-progress and 1,200-second absolute clocks, rejects late candidates, and uses
+  the manifest-bound `revoke -> stop -> reap -> drain` control policy. Every
+  position close seals terminal MemoryState plus independently verifiable Agent
+  and remaining-close facts. This
+  credential-free implementation has no production diagnostic adapter or live
+  admission and cannot produce a formal score. See
+  [`docs/learning-v1.md`](docs/learning-v1.md).
 - A separately namespaced LongCodeBench context-pressure diagnostic, explicitly
   excluded from both core and long memory scores.
 - Deterministic experiment manifests with provider lane identities/FIFO/concurrency,

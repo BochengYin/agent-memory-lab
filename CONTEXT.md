@@ -17,10 +17,18 @@ _Avoid_: AgentMemBench, CodeMemoryBench
 
 **BenchmarkSuite**:
 An immutable, versioned manifest of RepositoryScenario identities and content hashes with one
-scoring and protocol definition, including canonical AttemptPolicy and PhaseDeadlinePolicy.
-`core-v1` is the frozen historical four-task suite; `long-v1` is a separate 45-task suite and
-therefore starts a new comparison line rather than rewriting old scores.
+scoring and protocol definition. Schema-1 ordered-progress suites own an AttemptPolicy and
+PhaseDeadlinePolicy; a schema-2 learning suite owns a LearningEvaluationPolicy and
+PhaseDeadlinePolicy. `core-v1` is the frozen historical four-task suite; `long-v1` is a separate
+45-task ordered-progress suite. `learning-v1` is a separate evaluation-driven learning protocol;
+none of them rewrites another suite's outcomes or scores.
 _Avoid_: Dataset folder, case list, suite run
+
+**LearningBenchmarkSuite**:
+A strict schema-2 BenchmarkSuite whose scoring question is failure-to-memory-to-later-use rather
+than ordered fail-fast completion. It binds the canonical diagnostic, structured-feedback,
+exact-reuse, capture, ordinary-Unsolved continuation, timing, and scoring rules.
+_Avoid_: A `long-v1` policy override, exposing hidden tests, retrying a historical score
 
 **ContextPressureDiagnostic**:
 A separately namespaced long-context stress measurement whose manifest must declare
@@ -66,6 +74,13 @@ requires typed candidate, mechanism, or infrastructure attribution rather than a
 budget.
 _Avoid_: Attempt timeout, provider timeout, one global timeout
 
+**LearningEvaluationPolicy**:
+The suite-owned policy for `learning-v1`: at most three medium-effort diagnostic Attempts with a
+1,200-second absolute and 600-second trusted-no-progress deadline, an exact unchanged-candidate
+cutoff of two, then one low-effort 90-second capture-only phase. Ordinary `Unsolved` continues to
+the next CodingTask. It is not an ExperimentPlan override of the ordered-progress AttemptPolicy.
+_Avoid_: Five-attempt fail-fast, one global effort tier, capture as another Attempt
+
 **EvaluationInvocationPlan**:
 The validator-compiled, deterministic list of authoritative evaluation invocations, required
 partitions, ordering or concurrency groups, and worst-case deadline bound for one snapshot.
@@ -108,6 +123,29 @@ One complete agent-phase, private-evaluation, and optional-public-feedback cycle
 Only its bounded agent phase runs through the CodingTaskSession; later Attempts continue that same
 session under the same AttemptPolicy.
 _Avoid_: Independent agent invocation, new session, retry process
+
+**LearningDiagnosticAttempt**:
+One asynchronously supervised diagnostic Agent phase, frozen candidate, authoritative evaluation
+or exact sealed reuse, and optional StructuredDiagnosticFeedback within a `learning-v1`
+CodingTask. Its handle may publish candidate completion only after the evaluator snapshot is
+frozen and that invocation's candidate-write grant is revoked. At most three share the current
+CodingTaskSession; the next CodingTask still receives a fresh session.
+_Avoid_: A blocking provider call owned by the scheduler thread, hidden-test disclosure,
+capture-only phase, fresh evaluator on an unchanged candidate
+
+**LearningDiagnosticSupervisor**:
+The harness-owned monotonic-clock supervisor for one asynchronous LearningDiagnosticAttempt. It
+alone timestamps candidate completion and trusted progress, enforces the 600-second no-progress
+and 1,200-second absolute deadlines, rejects completion at or after either deadline, and then
+attempts `revoke -> stop -> reap -> drain` exactly once. The manifest-bound
+`equal-four-step-bounded-v1` policy divides the Agent-phase-close budget equally among those four
+ordered operations and anchors a shared aggregate start/deadline before revoke. Each wait is
+bounded by both its quarter-share and the remaining aggregate budget, and those aggregate
+timestamps are sealed so inter-step gaps cannot evade the total deadline. A fully proven stop is
+the scoreless `DIAGNOSTIC_LIVENESS_STOPPED` partial;
+any unproven operation is the distinct scoreless `DIAGNOSTIC_STOP_BLOCKED` partial.
+_Avoid_: Adapter-reported timing, stdout/heartbeat progress, accepting a late candidate,
+infrastructure failure for an unproven diagnostic stop
 
 **CodingAgent**:
 The problem-solving role filled by Claude Code or Codex during formal benchmark execution.
@@ -190,6 +228,47 @@ Harness-observed evidence that an installed memory surface was read, written, qu
 It is diagnostic evidence, not a mechanism-quality score or a universal `memory call` count.
 _Avoid_: Memory call count, proof of usefulness
 
+**LearningCapturePhase**:
+The single low-effort, 90-second phase after a `learning-v1` position's final failed diagnostic.
+It receives only structured behavior feedback, may write the declared durable MemoryState, must
+run under a manifest-bound read-only candidate-workspace lease activated before Agent start, and
+seals the exact lease/enforcement identity, zero candidate write attempts, lease close, and
+grant/process/stream evidence. Before/after candidate-tree equality cannot excuse a transient write
+and restore. It is not an Attempt and does not invoke the evaluator.
+_Avoid_: Candidate repair, fourth Attempt, raw hidden-test writeback
+
+**LearningCaptureReadOnlyWorkspaceLease**:
+The harness-issued, manifest-bound capability contract for capture-only. It names the exact
+capture, CodingTaskSession, candidate tree, revoked candidate-write grant, and read-only workspace
+enforcement evidence before the Agent starts; completion proves the capability remained absent and
+the lease closed. A final tree hash alone is not this proof.
+_Avoid_: Agent promise not to write, before/after equality, writable workspace with rollback
+
+**LearningSignalTrace**:
+Typed evidence connecting one captured failure signal at position N to observable recall and
+application at position N+1. N+1 must use a fresh CodingTaskSession and provider-session generation,
+and its session-start MemoryState must equal N's close-sealed terminal durable hash even when
+capture made no change or N was solved. When capture exists, the terminal hash must equal its
+memory-after hash. Finished and partial reducers reconstruct the ordered prior, memory-written capture-id
+registry; same-position, future, foreign, and unchanged-memory references are invalid, and capture,
+read-only lease, and enforcement identities are globally unique. Seal/status validation repeats
+that reconstruction. `observed`, `not_observed`, and `unknown` remain distinct. This supports
+protocol attribution but does not by itself prove that memory caused a later pass.
+_Avoid_: Reusing chat history, inferred causality, treating missing observation as no recall
+
+**LearningPositionCloseEvidence**:
+The terminal-memory and lifecycle proof for one learning position. Normal Agent close requires
+completed close, candidate-write-grant revocation, process stop, process reap, and stream drain;
+measured timing alone is insufficient. Deadline close reuses the exact four-step lifecycle and its
+five matching facts. `agent_phase_close_safe` is distinct from `remaining_close_safe`, and both are
+required for continuation. All close timing, credential-destruction, and isolation identities are
+globally unique across completed and active positions, and seal/status validation rebuilds that
+registry. Before encoding, the artifact boundary recursively revalidates the whole typed evidence
+graph, including nested candidate, evaluation/reuse, feedback, timing, capture, close, and partial
+active evidence. An exact incomplete lifecycle with safe downstream close remains
+`DIAGNOSTIC_STOP_BLOCKED`; missing or unsafe downstream close is `POSITION_CLOSE_UNPROVEN`.
+_Avoid_: Aggregate duration as closure proof, inferred terminal memory, infrastructure failure
+
 **AgentInstructions**:
 Provider-neutral standing instructions rendered into the project instruction source understood by
 the selected CodingAgent.
@@ -223,6 +302,37 @@ secret-registry generations are merged by byte length before content traversal s
 not grow once per historical registration batch; exact-byte rejection and generation rechecks
 remain unchanged.
 _Avoid_: Agent patch, public diff, Git working tree, cleanup log
+
+**EvaluationReuseEvidence**:
+Hash-only proof that a learning diagnostic did not rerun the evaluator because its candidate tree,
+lineage, evaluator runtime/configuration/invocation plan, and authoritative guard commitment exactly
+matched the immediately preceding completed, scorable evaluation. It binds the source evidence and
+records `evaluator_not_invoked=true`; it cannot reuse infrastructure-failed or drifted semantics.
+_Avoid_: Similar patch, cached guess, carrying a pass across evaluator drift
+
+**EvaluationSemanticCommitment**:
+The harness-compiled commitment over the actual typed evaluator request: evaluator
+id/runtime/configuration, canonical invocation plan and target/regression routing, required
+partitions, every authoritative guard's safe execution/scoring descriptor, and a request-context
+digest covering phase, candidate Python path, repository source, policy-resolution identity, and
+the complete resolved policies. Public evidence retains only canonical digests, not private
+evaluator content. Candidate, manifest expectation, and evaluator result must match the compiled
+value; callers cannot supply an independent opaque hash.
+_Avoid_: Self-reported semantics, guard aggregate detached from guard descriptors, request drift
+
+**LearningTimingEvidence**:
+The closed timing union `MeasuredTiming | ReusedTiming | NotRunTiming`. A measured operation binds
+start/end/duration in one monotonic clock domain; reuse names its exact source evidence; an
+intentionally absent operation records a fixed reason without inventing a zero duration.
+Diagnostic Agent timing and trusted-progress timestamps are replaced with supervisor-owned
+monotonic observations before candidate validation; provider- or adapter-supplied timing cannot
+extend a deadline. When a diagnostic deadline already completed the manifest-bound four-step
+Agent close, the later session-close record uses `ReusedTiming` bound to that exact lifecycle
+evidence id and must copy its exact five Agent-close facts; it cannot execute or budget a second
+Agent close. Candidate completion and public sealing share one progress replay rule: exact `1..N`
+sequence, nondecreasing timestamps no later than completion, and strict admission before each
+current absolute/inactivity deadline.
+_Avoid_: Free-form elapsed text, zero for not run, duration detached from evidence identity
 
 **CandidateEvidenceReplay**:
 An offline reconstruction that first verifies the run summary commitment and exact
@@ -319,6 +429,76 @@ evidence-integrity verdict sealed when an excluded run stops before an honest te
 BenchmarkRunOutcome exists. A workspace-transition failure can target position k before it is
 reached; a reached unresolved task is never mislabeled NotReached.
 _Avoid_: CodingTaskOutcome for infrastructure failure, empty run result
+
+**LearningTaskVerdict**:
+The per-position learning result `Solved` or ordinary `Unsolved`. `Unsolved` requires the final
+structured feedback, capture evidence, and continuation-safe close, then allows the ordered
+sequence to continue. It is not legacy `Exhausted`, `FailedAt`, or an invalid disposition.
+_Avoid_: Stopping the sequence after an ordinary miss, hiding capture failure as Unsolved
+
+**LearningSequencePartial**:
+A typed, scoreless learning result produced by invalid lineage/reuse/capture evidence,
+infrastructure failure, a diagnostic liveness stop, blocked diagnostic cleanup, or unproven
+Agent close, finalization, cleanup, credential destruction, environment close, or isolation.
+An exact incomplete diagnostic lifecycle with matching close facts and safe remaining surfaces
+retains `DIAGNOSTIC_STOP_BLOCKED`; missing or unsafe downstream close is
+`POSITION_CLOSE_UNPROVEN`. Diagnostic stop
+evidence binds the exact Attempt, task position, Agent session, provider-session generation, and
+session-start memory state. It always fixes `formal_score_allowed=false`; partial status is useful,
+but a complete formal score is forbidden.
+_Avoid_: Scoring the completed prefix, converting missing positions to Unsolved
+
+**LearningSequenceFinished**:
+A protocol-complete learning run whose declared positions all have continuation-safe evidence. It
+may feed a clearly labeled non-formal `LearningExperimentReport` containing grouped
+LearningMethodPerformance values. In the current credential-free contract it still fixes
+`formal_score_allowed=false`; protocol completeness does not substitute for admitted production
+runtime evidence or fresh exact authorization.
+_Avoid_: Calling credential-free aggregation a formal score, requiring every position to be Solved
+
+**LearningExecutionStatus**:
+The canonical, exact-manifest-bound public status for an evaluation-driven learning execution.
+`LearningExecutionCompleted` commits to every manifest run and its consecutive position evidence
+and fixes `protocol_complete=true`; because production admission is false, MemoryAudit, formal
+summary, formal-score permission, and formal-score generation all remain false. The separate
+non-formal `LearningExperimentReport` may summarize that complete evidence. Status construction
+replays manifest-owned diagnostic, evaluation, capture, stop, and close policies against the
+recursively validated evidence before emitting commitments; runner-time validation alone is not
+trusted at this artifact boundary.
+`LearningExecutionPartial` commits to completed runs, zero or more current partial runs and their
+active positions, the exact remaining NotStarted run/position partition, and one allowlisted reason; it fixes
+`protocol_complete=false` and the same four formal-stage flags false. The wire surface contains
+only stable ids, ordinals, counts, and artifact SHA-256/byte-count seals.
+_Avoid_: Scoring a prefix, free-form failure text, raw evaluator/provider data, a suffix not proven
+against the exact manifest
+
+**LearningRuntimeBinding**:
+The exact diagnostic-then-capture runtime profiles for one CodingAgent/provider, including
+requested/resolved model ids, phase-specific effort and deadlines, invocation-profile commitment,
+and fresh live-evidence commitment. Existing single-profile production evidence cannot authorize
+`learning-v1`; all declared CodingAgents need new phase-specific evidence and exact authorization.
+The current credential-free manifest fixes production admission false even when all profile hashes
+are declared.
+_Avoid_: Reusing the fixed-high Codex profile, assuming Claude/Codex effort equivalence
+
+**LearningProtocolManifest**:
+The canonical credential-free learning contract binding exact suite bytes, every ordered run and
+position, evaluator semantics, learning/timing/reuse policy, phase runtime declarations, and the
+FormalExecutionLaneProtocol. It also binds `equal-four-step-bounded-v1`, which divides the declared
+Agent-phase-close budget equally across diagnostic `revoke`, `stop`, `reap`, and `drain`. Its lanes
+exactly partition runs, preserve provider-local FIFO, and bind lane identity plus total/per-lane
+concurrency; this version has no production diagnostic adapter and always denies production
+admission. Evaluator, capture, and whole-session close remain synchronous seams, so the local
+supervisor contract is not an end-to-end live bounded-execution claim.
+_Avoid_: Run ids outside the lane partition, implicit worker scheduling, an execution authorization
+
+**LearningMethodPerformance**:
+Manifest-grouped diagnostic, solve/repair, capture/write, N+1 recall/application, and typed-duration
+aggregates for one CodingAgent × Variant × MemoryMechanism. A complete credential-free execution
+may render these in a `LearningExperimentReport` with `protocol_complete=true` and
+`formal_score_allowed=false`; formal scoring additionally requires an admitted exact production
+manifest and fresh authorization.
+_Avoid_: Leaderboard score from local protocol fixtures, ranking a partial execution
 
 **ExperimentPaused**:
 The neutral experiment-level status sealed after a `FailedAt` requests a global pause and every
@@ -439,3 +619,11 @@ _Avoid_: One task's adjacent transition, persistent failure count without histor
 The explicitly sanitized projection of a PrivateEvaluationResult that may be shown to a later
 Attempt or consumed by a pre-installed memory integration allowed by the protocol.
 _Avoid_: Raw test result, private feedback
+
+**StructuredDiagnosticFeedback**:
+The `learning-v1` behavior-only PublicFeedback projection. It reports ordered `target` and
+`regression` partitions as `pass` or `fail` with fixed action hints, while excluding hidden test
+ids/names, selectors, paths, assertions, source, output, traces, evaluator internals, provider
+payloads, credentials, and candidate patches. Infrastructure failure cannot be projected through
+this type.
+_Avoid_: No failure visibility, raw hidden-test details, free-form evaluator explanation
