@@ -5,6 +5,13 @@ mechanisms across ordered coding work. The current v8.2 protocol and implementat
 order are defined in [`docs/design.zh.md`](docs/design.zh.md); canonical domain
 language is summarized in [`CONTEXT.md`](CONTEXT.md).
 
+The [research runbook](docs/research/runbook.md) follows the experiments from the
+August runtime audit through the December rule-search stop. Each dated entry
+records the observation, experiment, result, and decision. The linked reports
+contain aggregate results and methodology. Original run logs are kept locally.
+See the [scenario sources](benchmarks/coding_agent_memory_continuity/README.md)
+for the pinned benchmark snapshots and upstream terms.
+
 The working tree implements the credential-free/local build stages plus the separately
 authorized **formal benchmark execution** workflow. The historical D79 core-v1 formal
 benchmark execution completed all six scheduled BenchmarkRuns and its score is unchanged.
@@ -50,12 +57,18 @@ live provider-backed formal benchmark execution. The implementation includes:
   harness-compiled evaluator semantics, read-only-lease capture memory formation,
   and fresh-session/provider N+1 recall/application evidence. Its asynchronous
   diagnostic supervisor owns the 600-second
-  no-progress and 1,200-second absolute clocks, rejects late candidates, and uses
+  no-progress and 1,800-second absolute clocks, rejects late candidates, and uses
   the manifest-bound `revoke -> stop -> reap -> drain` control policy. Every
   position close seals terminal MemoryState plus independently verifiable Agent
-  and remaining-close facts. This
-  credential-free implementation has no production diagnostic adapter or live
-  admission and cannot produce a formal score. See
+  and remaining-close facts. The production adapter now also emits payload-free,
+  fsynced live activity, diagnostic-control, and position-lifecycle traces. Claude/
+  Codex session JSONL is reduced online to coarse envelope milestones and discarded;
+  a payload-free supervisor checkpoint is appended every 60 seconds, while neither
+  that checkpoint, the independently sampled child-process-running event, session
+  output, nor streaming is treated as trusted progress.
+  Current live admission still requires fresh phase-specific runtime
+  evidence and a newly authorized exact manifest, and cannot produce a formal
+  score. See
   [`docs/learning-v1.md`](docs/learning-v1.md).
 - A separately namespaced LongCodeBench context-pressure diagnostic, explicitly
   excluded from both core and long memory scores.
@@ -91,10 +104,23 @@ repository baseline was `3373 passed / 13 skipped`, including all 45 reference p
 through their exact routed evaluators, both large-event streaming regressions, and the
 final exact-byte/JSON/UTF-8 review regressions.
 
-Useful free local commands include:
+The core memory-policy tests run without provider access. Install the locked
+development and research dependencies before running them.
 
 ```bash
-uv run pytest
+uv sync --locked --extra dev --extra research
+uv run --no-sync pytest tests/unit/test_memory_probe_protocol.py \
+  tests/unit/test_memory_probe_memory_v2.py tests/unit/test_rsi_memory_sequence.py \
+  tests/unit/test_memory_rule_search.py
+```
+
+The wider suite includes tests for loopback services and digest-pinned Docker
+images. Some historical checks use the retained local evidence described in
+the dated reports.
+
+### Other local commands
+
+```bash
 
 uv run memorylab validate-suite \
   --suite benchmarks/coding_agent_memory_continuity/suites/core-v1/suite.yaml \

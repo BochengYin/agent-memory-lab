@@ -2,14 +2,18 @@ from dataclasses import replace
 
 import pytest
 
-from tools.personal_memory.mechanism_calibration import load_calibration
+from tools.personal_memory import mechanism_calibration
 from tools.personal_memory.retrieval import TaskContext, recall, retrieve
 from tools.personal_memory.store import MemoryRecord
 
 
 @pytest.fixture(scope="module")
 def calibration():
-    return load_calibration()
+    missing = [str(path) for path in mechanism_calibration._FIXED
+               if not (mechanism_calibration._ROOT / path).is_file()]
+    if missing:
+        pytest.skip("historical calibration inputs unavailable: " + ", ".join(missing))
+    return mechanism_calibration.load_calibration()
 
 
 def test_retrospective_calibration_uses_disjoint_original_banks(calibration):

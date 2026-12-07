@@ -2,6 +2,7 @@
 from dataclasses import asdict, replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -210,7 +211,11 @@ def test_extension_configuration_and_archive_are_exact(scope, tmp_path):
 
 def _copy_overlay_source_lock(root):
     from tools.rsi_memory_study import codex_multirepo_images as images
-    source = Path(__file__).resolve().parents[2] / images.SOURCE_LOCK["path"]
+    archive = os.environ.get("AML_PUBLIC_METADATA_ROOT")
+    metadata_root = Path(archive).resolve() if archive is not None else Path(__file__).resolve().parents[2]
+    source = metadata_root / images.SOURCE_LOCK["path"]
+    if archive is None and not source.is_file():
+        pytest.skip("Historical overlay source lock is unavailable. Set AML_PUBLIC_METADATA_ROOT to its archive.")
     raw = source.read_bytes()
     assert digest(raw) == images.SOURCE_LOCK["sha256"]
     destination = root / images.SOURCE_LOCK["path"]
@@ -292,11 +297,11 @@ def test_new_entrypoint_preview_never_creates_study_or_output(scope, monkeypatch
 def test_preview_preparation_cannot_load_runtime_admit_images_or_write(scope, monkeypatch, tmp_path, provider):
     import builtins
     import io
-    import os
+    from test_rsi_multirepo_codex_runner import binding as synthetic_binding
     from tools.rsi_memory_study import run_five_repo as entry, task_environment, run_multirepo, run_multirepo_codex
     from agent_memory_lab.experiment_orchestrator import memory_probe_study_run, learning_production_application
     from agent_memory_lab.execution import container_image_admission
-    root = Path(__file__).resolve().parents[2]
+    checkout_root = Path(__file__).resolve().parents[2]
     path, sha, _ = scope
     originals = (builtins.open, io.open, os.open)
     def denied(*args, **kwargs):
@@ -325,13 +330,24 @@ def test_preview_preparation_cannot_load_runtime_admit_images_or_write(scope, mo
     kwargs = {}
     repo = "pytest"
     if provider == "codex":
-        # Genuine existing qualified metadata, not image admission or a mocked
-        # binding. A fresh native qualification is a separate --run operation.
         repo = "qualification"
         from tools.rsi_memory_study import codex_multirepo_images
+        archive = os.environ.get("AML_PUBLIC_METADATA_ROOT")
+        root = Path(archive).resolve() if archive is not None else checkout_root
+        lock = root / "artifacts/rsi-memory-v1/environments/codex-multirepo-cli01591-v1-001/sympy/build-002/solver-image.lock.json"
+        if archive is None and not lock.is_file():
+            proven_binding = synthetic_binding(inventory.qualification_spec())
+            lock = root / proven_binding.solver_lock_path
+
+            def read_fixture_binding(lock_path, *, data_root):
+                assert data_root == root
+                assert Path(data_root, lock_path) == lock
+                return proven_binding
+
+            monkeypatch.setattr(codex_multirepo_images, "read_image_binding", read_fixture_binding)
         monkeypatch.setattr(entry, "ROOT", root)
         monkeypatch.setattr(codex_multirepo_images, "ROOT", root)
-        kwargs["image_binding_lock"] = root / "artifacts/rsi-memory-v1/environments/codex-multirepo-cli01591-v1-001/sympy/build-002/solver-image.lock.json"
+        kwargs["image_binding_lock"] = lock
     runner, spec, binding, config = entry.prepare(provider, repo, path, sha, **kwargs)
     assert config["scope_extension"]["manifest"]["sha256"] == sha
     assert spec.qualification is (provider == "codex")

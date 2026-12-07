@@ -188,7 +188,10 @@ def test_independent_receipt_and_history_thread_bind_each_earlier_execution(sand
         campaign._history(sandbox.proposal(2, previous))
 
 
-def test_legacy_validator_namespace_is_private_and_old_scope_remains_fixed():
+def test_legacy_validator_namespace_is_private_and_old_scope_remains_fixed(monkeypatch):
+    # This test checks source-roster and namespace isolation, so it needs only a
+    # local file to hash in the historical environment entry.
+    monkeypatch.setattr(legacy, "ENVIRONMENT", Path(__file__).resolve().relative_to(legacy.ROOT))
     existing = {key: legacy.validate.__globals__[key] for key in
                 ("_sources", "_round_path", "_history", "_authority", "validate")}
     source_pins = legacy._sources()

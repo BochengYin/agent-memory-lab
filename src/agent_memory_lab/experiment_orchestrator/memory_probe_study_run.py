@@ -160,11 +160,19 @@ class Study:
             **({"capture_strategy": capture_strategy} if capture_strategy is not None else {}),
             **({"capture_format": capture_format} if capture_format != "original-card-v1" else {}))
         self.image_id = image.image_content_id
-        os.environ["TIKTOKEN_CACHE_DIR"] = str(ROOT / "artifacts/memory-probe-v2/tokenizer/encoding-cache")
         import tiktoken
         if tiktoken.__version__ != "0.9.0":
             raise ValueError("declared tokenizer package version differs")
-        self.encoding = tiktoken.get_encoding("o200k_base")
+        configured_cache = os.environ.get("TIKTOKEN_CACHE_DIR")
+        default_cache = ROOT / "artifacts/memory-probe-v2/tokenizer/encoding-cache"
+        self.tokenizer_cache_dir = default_cache if configured_cache is None else Path(configured_cache)
+        if configured_cache is None:
+            os.environ["TIKTOKEN_CACHE_DIR"] = str(default_cache)
+        try:
+            self.encoding = tiktoken.get_encoding("o200k_base")
+        finally:
+            if configured_cache is None:
+                os.environ.pop("TIKTOKEN_CACHE_DIR", None)
         self.encode = lambda text: self.encoding.encode(text, disallowed_special=())
         self.cells = json.loads((self.output / "cells.json").read_text()) if (self.output / "cells.json").exists() else []
 
@@ -184,7 +192,7 @@ class Study:
                                          "catalog_sha256": catalog.content_sha256}
         token_lock = json.loads((ROOT / "artifacts/memory-probe-v2/tokenizer/tokenizer.lock.json").read_text())
         for item in token_lock["cache_files"]:
-            content = (Path(os.environ["TIKTOKEN_CACHE_DIR"]) / item["filename"]).read_bytes()
+            content = (self.tokenizer_cache_dir / item["filename"]).read_bytes()
             if hashlib.sha256(content).hexdigest() != item["sha256"]:
                 raise ValueError("tokenizer data changed")
         config = {"schema": "memory-probe-v2.stage/v1", "stage": stage,

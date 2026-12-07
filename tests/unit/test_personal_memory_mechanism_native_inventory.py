@@ -7,6 +7,11 @@ from tools.personal_memory import mechanism_native_inventory as inventory
 
 
 def test_native_inventory_binds_complete_original_banks_without_dispatch(monkeypatch):
+    missing = [str(path) for path in inventory._SEALED
+               if not (inventory._ROOT / path).is_file()]
+    if missing:
+        pytest.skip("historical source bank inputs unavailable: " + ", ".join(missing))
+
     def unexpected_process(*args, **kwargs):
         raise AssertionError("a metadata audit must never start a subprocess")
 
@@ -37,7 +42,18 @@ def test_native_inventory_binds_complete_original_banks_without_dispatch(monkeyp
             assert Path(source["card_path"]).name == "memory-card.json"
 
 
-def test_native_inventory_rejects_a_different_source_receipt(monkeypatch):
-    monkeypatch.setattr(inventory, "_SEALED", {**inventory._SEALED, inventory._RECEIPT: "0" * 64})
-    with pytest.raises(ValueError, match="native inventory input digest differs"):
+def test_native_inventory_rejects_a_different_source_receipt(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    original = b'{"provider":"codex"}'
+    for relative in (inventory._PLAN, inventory._RECEIPT):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(original)
+    (root / inventory._RECEIPT).write_bytes(b'{"provider":"claude"}')
+    expected = sha256(original).hexdigest()
+    monkeypatch.setattr(inventory, "_ROOT", root)
+    monkeypatch.setattr(inventory, "_SEALED",
+                        {inventory._PLAN: expected, inventory._RECEIPT: expected})
+    with pytest.raises(ValueError, match="native inventory input digest differs") as error:
         inventory.load_cases()
+    assert str(error.value).endswith(str(inventory._RECEIPT))

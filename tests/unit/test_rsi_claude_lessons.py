@@ -336,9 +336,14 @@ def test_new_study_uses_original_claude_admission_not_codex_inspector(tmp_path, 
         calls.append(lock_path) or SimpleNamespace(image_content_id=client.IMAGE_ID))
     monkeypatch.setattr(study, "ProductionProbeBackend", lambda *a, **kw: SimpleNamespace())
     monkeypatch.setitem(sys.modules, "tiktoken", SimpleNamespace(__version__="0.9.0", get_encoding=lambda name: SimpleNamespace(encode=lambda s, **kw: [])))
-    root = study.ROOT
+    tokenizer_cache = tmp_path / "tokenizer-cache"
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(tokenizer_cache))
+    lock = tmp_path / "synthetic-solver-image.lock.json"
+    lock.write_bytes(b'{"fixture":"pinned Claude solver image"}')
+    monkeypatch.setattr(client, "SOLVER_LOCK_SHA256", hashlib.sha256(lock.read_bytes()).hexdigest())
     instance = study.Study(tmp_path / "new-study", agent_id="claude-code", native_client_id=client.CLIENT_ID,
-        solver_lock=root / client.SOLVER_LOCK_PATH, source_seconds=900, reader_seconds=900,
+        solver_lock=lock, source_seconds=900, reader_seconds=900,
         reader_effort="high", evaluation_seconds=120, source_attempts=2, success_capture=False)
     assert len(calls) == 1 and calls[0] == instance.output / "solver-image.lock.json"
     assert instance.image_id == client.IMAGE_ID
+    assert instance.tokenizer_cache_dir == tokenizer_cache

@@ -12,6 +12,7 @@ import base64
 from functools import lru_cache
 import inspect
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import re
@@ -189,7 +190,12 @@ def _local_encoding():
     import tiktoken
     from tiktoken_ext import openai_public
     if tiktoken.__version__!='0.9.0':raise ValueError('frozen proxy tokenizer version differs')
-    path=Path(__file__).resolve().parents[2]/'artifacts/memory-probe-v2/tokenizer/encoding-cache/fb374d419588a4632f3f557e76b4b70aebbca790'
+    cache_directory = os.environ.get("TIKTOKEN_CACHE_DIR")
+    if cache_directory:
+        cache_root = Path(cache_directory)
+    else:
+        cache_root = Path(__file__).resolve().parents[2] / "artifacts/memory-probe-v2/tokenizer/encoding-cache"
+    path = cache_root / "fb374d419588a4632f3f557e76b4b70aebbca790"
     raw=path.read_bytes()
     if common._sha(raw)!='446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d':raise ValueError('frozen proxy tokenizer data differs')
     ranks={base64.b64decode(token):int(rank) for token,rank in (line.split() for line in raw.splitlines() if line)}

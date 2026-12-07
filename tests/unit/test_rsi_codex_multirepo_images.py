@@ -33,10 +33,13 @@ def path_root(path):
 @pytest.fixture
 def metadata_root(tmp_path, monkeypatch):
     (tmp_path / "fixture-root").touch()
-    source = Path(os.environ.get("AML_PUBLIC_METADATA_ROOT", Path(__file__).resolve().parents[2]))
+    archive = os.environ.get("AML_PUBLIC_METADATA_ROOT")
+    source = Path(archive) if archive is not None else Path(__file__).resolve().parents[2]
     refs = [images.SOURCE_LOCK, images.SOURCE_CLIENT_INVENTORY]
     refs += [{"path": repo_spec(repo).solver_lock_path, "sha256": repo_spec(repo).solver_lock_sha256}
              for repo in ("sympy", "sphinx", "pandas", "xarray")]
+    if archive is None and any(not (source / ref["path"]).is_file() for ref in refs):
+        pytest.skip("Historical image metadata is unavailable. Set AML_PUBLIC_METADATA_ROOT to its archive.")
     for ref in refs:
         raw = (source / ref["path"]).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == ref["sha256"]
