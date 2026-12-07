@@ -1,0 +1,163 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-20261110-sonnet5-low-budget900",
+  "created_at_utc": "2026-11-09T23:06:04.443792+00:00",
+  "status": "PREPARATION_NOT_DISPATCHABLE",
+  "ready": false,
+  "authorization": "Root-directed prospective weaker-model/effort baseline at fixed900 seconds after user steering toward workflow/RSI iteration. Metadata preparation only; root freezes and admits actual runtime before main dispatch.",
+  "objective": "Measure the previously untested ClaudeSonnet5 LOW900 vanilla original-task NONE baseline before interpreting any workflow or RSI gain. Keep model, provider effort and budgets fixed throughout this condition; no generic prompt-policy changes.",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "profile_id": "claude-sonnet5-low",
+  "agent": "claude-code",
+  "model": "claude-sonnet-5",
+  "effort": "low",
+  "neutral_plan_diagnostic_effort": "high",
+  "neutral_effort_note": "HIGH is the existing adaptive-Claude adapter selector; actual provider effort must independently be observed LOW.",
+  "expected_provider_parameters": {
+    "effort": "low",
+    "max_tokens": 32000,
+    "thinking_type": "adaptive"
+  },
+  "observed_provider_parameters": null,
+  "image": {
+    "image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+    "image_reference": "agent-memory-lab-memory-probe-solver@sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+    "historical_solver_lock": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/sonnet5-medium-screen-001/solver-image.lock.json",
+      "sha256": "0ce39e8ceec2df547f63894791c096221d73a793f9e7b4bdb59fb8b757977f0e"
+    },
+    "client": "Claude Code",
+    "pinned_cli_version": "2.1.185 (Claude Code)",
+    "new_native_client_or_catalog": false
+  },
+  "memory_arm": "none",
+  "generic_agent_policy_selected": false,
+  "source_or_writer_phase_runs": false,
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "initial_max_live_cells": 8,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "screening_rule": "Run the three predeclared fresh LOW900 screen sessions once, serially, retaining every ordinary outcome. Require3/3 valid target+regression passes with actualLOW model parameters, originalbenchmark/eval commitments, NONEzero and cleanup before confirmation. CandidateCompleted alone is insufficient.",
+  "confirmation_rule": "Only after3/3 ownfreshscreen passes, freeze the sameLOWprofile/model/budgets/runtime and run five additional fresh sessions serially. Require5/5 target+regression/actualLOW/NONE/cleanup. HistoricalMEDIUM passes and screen sessions are excluded from these five.",
+  "selection_policy": [
+    "At most8 main starts total includinginvalid/interrupted; no automatic replacement, luckyretry, rescue phase or budgetextension.",
+    "If any ownscreen is nonqualifying, retain allthree scheduledscreen outcomes and start0confirmation. Do notrepeatthiscondition untillucky3/3.",
+    "A confirmation failure remainsfailure; retain scheduledconfirmation outcomes withoutreplacement or repeatinguntil5/5.",
+    "All8 cell/run/session/workspace identities are fresh/disjoint; no priorcandidate, targetpatch, hiddenassertion, referenceanswer or diagnostichint reaches solver.",
+    "This condition changes only actualproviderMEDIUM\u2192LOW relative to historicalClaude positive control; it doesnot claim isolatedeffortcausation across sourceversions withoutfuturecontrolledcomparison."
+  ],
+  "isolation": "Fresh workspace, agent session and owned container per cell. No memory, prior candidate, target patch, hidden tests, reference answer or diagnostic hints are supplied to the solver. Existing prompt, code revision, 1 target plus 8 regression selectors and evaluator commitments remain unchanged.",
+  "infrastructure_rule": "Infrastructure-invalid/interrupted starts remaincounted andpause dependent dispatch; noautomaticreplacement. Ordinaryvalidtimeout/target/regression failures retain their qualityverdict. Hard8cap cannot silentlyexpand.",
+  "immutability": "Historical V4MEDIUM8/8, withdrawn V3LOW450/400 configs, allCodex failures and rawTerra/catalog negatives stayimmutable. Terra/CAT implementation/runtime/main remainHOLD under user steering. NewLOW900 protocols/configs/runtime seals are independent additive artifacts.",
+  "interpretation": "Prerequisite vanilla weaker-effort baseline on oneolddevelopmenttask, not RSIefficacy, memorygain, heldout/generalreliability or globallyweakest-model proof. Any futureworkflow comparison must hold chosen model/effort/900budget and originalevaluation fixed.",
+  "precondition": "Before actual main: rootreviews/finalizes this protocol/configs and wholecurrent source/image/client/profile/budget/evaluator freeze; actual publicvalidate_config accepts both; readiness/ownedresourceabsence/admission proven; newstageoutputs absent. No sourcechange or newprofile implementation is requested. Confirmation additionally requires own3/3screen andselectionfreeze.",
+  "positive_control": {
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/reports/final-001/report.json",
+      "sha256": "e462c6625ab3036d95953ca6dd54a95c2c049a3f9a05c5cfe9720de7f9023cc7"
+    },
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/protocol.json",
+      "sha256": "046a11a8bcd5f4b75e4eb00ec486e40fe4a260d3601a02064c8d63c1efb1bd1e"
+    },
+    "independent_final_audit": {
+      "path": "artifacts/rsi-memory-v1/public-benchmark-audit-20261108/v4-final-acceptance-audit-001.json",
+      "sha256": "aba152b3a3c47976ac58ae9142a62c653074d3c0843dfb0ac7bdbe34bd86c45a"
+    },
+    "profile_id": "claude-sonnet5-medium",
+    "actual_effort": "medium",
+    "screen3_and_further_confirm5_all_pass": true,
+    "reuse_as_history_only_no_rerun_or_low_qualification": true
+  },
+  "low_history": {
+    "status": "UNTESTED_NOT_FAILED",
+    "known450_400_screen_config": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/sonnet5-low-screen-001.json",
+      "sha256": "805fc859fec178611b2356c7247b68d3b79dfae39dea0c562257c9fabda2a03f"
+    },
+    "known450_400_confirm_config": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/sonnet5-low-confirm-001.json",
+      "sha256": "bc6f21c89b0a662ccb7bf759197e70f7596a218ba67722622b704c6d79ebd743"
+    },
+    "prospective_withdrawal": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/prospective-dispatch-amendment-001.json",
+      "sha256": "4ac83b09914a2b040edbab919f9844faff881ce90be9f02ac8d5283a5924e477"
+    },
+    "known_old_low_started_cells": 0,
+    "old450_400_outputs_absent_at_history_audit": true,
+    "old_low_plans_did_not_test_this900_800_condition": true
+  },
+  "history_audit": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/history-audit/history-audit-001.json",
+    "sha256": "1e7dfe4a9bb18e6f7881a2445814250bfd3b0a052a8fa400c3225ab8925c9ea6"
+  },
+  "codex_medium_failed_comparator": {
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-budget900/reports/medium-final-001/report.json",
+      "sha256": "bdae2a0f6ebeb25d0b0d11f39de0daf7c6bbb8737b50e69d98ceb181e98268c2"
+    },
+    "profile_id": "codex-sol61-medium-cli01591",
+    "model": "gpt-6.1-sol",
+    "actual_effort": "medium",
+    "valid_target_failures": 3,
+    "regression_and_cleanup_passes": 3,
+    "same_benchmark_and900budget": true,
+    "no_promotion_or_failure_cause_inference": true
+  },
+  "unused_source_budget": {
+    "source_seconds": 900,
+    "source_attempts": 2,
+    "reason": "Schema-required only; no source phase in calibrationNONE. idle800 must be below both source_seconds and reader_seconds."
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/implementation-seal-001.json",
+    "sha256": null,
+    "status": "PENDING_ROOT_CURRENT_SOURCE_FREEZE_NO_SOURCE_CHANGE"
+  },
+  "qualified_evidence": [],
+  "future_actual_freeze": {
+    "source_pin_count": null,
+    "source_pins_canonical_sha256": null,
+    "source_pins": null,
+    "validation_receipt": null,
+    "profile_content_sha256": null,
+    "sidecar_source_sha256": null,
+    "root_pre_dispatch_admission": null
+  },
+  "per_cell_required_proof": [
+    "originalscenario/task/projection/catalog/source_revision+fiveevaluationcommitments/1F+8P",
+    "actualclaude-sonnet-5/effortlow/max_tokens32000/thinkingadaptive fullcapturecomplete",
+    "neutralHIGH selector preserved; actualLOW required notinferredfromselector",
+    "freshNONEtaskstart memoryNone/assignedfalse/exposedfalse/injection0; memory_applied literalunobserved",
+    "oneformalevaluation/snapshotidentity/noevalreuse/nativecompletion/session/rununique",
+    "900diag/800idle/120eval/100requests/concurrency4/oneformal",
+    "cleanuptrue/frozenactualsource/config/image; targetFAIL remainsFAIL; unknownnotPASS"
+  ]
+}

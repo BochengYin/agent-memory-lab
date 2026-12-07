@@ -1,0 +1,101 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261109-astra-max-budget900",
+  "created_at_utc": "2026-11-09T11:39:24.999313+00:00",
+  "status": "prospective_prepared_not_dispatched_runtime_adapter_pending",
+  "authorization": "Conditional prospective MAX branch under the explicit Codex-until-stable goal. This branch authorizes at most eight new started cells including invalid or interrupted cells, only after the current medium/high/xhigh900 conditions fail acceptance and all current xhigh work is closed. It does not reopen old V5 or authorize unbounded retries.",
+  "objective": "If the parent medium/high/xhigh900 campaign is not accepted, assess one new finite Codex Astra/max no-memory condition on the unchanged original rel-19484 tests. Preparation alone admits no provider call and claims no MAX availability.",
+  "parent_protocol_path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261109-budget900/protocol.json",
+  "parent_protocol_sha256": "7f38be55b192d58c06c31414a4cc17afda40147a9a0a9ce2f756cd607f83b2b8",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "unused_source_budget": {
+    "source_seconds": 900,
+    "source_attempts": 2,
+    "source_phase_used": false,
+    "reason": "Existing schema requires idle < min(source_seconds,reader_seconds), so the unused source field is900 while reader900 and idle800."
+  },
+  "candidate_profiles": [
+    "codex-astra-max"
+  ],
+  "profile_contract": {
+    "profile_id": "codex-astra-max",
+    "agent_id": "codex",
+    "requested_model_id": "gpt-6-astra",
+    "resolved_model_id": "gpt-6-astra",
+    "neutral_plan_diagnostic_effort": "high",
+    "expected_diagnostic_provider_parameters": {
+      "parallel_tool_calls": false,
+      "reasoning_effort": "max"
+    },
+    "neutral_plan_capture_effort": "low",
+    "expected_capture_provider_parameters": {
+      "parallel_tool_calls": false,
+      "reasoning_effort": "low"
+    },
+    "registered_in_current_source_at_preparation": false,
+    "current_preparation_base": "Current source with the reviewed finite codex-astra-xhigh adapter integrated; codex-astra-max remains unregistered until a separately reviewed MAX patch is integrated.",
+    "MAX_adapter_root_review_integration_and_focused_validation_status": "pending_after_all_current_live_work_closes",
+    "pure_config_validation_status": "not_run_profile_unregistered",
+    "actual_wire_status": "not_observed",
+    "native_pinned_CLI_max_support_status": "unknown_pending_offline_control",
+    "official_API_reference": "https://developers.openai.com/api/docs/models/gpt-6-astra",
+    "availability_boundary": "API-level model documentation does not establish that the pinned native Codex CLI accepts or emits max. Root must verify the native pinned-CLI max actual wire using a synthetic offline control after live work closes. If the CLI rejects max or fails to emit it, do not bypass argv guards, relabel another effort max or dispatch this branch."
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_live_cells": 8,
+  "counting_scope": "All newly started MAX screen or confirmation cells count, including infrastructure-invalid, interrupted, ordinary failed and timeout cells. Prepared files and offline fake-provider fixture requests are not real-provider started cells.",
+  "preconditions_before_any_MAX_provider_admission": [
+    "Every previously dispatched cell in the parent Codex900 campaign, including all three current xhigh screen cells, is terminal and all owned cleanup/readiness checks are proven. Do not alter source or run the MAX validation while any current xhigh cell remains live.",
+    "Strict parent reports show medium, high and the complete xhigh condition are not accepted; preserve all three xhigh screen outcomes. Do not repeat the failed xhigh900 screen or relabel ordinary failures as infrastructure-invalid.",
+    "Root has reviewed the finite MAX adapter against current integrated xhigh source, integrated the exact reviewed patch only after current live work closes, sealed new implementation identity and completed relevant focused checks. Finite exact Astra gpt-6-astra/MAX admission is required; no arbitrary model/effort expansion or argv-guard bypass.",
+    "A separate offline synthetic-only native control with the pinned production Codex CLI and complete local fake-provider response has naturally completed and authoritative request metadata shows gpt-6-astra reasoning_effort=max. No real provider or host credentials are needed for this control. API documentation or a mock client alone does not satisfy the native-CLI gate.",
+    "Root has then run pure configuration validation for the newly registered codex-astra-max profile, verified the exact task/evaluator commitments and expected actual-wire mapping, and checked both new stage output paths remain absent.",
+    "Root records the prospective MAX dispatch decision with exact protocol/config/implementation/control evidence hashes and confirms owned readiness before starting the new screen."
+  ],
+  "screening_rule": "Run the one predeclared three-session fresh screen batch once, sequentially with at most one live Codex cell globally. Require 3/3 valid completed target and regression passes with the exact original task identity, actual gpt-6-astra/max wire, no memory, unique fresh identities and cleanup. CandidateCompleted alone is insufficient. Ordinary outcomes remain part of this screen.",
+  "confirmation_rule": "Only this new MAX screen satisfying its own 3/3 may activate its one predeclared five-session confirmation batch. Freeze this profile, implementation and budget before five further fresh sessions. Require 5/5 target and regression passes with actual gpt-6-astra/max, no memory, fresh unique identities and cleanup. No earlier xhigh/medium/high/Claude or screen success substitutes for confirmation.",
+  "selection_policy": [
+    "At most one MAX screen batch and one conditional MAX confirmation batch. No lucky retry of failed xhigh900 or failed MAX900 conditions, no automatic replacements and no cap extension.",
+    "Retain all scheduled ordinary outcomes; a completed screen below 3/3 prevents confirmation. A confirmation below 5/5 remains failed and is never repeated to seek a lucky result.",
+    "Stop MAX dependent dispatch if an infrastructure-invalid outcome requires diagnosis; the invalid started cell still counts toward the eight-cell cap. Any recovery or replacement requires a separate prospective decision and fresh identity within an explicitly authorized bound.",
+    "Accept this local MAX condition only after its own 3/3 screen and five further fresh 5/5 confirmation. If this bounded branch is not accepted or native MAX support is unavailable, stop its dispatch and report the remaining Codex goal honestly; do not mark the global goal complete merely because this branch is exhausted."
+  ],
+  "infrastructure_rule": "Retain infrastructure-invalid evidence and pause dependent dispatch until diagnosis, owned cleanup and readiness are resolved. Never reclassify an ordinary valid timeout or target/regression failure as infrastructure invalid. Recovery or additional configurations require a separate prospective decision and new identity within an explicitly declared budget.",
+  "isolation": "One fresh agent session, candidate workspace and owned container per cell; one formal submission per session. No memory, prior target candidate/patch, hidden evaluator body, reference solution, answer or diagnostic hint reaches the solver. Keep original prompt, source revision,1 target plus8 regression selectors and evaluator commitments unchanged.",
+  "immutability": "Do not modify any prior protocol, config, stage, result, failed xhigh outcome, accepted Claude evidence or old V5. Old V5 remains closed and unused. This is a separately identified prospective branch and supplies no prior candidate, answer, hidden/reference body or diagnostic hint to the solver.",
+  "planned_stage_files": [
+    "astra-max-screen-001.json",
+    "astra-max-confirm-001.json"
+  ],
+  "planned_stage_outputs": [
+    "artifacts/rsi-memory-v1/solver-calibration-codex-20261109-astra-max-budget900/astra-max-screen-001",
+    "artifacts/rsi-memory-v1/solver-calibration-codex-20261109-astra-max-budget900/astra-max-confirm-001"
+  ],
+  "interpretation": "Local repeated-old-task no-memory Codex capability evidence only. The900/800/120 budget and exact1F2P+8P2P remain fixed. Adaptive effort escalation and repeated development-task exposure do not establish population reliability, held-out generalization, memory efficacy, formal benchmark score, isolated causal effort effects or a globally weakest configuration."
+}

@@ -1,0 +1,67 @@
+{
+  "agent_workflow": {
+    "sha256": "31f8e48d1c6527b1d5653672c96658030b509e25b4a8302b614f58ec00157efd",
+    "workflow_id": "codex-lessons-public-challenges-v1"
+  },
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "derived-laws-candidate-r1",
+      "family": "derived-laws-readers-development",
+      "repetition": 1,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "derived-laws-candidate-r2",
+      "family": "derived-laws-readers-development",
+      "repetition": 2,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "derived-laws-candidate-r3",
+      "family": "derived-laws-readers-development",
+      "repetition": 3,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v4-bounded-derived-laws-source-pool-20261114-001.json",
+    "sha256": "919919ad8ef7dbd14c7842f55649f05b62ac88c4d48d9879edfd77cb8d023612"
+  },
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/codex-derived-laws-readers-development-20261114-001/candidate-001",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "purpose": "PROSPECTIVE DEVELOPMENT: fresh admitted bounded-v4 source card versus immutable3fb and NONE; same original target/fixed8, MED900/1004/oneeval120 and unchanged3060 lessons workflow. Stability3+5 is separate from relative gain; no target capture or held-out claim.",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 900,
+  "stage": "stage2-derived-laws-candidate-001",
+  "workflow_context": {
+    "cards": [
+      {
+        "relative_path": "stage1-v4-source-exp19487-001/memories/source-exp-19487.json",
+        "root": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/source-001",
+        "sha256": "e9857c428ee10d88ab4f559daf75d64746d9235a27d6dde7433cc672295a0ad5"
+      }
+    ],
+    "max_bytes": 6000,
+    "max_tokens": 2048,
+    "mode": "lesson",
+    "variant_id": "transferable-lesson-v2"
+  }
+}

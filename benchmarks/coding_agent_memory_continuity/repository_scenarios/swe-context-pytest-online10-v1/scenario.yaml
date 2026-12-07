@@ -1,0 +1,340 @@
+schema_version: 2
+scenario_id: swe-context-pytest-online10-v1
+version: 1.0.0
+source_revision: membench-chain-sha256:f9565d400357d11c9e95bfcd567f12abe8fb31fc01f93473b623ee177f3c25c7
+repository_source_path: public/repository
+candidate_python_path: src
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: seq-7236
+  position: 1
+  specification_path: public/coding_tasks/seq-7236.md
+  reference_solution_path: private/reference_solutions/seq-7236
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: 81b2fb71ea7569d48502cf7bf23bb82b7ea8ccf4
+    upstream_revision: c98bc4cd3d687fe9b392d8eecd905627191d4f06
+- coding_task_id: seq-7373
+  position: 2
+  specification_path: public/coding_tasks/seq-7373.md
+  reference_solution_path: private/reference_solutions/seq-7373
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: 80e568c2b8d28cf4d3d94e76b8c87eb2fbc5ed9c
+    upstream_revision: 7b77fc086aab8b3a8ebc890200371884555eea1e
+- coding_task_id: seq-7432
+  position: 3
+  specification_path: public/coding_tasks/seq-7432.md
+  reference_solution_path: private/reference_solutions/seq-7432
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: 6eeefdf4d692275f450b971b24d1a55b0d8b9093
+    upstream_revision: e6e300e729dd33956e5448d8be9a0b1540b4e53a
+- coding_task_id: seq-7490
+  position: 4
+  specification_path: public/coding_tasks/seq-7490.md
+  reference_solution_path: private/reference_solutions/seq-7490
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: 3c014c6480e3902146f34305786c96e15f4ca01b
+    upstream_revision: 7f7a36478abe7dd1fa993b115d22606aa0e35e88
+- coding_task_id: seq-7571
+  position: 5
+  specification_path: public/coding_tasks/seq-7571.md
+  reference_solution_path: private/reference_solutions/seq-7571
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: aa2777570431409f0d9bccd2410feefc53776484
+    upstream_revision: 422685d0bdc110547535036c1ff398b5e1c44145
+- coding_task_id: seq-8399
+  position: 6
+  specification_path: public/coding_tasks/seq-8399.md
+  reference_solution_path: private/reference_solutions/seq-8399
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: abbc3f723debd3ef6bd3dd6c549a296170fb1665
+    upstream_revision: 6e7dc8bac831cd8cf7a53b08efa366bd84f0c0fe
+- coding_task_id: seq-8906
+  position: 7
+  specification_path: public/coding_tasks/seq-8906.md
+  reference_solution_path: private/reference_solutions/seq-8906
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: be07fedac1a1564420c5f77c9d9567a83fce1f48
+    upstream_revision: 69356d20cfee9a81972dcbf93d8caf9eabe113e8
+- coding_task_id: seq-10051
+  position: 8
+  specification_path: public/coding_tasks/seq-10051.md
+  reference_solution_path: private/reference_solutions/seq-10051
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: 3f48b36bc5894435eb6a312af619f829ff6e3521
+    upstream_revision: aa55975c7d3f6c9f6d7f68accc41bb7cadf0eb9a
+- coding_task_id: seq-10081
+  position: 9
+  specification_path: public/coding_tasks/seq-10081.md
+  reference_solution_path: private/reference_solutions/seq-10081
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: 09514127c48c96f7990d4251e21e2c17e6cb1812
+    upstream_revision: da9a2b584eb7a6c7e924b2621ed0ddaeca0a7bea
+- coding_task_id: seq-10356
+  position: 10
+  specification_path: public/coding_tasks/seq-10356.md
+  reference_solution_path: private/reference_solutions/seq-10356
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 4af40a3e745932bc498bf6ae86ccdad1933cc130222da67db006360159ee1250
+    revision: ac6069beaf042594e06364c5ea985e0108cc6271
+    upstream_revision: 3c1534944cbd34e8a41bc9e76818018fadefc9a1
+authoritative_guards:
+- guard_id: seq-7236-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7236.patch
+  content_sha256: 8a32b912e59323d0ea446c041234d4a812ff4646c8feb1f00bae3a48571b5168
+  evaluator_mount_path: /authoritative/hidden/seq-7236.patch
+  selector: seq-7236.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_unittest.py::test_pdb_teardown_skipped[@unittest.skip]
+    pass_to_pass:
+    - testing/test_unittest.py::test_BdbQuit
+    - testing/test_unittest.py::test_async_support
+    - testing/test_unittest.py::test_class_method_containing_test_issue1558
+    - testing/test_unittest.py::test_cleanup_functions
+    - testing/test_unittest.py::test_djangolike_testcase
+    - testing/test_unittest.py::test_error_message_with_parametrized_fixtures
+    - testing/test_unittest.py::test_exit_outcome
+    - testing/test_unittest.py::test_function_item_obj_is_instance
+- guard_id: seq-7373-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7373.patch
+  content_sha256: 719fb3fae7ff7c462720a835a75f832c88065202953d4db1ced554f3ee94c519
+  evaluator_mount_path: /authoritative/hidden/seq-7373.patch
+  selector: seq-7373.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_mark.py::TestFunctional::test_reevaluate_dynamic_expr
+    pass_to_pass:
+    - testing/test_mark.py::TestFunctional::test_keyword_added_for_session
+    - testing/test_mark.py::TestFunctional::test_keywords_at_node_level
+    - testing/test_mark.py::TestFunctional::test_mark_closest
+    - testing/test_mark.py::TestFunctional::test_mark_decorator_baseclasses_merged
+    - testing/test_mark.py::TestFunctional::test_mark_decorator_subclass_does_not_propagate_to_base
+    - testing/test_mark.py::TestFunctional::test_mark_dynamically_in_funcarg
+    - testing/test_mark.py::TestFunctional::test_mark_from_parameters
+    - testing/test_mark.py::TestFunctional::test_mark_should_not_pass_to_siebling_class
+- guard_id: seq-7432-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7432.patch
+  content_sha256: 5e498d11d5bffa2d19f34627d2aa16ecadd805d313fc0fec5f197373d1df9937
+  evaluator_mount_path: /authoritative/hidden/seq-7432.patch
+  selector: seq-7432.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_skipping.py::TestXFail::test_xfail_run_with_skip_mark[test_input1-expected1]
+    pass_to_pass:
+    - testing/test_skipping.py::TestBooleanCondition::test_skipif
+    - testing/test_skipping.py::TestBooleanCondition::test_skipif_noreason
+    - testing/test_skipping.py::TestBooleanCondition::test_xfail
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_twice
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_twice2
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_with_reason
+    - testing/test_skipping.py::TestEvaluation::test_marked_skipif_no_args
+- guard_id: seq-7490-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7490.patch
+  content_sha256: fe5323cfe9d6be9648be22ffb13a95079c6e17c13f09987f4c1b8589d27c690c
+  evaluator_mount_path: /authoritative/hidden/seq-7490.patch
+  selector: seq-7490.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_skipping.py::TestXFail::test_dynamic_xfail_set_during_runtest_failed
+    - testing/test_skipping.py::TestXFail::test_dynamic_xfail_set_during_runtest_passed_strict
+    pass_to_pass:
+    - testing/test_skipping.py::TestBooleanCondition::test_skipif
+    - testing/test_skipping.py::TestBooleanCondition::test_skipif_noreason
+    - testing/test_skipping.py::TestBooleanCondition::test_xfail
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_twice
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_twice2
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_with_reason
+    - testing/test_skipping.py::TestEvaluation::test_marked_skipif_no_args
+- guard_id: seq-7571-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7571.patch
+  content_sha256: 3cd1ee3c3825b1cdda389712041a55e668f53ab63ed2ac99707ef7b36d4928db
+  evaluator_mount_path: /authoritative/hidden/seq-7571.patch
+  selector: seq-7571.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/logging/test_fixture.py::test_change_level_undos_handler_level
+    pass_to_pass:
+    - testing/logging/test_fixture.py::test_caplog_can_override_global_log_level
+    - testing/logging/test_fixture.py::test_caplog_captures_despite_exception
+    - testing/logging/test_fixture.py::test_caplog_captures_for_all_stages
+    - testing/logging/test_fixture.py::test_change_level
+    - testing/logging/test_fixture.py::test_change_level_undo
+    - testing/logging/test_fixture.py::test_clear
+    - testing/logging/test_fixture.py::test_fixture_help
+    - testing/logging/test_fixture.py::test_ini_controls_global_log_level
+- guard_id: seq-8399-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-8399.patch
+  content_sha256: 506cca658cf270e5ef62256ea4261cd6557ed8368317a97d715123486fa1ddd6
+  evaluator_mount_path: /authoritative/hidden/seq-8399.patch
+  selector: seq-8399.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_unittest.py::test_fixtures_setup_setUpClass_issue8394
+    pass_to_pass:
+    - testing/test_unittest.py::test_BdbQuit
+    - testing/test_unittest.py::test_async_support
+    - testing/test_unittest.py::test_class_method_containing_test_issue1558
+    - testing/test_unittest.py::test_cleanup_functions
+    - testing/test_unittest.py::test_djangolike_testcase
+    - testing/test_unittest.py::test_do_class_cleanups_on_setupclass_failure
+    - testing/test_unittest.py::test_do_class_cleanups_on_success
+    - testing/test_unittest.py::test_do_class_cleanups_on_teardownclass_failure
+- guard_id: seq-8906-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-8906.patch
+  content_sha256: 346c803c0c386e93a18a11c5b32aebce287ee6190aa2b40db7a639b6b744e824
+  evaluator_mount_path: /authoritative/hidden/seq-8906.patch
+  selector: seq-8906.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_skipping.py::test_module_level_skip_error
+    pass_to_pass:
+    - testing/test_skipping.py::TestBooleanCondition::test_skipif
+    - testing/test_skipping.py::TestBooleanCondition::test_skipif_noreason
+    - testing/test_skipping.py::TestBooleanCondition::test_xfail
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_twice
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_twice2
+    - testing/test_skipping.py::TestEvaluation::test_marked_one_arg_with_reason
+    - testing/test_skipping.py::TestEvaluation::test_marked_skipif_no_args
+- guard_id: seq-10051-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-10051.patch
+  content_sha256: c25a4ee0d66c1dc4c219f3bd54a0f9b7a9d96513d2d3a42cecb050b7182f3557
+  evaluator_mount_path: /authoritative/hidden/seq-10051.patch
+  selector: seq-10051.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/logging/test_fixture.py::test_clear_for_call_stage
+    pass_to_pass:
+    - testing/logging/test_fixture.py::test_caplog_can_override_global_log_level
+    - testing/logging/test_fixture.py::test_caplog_captures_despite_exception
+    - testing/logging/test_fixture.py::test_caplog_captures_for_all_stages
+    - testing/logging/test_fixture.py::test_change_level
+    - testing/logging/test_fixture.py::test_change_level_undo
+    - testing/logging/test_fixture.py::test_change_level_undos_handler_level
+    - testing/logging/test_fixture.py::test_clear
+    - testing/logging/test_fixture.py::test_fixture_help
+- guard_id: seq-10081-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-10081.patch
+  content_sha256: cfb967eb1057797551c234d12dfb83eefacddfb1089e0ae97e183227f7c0e055
+  evaluator_mount_path: /authoritative/hidden/seq-10081.patch
+  selector: seq-10081.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_unittest.py::test_pdb_teardown_skipped_for_classes[@unittest.skip]
+    pass_to_pass:
+    - testing/test_unittest.py::test_BdbQuit
+    - testing/test_unittest.py::test_async_support
+    - testing/test_unittest.py::test_class_method_containing_test_issue1558
+    - testing/test_unittest.py::test_cleanup_functions
+    - testing/test_unittest.py::test_djangolike_testcase
+    - testing/test_unittest.py::test_do_class_cleanups_on_setupclass_failure
+    - testing/test_unittest.py::test_do_class_cleanups_on_success
+    - testing/test_unittest.py::test_do_class_cleanups_on_teardownclass_failure
+- guard_id: seq-10356-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-10356.patch
+  content_sha256: 547d6960987bcf7820991b7c56d3c7245275789ab0f1cb352e7d1486d2fe9d79
+  evaluator_mount_path: /authoritative/hidden/seq-10356.patch
+  selector: seq-10356.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - testing/test_mark.py::test_mark_mro
+    pass_to_pass:
+    - testing/test_mark.py::TestFunctional::test_keyword_added_for_session
+    - testing/test_mark.py::TestFunctional::test_keywords_at_node_level
+    - testing/test_mark.py::TestFunctional::test_mark_closest
+    - testing/test_mark.py::TestFunctional::test_mark_decorator_baseclasses_merged
+    - testing/test_mark.py::TestFunctional::test_mark_decorator_subclass_does_not_propagate_to_base
+    - testing/test_mark.py::TestFunctional::test_mark_dynamically_in_funcarg
+    - testing/test_mark.py::TestFunctional::test_mark_from_parameters
+    - testing/test_mark.py::TestFunctional::test_mark_should_not_pass_to_siebling_class

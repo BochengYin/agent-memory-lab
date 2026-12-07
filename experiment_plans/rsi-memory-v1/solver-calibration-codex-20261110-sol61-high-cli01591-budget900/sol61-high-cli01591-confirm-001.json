@@ -1,0 +1,68 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-sol61-high-cli01591-confirm-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-high-cli01591-budget900/sol61-high-cli01591-confirm-001",
+  "profile_id": "codex-sol61-high-cli01591",
+  "idle_seconds": 800,
+  "purpose": "Qualified distinct CodexCLI0.159.1/image77a/gpt-6.1-sol HIGH900 NONE-only; exact4params/nativeclient bound, originalrel19484 unchanged1F2P+8P2P/900solver800idle120eval100requests1submit. Own3freshscreen then conditional5furtherfreshconfirm; max8started inclusiveinvalid/interrupted, no replacements/lucky repeats. Prior MED andoldCLI failures retained. No source memory, target patch, prior solution or diagnostic hint delivered. ProtocolSHA256 6f74c0d6f5a96a3fcdfc5e506466483f048f505b2a295d2ab27f642d2331138a",
+  "cells": [
+    {
+      "cell_id": "cli01591-high-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "cli01591-high-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "cli01591-high-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "cli01591-high-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "cli01591-high-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ],
+  "native_client": "codex01591-high-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  }
+}

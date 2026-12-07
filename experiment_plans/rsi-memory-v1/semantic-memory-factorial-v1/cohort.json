@@ -1,0 +1,46 @@
+{
+  "schema": "personal-memory/semantic-matrix-cohort/v1",
+  "manifest_sha256": "1e79b1fe4439708755fd2c23948cb4fb064d764e8903ecd61eec8adaa7752a63",
+  "targets": [
+    {
+      "instance_id": "pypa__setuptools-1921",
+      "sources": ["pypa__setuptools-1108", "pypa__setuptools-1150", "pypa__setuptools-1520"],
+      "rationale": "Potentially complementary precedents around setup.cfg metadata and option handling."
+    },
+    {
+      "instance_id": "scille__umongo-245",
+      "sources": ["scille__umongo-170", "scille__umongo-231"],
+      "rationale": "Potential transfer from DictField defaults and Marshmallow field configuration."
+    },
+    {
+      "instance_id": "alteryx__woodwork-640",
+      "sources": ["alteryx__woodwork-632", "alteryx__woodwork-636"],
+      "rationale": "Two same-repository precedents involving table accessor behavior."
+    },
+    {
+      "instance_id": "stac-utils__pystac-607",
+      "sources": ["stac-utils__pystac-208", "stac-utils__pystac-232"],
+      "rationale": "URI normalization and link deduplication offer different link-output precedents. Test whether the selector can abstain on weak evidence."
+    },
+    {
+      "instance_id": "apiflask__apiflask-382",
+      "sources": ["apiflask__apiflask-322", "apiflask__apiflask-353"],
+      "rationale": "Same-repository API changes without a strong link in public metadata."
+    },
+    {
+      "instance_id": "adamchainz__flake8-comprehensions-553",
+      "sources": ["adamchainz__flake8-comprehensions-143", "adamchainz__flake8-comprehensions-195", "adamchainz__flake8-comprehensions-197"],
+      "rationale": "AST lint rule conventions and false-positive precedents may inform separate checks."
+    },
+    {
+      "instance_id": "sdv-dev__rdt-875",
+      "sources": ["sdv-dev__rdt-838", "sdv-dev__rdt-857"],
+      "rationale": "Potentially complementary FloatFormatter parameters and dtype behavior."
+    },
+    {
+      "instance_id": "sdv-dev__rdt-963",
+      "sources": ["sdv-dev__rdt-758", "sdv-dev__rdt-905"],
+      "rationale": "Base transformer and representation precedents provide a relatedness test in the same repository."
+    }
+  ]
+}

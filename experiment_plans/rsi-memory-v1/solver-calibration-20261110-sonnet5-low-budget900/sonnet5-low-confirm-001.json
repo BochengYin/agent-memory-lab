@@ -1,0 +1,63 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-sonnet5-low-budget900-confirm-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/sonnet5-low-confirm-001",
+  "profile_id": "claude-sonnet5-low",
+  "idle_seconds": 800,
+  "purpose": "Frozen protocol SHA256 ab8c5b4cf33d6f5fbf9e57d4d843692d86f0cbae6ca451de141a3dfbfeecc45a. Previously untested Sonnet5 LOW900 vanilla NONE weaker-effort baseline; historical MED8/8 positivecontrol is not LOW evidence or RSI gain. Original1F+8P/evaluator fixed;900/800/eval120/100requests/concurrency4/oneformal. Own fresh3 then conditional further5,hard8invalidinclusive/no replacements/rescue. Current58source and317focusedchecks frozen; broad1358 is historical not rerun. Actual model/effort/NONE/eval/cleanup and selected-policy paired receipt required.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-low-budget900-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-low-budget900-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-low-budget900-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-low-budget900-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-low-budget900-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ]
+}

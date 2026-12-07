@@ -1,0 +1,224 @@
+{
+  "activation_prerequisite": {
+    "actual_closure_sha256_binding": "Execution preflight only, after real wholecohortclosure exists. No fabricated/null actual reference is executable.",
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/cohort-closure-001.json",
+    "required_all_owned_absent": true,
+    "required_closed": true,
+    "required_source_pins_final_unchanged": true,
+    "rule": "Both CLOSED_ADMITTED and CLOSED_INVALID outcomes release the priorwindow if wholeclosed, allownedabsent and sourcepinsfinalunchanged. Claudeconsumes onlyhistorical3fb, notnewsource4card.",
+    "source_audit_PASS_required": false,
+    "source_capture_admission_required": false,
+    "source_pin_count": 445,
+    "source_pins_path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/source-pins-001.json",
+    "source_quality_pass_required": false,
+    "source_window_cohort_id": "writeback-v4-bounded-derived-laws-source-development-20261114-001"
+  },
+  "actual_parameters": {
+    "effort": "low",
+    "max_tokens": 32000,
+    "thinking_type": "adaptive"
+  },
+  "base_condition": "Same new client/profile/observer in every arm; B=P+twoLF+unchangedPython39Guidance+unchangedContractSuffix; NONE and zero are exactlyB. Positive adds fixed lessonframe+unchanged defaultv2body once.",
+  "base_policy_sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d",
+  "base_rendering_sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf",
+  "campaign": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001",
+  "clock_witness": {
+    "actual_timing_must_be_verified_before_phase_promotion": true,
+    "clock_discontinuity_is_model_quality_failure": false,
+    "launch_pair_durable_before_worker": true,
+    "launch_pair_fields": [
+      "recorded_at_utc",
+      "recorded_at_monotonic_seconds"
+    ],
+    "observer": {
+      "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/observe-resources-clock-witness-001.py",
+      "sha256": "06479197de71cb4b270916c868a1e6335b085153b94e992e0ba31496448ee712"
+    },
+    "policy": {
+      "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/wall-clock-acceptance-policy-001.json",
+      "sha256": "011119e786c4cfcbacb022bffd1a4ffc2d1bae69ebb11062752bbd5c759ffb35"
+    },
+    "same_three_owned_processes": true,
+    "sample_scope": "Positive increasing UTC/monotonic pairs over whole stage through exact final terminal bytes; no provider internal timing observation.",
+    "wall_limit_not_extended": true
+  },
+  "cohort_id": "claude-low-3fb-stability-development-20261114-001",
+  "conditional_confirmation_cells": 5,
+  "confirmation_rule": "Ownscreen6 must be complete validquality with exactcleanup/native/paired/Messages proof and currentLOW3. Allthree positive3fb rows must target/regressionPASS. NONEqualityfailure is retained and doesnot barconfirm; infra/unknown/cleanup failure barsconfirm. No positive>N inequality. Confirm5 is allfreshsameexactcondition and cannot replace any failedscreen.",
+  "coverage": "Original1F2P+8P2P only, not full84/fullproject. Public3 is delivery qualification, not original efficacy. N=3development gain is not population reliability or causal proof.",
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "deferred_variants": [
+    "transferable-lesson-paths-v1",
+    "transferable-lesson-parameter-v1"
+  ],
+  "development_cells": 6,
+  "efficacy_reporting": "Report positive_screen_target_passes minus NONE_screen_target_passes as rawinteger and /3 rate. Gain0 is honest. Stabilityacceptance doesnot establish memorybenefit, regressiongeneralization, readertransfercausality or heldoutperformance.",
+  "held_out_admitted": false,
+  "historical_positive_condition": {
+    "actual_target_gain": 0,
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/cohort-closure-001.json",
+      "sha256": "8506da86d207167b0b3d0083a456b0d286e5cf282e7fa359f5d735bdbfec0260"
+    },
+    "confirmation_started": 0,
+    "contemporary_none_target_passes": 3,
+    "independent_audit": {
+      "path": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/development-independent-audit-001.json",
+      "sha256": "2727af4bf914e770f5f31fd61607456af7f3c8dc1ca1d0d7c8f630ed04f47aa4"
+    },
+    "not_pooled": true,
+    "reader_positive_target_regression_cleanup_passes": 3,
+    "reader_positive_valid_quality_results": 3,
+    "source_card_content_sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9",
+    "strict_report": {
+      "path": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/reports/development-001/stage.json",
+      "sha256": "8c953dd751f9a46b6de6d40a80f9d9a5f7d79b81ab2b7060aeca487faffc34e1"
+    }
+  },
+  "historical_qualification_inherited": false,
+  "historical_results_pooled": false,
+  "image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+  "implementation_delta": "No src/tools/client/profile/renderer change for this Claude condition. New P/helpers independently register exact3fb stability and add the frozen external wallclock witness. Stability and relative efficacy remain separate.",
+  "initial_admitted_cells_max": 3,
+  "initial_admitted_phase": "qualification_only_after_root_frozen_preflight",
+  "invalid_inclusive_accounting": true,
+  "limits": {
+    "concurrency_max": 4,
+    "evaluation_seconds": 120,
+    "idle_seconds": 800,
+    "native_processes_per_cell": 1,
+    "reader_seconds": 900,
+    "requests_max": 100,
+    "resume": false,
+    "simultaneous_cells_max": 1,
+    "source_attempts_unused": 2,
+    "source_capture_writer": false,
+    "source_seconds_unused": 900,
+    "target_max_attempts": 1
+  },
+  "model": "claude-sonnet-5",
+  "native_client": "claude2185-lessons-v1",
+  "native_gate_policy": "existing_unmodified_gates_required_no_bypass",
+  "neutral_plan_effort": "high",
+  "no_retries_or_replacements": true,
+  "old_science_gate_unchanged": true,
+  "original_benchmark": {
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    },
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "scenario_id": "swe-context-sympy-10",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "task_id": "rel-19484"
+  },
+  "phases": {
+    "confirm": {
+      "config": "experiment_plans/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/confirm-001.json",
+      "order": [
+        "v2-r1",
+        "v2-r2",
+        "v2-r3",
+        "v2-r4",
+        "v2-r5"
+      ],
+      "output": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/confirm-001",
+      "prerequisite": "Ownscreen6allvalid/cleanup/proof; positive3allT/R; independentFIRSTPASS+ownedabsence. Gain0/NONEqualityfail allowed. Fixedoriginalfull3/fixed5/currentctx and exactcard/inputcondition preserved; allIDsfresh.",
+      "stage": "stage2-claude-low-3fb-stability-confirm-001"
+    },
+    "qualification": {
+      "config": "experiment_plans/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/qualification-001.json",
+      "order": [
+        "none-numeric",
+        "positive-numeric",
+        "zero-render"
+      ],
+      "output": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/qualification-001",
+      "prerequisite": "Wholepriorv3sourcewindow CLOSED, freshsourcefreeze+preflight. Historicalqualification not inherited; actualcurrentimage/OAuth/client/profile/taskgates required.",
+      "stage": "stage2-claude-low-3fb-stability-public-001"
+    },
+    "screen": {
+      "config": "experiment_plans/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/screen-001.json",
+      "order": [
+        "none-r1",
+        "v2-r1",
+        "none-r2",
+        "v2-r2",
+        "none-r3",
+        "v2-r3"
+      ],
+      "output": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/screen-001",
+      "prerequisite": "Ownqualification3allT/R/cleanup+native/paired/Messages/actualLOW3proof, strictreport+FIRSTPASS+ownedabsence under samecode/sourcecondition.",
+      "stage": "stage2-claude-low-3fb-stability-screen-001"
+    }
+  },
+  "preceding_invalid_v3_window": {
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v3-development-20261114-001/cohort-closure-001.json",
+    "rule": "Beforeanynewactor actualclosure rawSHA must be frozen into executionpreflight and reportwhole sourcewindowclosed; current434window nevermodified or overlapped.",
+    "sha256": "b73071471640ee0376f04a55ebeae3b0ae28f69e920b7de7c2aec40a6800a43e"
+  },
+  "previous_condition": {
+    "actual_started": 1,
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-001/cohort-closure-001.json",
+      "sha256": "ae1635329ce3b60203ff7380527dd4c15c37bbadfde7a028f18109b327832ec3"
+    },
+    "formal_evaluations": 0,
+    "infra_invalid": 1,
+    "kind": "prior_infrastructure_only_public_qualification",
+    "not_pooled": true,
+    "same_positive_quality_failure_observed": false,
+    "unstarted": 2
+  },
+  "profile_id": "claude-sonnet5-low-lessons-v1",
+  "public_semantics": "Each public task retains its own sealed plan/catalog/projection/evaluation binding; never substitute originaltask fixed5 for publictasks.",
+  "qualification_cells": 3,
+  "recorded_at_utc": "2026-11-14T00:58:41.913744+00:00",
+  "registered_total_cells": 14,
+  "retention36_admitted": false,
+  "reused_original_memory": {
+    "cards": [
+      {
+        "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+        "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+        "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+      }
+    ],
+    "max_bytes": 6000,
+    "max_tokens": 2048,
+    "variant_id": "transferable-lesson-v2"
+  },
+  "reused_public_memory": {
+    "cards": [
+      {
+        "relative_path": "stage1-v2-qualification-numeric-source/memories/source-numeric-source-v1.json",
+        "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-qualification-numeric-source-001",
+        "sha256": "1e0b9975c51ab5e60330558750b137e07757bd80d3b8c45696c6ee808df4de70"
+      }
+    ],
+    "max_bytes": 6000,
+    "max_tokens": 2048,
+    "variant_id": "transferable-lesson-v2"
+  },
+  "schema": "rsi-memory-v1.claude-lesson-development-protocol/v1",
+  "scope": "New3+5 stability study plus contemporaneousNONE3. Existingpublicqualification3 under newfreeze first. Original1F2P+fixed8P2P only; notfull84/retention/heldout. No model/provider/sourcecapture before explicit newrootpreflight.",
+  "screen_cells": 6,
+  "solver_lock": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/sonnet5-medium-screen-001/solver-image.lock.json",
+    "sha256": "0ce39e8ceec2df547f63894791c096221d73a793f9e7b4bdb59fb8b757977f0e"
+  },
+  "source_or_writer_admitted": false,
+  "source_transfer_label": "Original3fb CodexSOL61MED900+separateLOW90 source -> ClaudeSonnet5LOW900 reader; strict archived source admission/costs/provenance unchanged; source qualification is not target delivery qualification.",
+  "stability_objective": "Eight NEW exact3fb/defaultv2/ClaudeSonnet5LOW900 positive runs: predeclaredscreen3 then confirm5. Each must pass originalrel19484 target and fixed8P2P, cleanup and actualdelivery/native/wire/evaluation proof. Historicalsamples never count towardeight.",
+  "status": "PROSPECTIVELY_REGISTERED_NOT_QUALIFIED",
+  "strict_gain_is_stability_requirement": false,
+  "use_variant": "transferable-lesson-v2",
+  "within_batch_dispatch": "Existing runner governs exception/typed-invalid stop semantics. Every actual start, validquality failure, invalid, unknown and unstarted remains explicit. Any unsafe qualification/development locks dependent stages; no replacement."
+}

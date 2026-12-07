@@ -1,0 +1,68 @@
+{
+  "agent_workflow": {
+    "sha256": "563b7a434ab208b348cf964f6ad51aa05b7924e171aeb102e20b6828aecf1710",
+    "workflow_id": "codex-public-checker-challenges-v1"
+  },
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-confirm-r4",
+      "family": "public-challenge-original-development",
+      "repetition": 4,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-confirm-r5",
+      "family": "public-challenge-original-development",
+      "repetition": 5,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-confirm-r6",
+      "family": "public-challenge-original-development",
+      "repetition": 6,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-confirm-r7",
+      "family": "public-challenge-original-development",
+      "repetition": 7,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-confirm-r8",
+      "family": "public-challenge-original-development",
+      "repetition": 8,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    }
+  ],
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/codex-public-challenges-v1-development-20261113-002/confirm-001",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "purpose": "New002 changed implementation: correct runpy script context + directassert author; prior001 closedmechanism0 preserved. Prospective new public-checker challenge workflow; one900s grant per attempt including host checks; source fields unused; no hidden feedback, retry, pooled samples, source/capture/heldout. confirm",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 900,
+  "stage": "stage2-public-challenges-confirm-002"
+}

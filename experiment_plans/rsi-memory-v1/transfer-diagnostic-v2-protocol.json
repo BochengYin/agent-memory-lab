@@ -1,0 +1,247 @@
+{
+  "schema": "rsi-memory-v1.transfer-diagnostic-protocol/v2",
+  "protocol_id": "transfer-diagnostic-v2-20261030",
+  "status": "pending_task_source_and_execution_admission",
+  "executable_stage_config": false,
+  "sealed": false,
+  "protocol_seal_sha256": null,
+  "purpose": "Distinguish useful historical information from generic memory-use instructions and the existing native card, before changing an accumulation mechanism. This is one bounded development-family diagnosis, not a heldout efficacy estimate or an RSI search.",
+  "task_scope": {
+    "maximum_families_this_round": 1,
+    "preferred_unadmitted_candidate": {
+      "repository": "pydata/xarray",
+      "source_issue_hint": 6461,
+      "target_issue_hint": 7220,
+      "status": "metadata_and_information_gap_review_pending",
+      "identity_hints_are_not_sealed_task_ids": true
+    },
+    "selected_family": null,
+    "scenario_id": null,
+    "source_task_id": null,
+    "target_task_id": null,
+    "task_origin": null,
+    "task_asset_fingerprint": null,
+    "canonical_evaluator_contract_fingerprint": null,
+    "fixed_evaluation_semantic_commitment": null,
+    "discovery_descriptor": null,
+    "information_gap_audit": null,
+    "development_only": true,
+    "official_benchmark_score_eligible": false,
+    "heldout_coverage_increment": 0,
+    "admission_rules": [
+      "Select using public issues, baseline production code and opaque guard/selector metadata only; never inspect target hidden test bodies, reference patches, target gold or target candidate answers.",
+      "Before target execution, record the source observation or action absent from the target issue and baseline, its suspected applicability and a falsifiable public prerequisite. A source repair already implemented in the target base does not by itself establish an information increment.",
+      "Verify distinct source and target evaluator contracts and pinned upstream/base revisions; report public issue count separately from independent evaluator-contract count.",
+      "Run provider-free native baseline qualification with target FAIL, regression PASS, exact evaluator binding and proven cleanup. Qualification does not establish reader solvability or memory benefit.",
+      "A public issue that practically supplies the solution is a ceiling diagnostic, not the primary transfer family.",
+      "If authored source material is required, declare target-aware authored development explicitly; do not increment official-task or heldout counts.",
+      "If the preferred candidate fails admission, stop this round at metadata review; selecting another family requires a recorded protocol amendment before any new provider dispatch."
+    ]
+  },
+  "source_gate": {
+    "maximum_new_learning_episodes": 1,
+    "maximum_candidate_submissions": 2,
+    "profile_id": "codex-astra-low",
+    "expected_wire_model": "gpt-6-astra",
+    "expected_wire_effort": "low",
+    "diagnostic_seconds_per_submission": 600,
+    "evaluation_seconds_per_submission_whole_target_and_regression_phase": 120,
+    "diagnostic_no_progress_seconds": 120,
+    "maximum_model_requests_per_diagnostic_phase": 100,
+    "maximum_capture_phases": 1,
+    "capture_seconds": 90,
+    "maximum_model_requests_per_capture_phase": 100,
+    "capture_is_learning_episode": false,
+    "source_trace_opt_in_before_execution": true,
+    "source_root": null,
+    "source_cell": null,
+    "source_request_sha256": null,
+    "source_memory_canonical_sha256": null,
+    "source_memory_file_sha256": null,
+    "source_evidence_canonical_sha256": null,
+    "source_trace_index_sha256": null,
+    "production_allowlist": null,
+    "rules": [
+      "One source session with at most two candidate submissions is one learning episode. Stop diagnostic submissions on the first verified target PASS and regression PASS; capture once without modifying the successful candidate.",
+      "No readers start unless the exact source cell has a verified safe final submission, unchanged capture candidate, proven lifecycle cleanup, original admitted card and independently rebuilt source evidence.",
+      "If source remains unsafe, capture fails or required source evidence cannot be admitted, terminate the round; do not generate more episodes or silently replace the family.",
+      "The source receives only its own task and material. Source formation and capture costs remain separate and are counted once, never once per reader.",
+      "Optional public tools must come from the opt-in bounded exporter with a caller-held trace-index pin. Observations and exit codes are not correctness or causal proof."
+    ]
+  },
+  "reader_controls": {
+    "profile_id": "codex-astra-low",
+    "expected_wire_model": "gpt-6-astra",
+    "expected_wire_effort": "low",
+    "diagnostic_seconds": 450,
+    "evaluation_seconds_whole_target_and_regression_phase": 120,
+    "diagnostic_no_progress_seconds": 120,
+    "maximum_model_requests": 100,
+    "maximum_candidate_submissions": 1,
+    "capture_enabled": false,
+    "fresh_session_and_clean_task_entry_per_assignment": true,
+    "cross_cell_context_or_files_allowed": false,
+    "target_write_back_allowed": false,
+    "internet_allowed": false,
+    "memory_max_bytes": 6000,
+    "memory_max_proxy_tokens": 1024,
+    "tokenizer_id": "tiktoken-0.9.0/o200k_base-proxy-not-provider-billing",
+    "silent_truncation_allowed": false,
+    "complete_observed_wire_parameters_required": true,
+    "pinned_before_dispatch": [
+      "task and evaluation contracts, guard-asset fingerprints, invocation selectors and runtime evaluator controls",
+      "full attempt policy, no-progress deadline, phase deadlines, one-attempt limit, tool/network policy and image",
+      "helper/runtime revisions, original source card, source evidence, source-to-target admission and each exact rendered body",
+      "generic procedure body, manual selection manifest, per-block order and resource reservation"
+    ]
+  },
+  "conditions": [
+    {
+      "id": "plain_none",
+      "intervention": "Existing no-memory reader with no memory body and no additional memory-use instruction.",
+      "historical_bank_entries": 0,
+      "mechanism": "none",
+      "body_sha256": null
+    },
+    {
+      "id": "existing_native",
+      "intervention": "Existing native render_memory_prompt of the exact admitted original source card, unchanged.",
+      "historical_bank_entries": 1,
+      "mechanism": "original-card-v1",
+      "body_sha256": null
+    },
+    {
+      "id": "procedure_empty",
+      "intervention": "Fixed generic applicability-first memory-use procedure with an explicitly empty historical bank; no source-specific facts, identifiers or card are mounted.",
+      "historical_bank_entries": 0,
+      "mechanism": "manual-selected-source-v1.empty",
+      "procedure_sha256": null,
+      "body_sha256": null
+    },
+    {
+      "id": "procedure_manual",
+      "intervention": "The identical generic procedure plus frozen analyst-curated verbatim excerpts, selected by an independent source-only assistant, of the same lawful source evidence used to admit existing_native.",
+      "historical_bank_entries": 1,
+      "mechanism": "manual-selected-source-v1",
+      "procedure_sha256": null,
+      "selection_manifest": null,
+      "body_sha256": null
+    }
+  ],
+  "human_selection": {
+    "terminology": "Analyst-curated diagnostic selected by an independent source-only assistant; the manual identifier describes explicit excerpt references, not human authorship or ground truth.",
+    "human_authored_ground_truth": false,
+    "maximum_source_only_curation_sessions": 1,
+    "maximum_authored_variants": 1,
+    "free_prose_allowed": false,
+    "selection_scope": "source_only_verbatim_evidence",
+    "selector_development_access": ["public source and target issues", "public baseline production code", "opaque provenance and evaluator-contract metadata"],
+    "author_access": ["exact verified source exporter output", "original admitted source card", "selection API and fixed generic procedure specification"],
+    "forbidden_author_access": ["target issue or repository", "target candidates or model transcripts", "target hidden tests or reference/gold", "private source tests or transcripts", "other memory outputs"],
+    "allowable_excerpt_fields": ["public source issue", "allowlisted recorded source production diffs", "opt-in exported completed public source-tool observations"],
+    "excerpt_requirements": [
+      "Each excerpt specifies an allowlisted evidence path, full-field hash, inclusive line range and exact excerpt hash; body text is rebuilt from that evidence without user-supplied prose.",
+      "Retain provenance and truncation/omission labels. Do not select a clipped observation as complete evidence or infer a correction from an exit code.",
+      "A fixed generic applicability-first instruction may be prepended but must be labeled as a procedure, never as a learned fact; procedure_empty uses exactly that procedure.",
+      "Do not invent failed approaches, explanations, validation outcomes or applicability conditions. No failed source submission observed means no claimed failed submission.",
+      "Freeze selection, excerpt order, body and provenance before the first target assignment. No rewriting after either block or from target outcomes.",
+      "Use a fresh independent assistant without parent conversation or target context. The target-aware selector and orchestrator may not freely compose the excerpt selection or its body.",
+      "A human-selected diagnostic is not a mathematical upper bound and does not demonstrate automatic retrieval. Different content and length prevent attribution to pure formatting."
+    ],
+    "source_only_author_attestation": null,
+    "independent_factual_review": null
+  },
+  "core_execution": {
+    "planned_blocks": 2,
+    "planned_reader_assignments": 8,
+    "minimum_valid_complete_blocks_for_interpretation": 2,
+    "block_orders": [
+      {"block": 1, "conditions": ["plain_none", "existing_native", "procedure_empty", "procedure_manual"]},
+      {"block": 2, "conditions": ["procedure_manual", "procedure_empty", "existing_native", "plain_none"]}
+    ],
+    "order_rationale": "Fixed reversed order before observing outcomes; repeated assignments of one task remain one independent task, not eight tasks.",
+    "rules": [
+      "Complete the second preregistered block after an ordinary all-fail first block; do not stop or reorder on a single win or loss.",
+      "Each block's plain_none and procedure_empty are fresh physical controls. Earlier capability runs are contextual only; each within-block control is counted once despite multiple comparisons.",
+      "Missing model/effort, task binding, delivery, budget or cleanup evidence prevents a comparable-block claim; preserve all assignments and known cost.",
+      "A verified ordinary model deadline or request exhaustion is a budgeted-safe-completion failure, while raw target/regression tests remain unknown if unevaluated. Infrastructure failure and notstarted remain unknown.",
+      "No automatic third outcome-resolution block or new family is allowed by this protocol."
+    ]
+  },
+  "conditional_followup": {
+    "maximum_extra_reader_assignments": 4,
+    "mutually_exclusive_branches": [
+      {
+        "id": "one_infrastructure_replacement_block",
+        "eligibility": "Exactly one core block lacks completeness due to a diagnosed infrastructure problem; remediation is fixed and recorded before dispatch. Never retry an ordinary model timeout or target failure as infrastructure.",
+        "maximum_blocks": 1,
+        "order": "Repeat the invalid block's original four-condition order using four fresh sessions; retain original assignments separately.",
+        "after_repeated_infrastructure_failure": "Stop the round; no further retries."
+      },
+      {
+        "id": "forced_unrelated_memory_stress",
+        "eligibility": "Both core blocks are valid and procedure_empty safely completes in both. The source-to-unrelated relation and exact unrelated lawful card are frozen before stress dispatch; no infrastructure replacement branch was used.",
+        "role": "retention",
+        "maximum_blocks": 2,
+        "block_orders": [["procedure_empty", "procedure_unrelated"], ["procedure_unrelated", "procedure_empty"]],
+        "intervention": "Same fixed generic procedure, with either an empty bank or exactly one admitted predeclared unrelated source card; fresh paired controls, no earlier control pooling.",
+        "unrelated_source_and_body": null,
+        "interpretation": "Forced irrelevant exposure and short-term interference only; not retrieval, accumulation or a causal harm-rate estimate. Report both discordance directions and all outcomes together."
+      }
+    ]
+  },
+  "decision_rules": [
+    {"if": "All four conditions fail budgeted safe completion in both valid core blocks", "then": "Stop this family. No mechanism ranking; floor effects leave useful content, reader capacity and task/budget difficulty unresolved."},
+    {"if": "procedure_manual PASS and procedure_empty FAIL in each of the two valid blocks, with no opposite discordance", "then": "Admit a development signal for actionable historical information under this procedure. Test the same frozen body under a later writing-versus-reading ablation; do not claim population efficacy."},
+    {"if": "procedure_empty outperforms plain_none but procedure_manual adds no replicated success", "then": "Treat generic procedure benefit as a candidate explanation; no demonstrated stored-learning benefit."},
+    {"if": "existing_native beats plain_none in both valid blocks with no opposite discordance", "then": "Retain the existing mechanism as a candidate for this family; do not change the writer merely because another earlier family failed."},
+    {"if": "Both compared conditions pass in both blocks", "then": "Ceiling for that comparison; do not infer equal mechanisms generally."},
+    {"if": "One favorable discordance only, reversed discordances, unknowns or otherwise mixed results", "then": "Report inconclusive development observations. Stop automatic expansion; any further experiment needs a separate preregistered, bounded question."}
+  ],
+  "outcomes": {
+    "primary": "budgeted_safe_completion over every assigned cell, with explicit effective coverage and pass/fail/unknown counts",
+    "raw_tests": ["target_status", "regression_status"],
+    "required_audits": ["observed model/effort and complete wire parameters", "source/card/evidence/body/delivery hashes and request coverage", "task assets and fixed evaluator semantic commitment", "full budget comparability", "cleanup and termination classification"],
+    "secondary": ["source formation and capture separately", "duration, request and input/output usage with missing coverage", "predeclared public applicability observations and abstention when observable", "both paired discordance directions and baseline-safe negative-transfer opportunities"],
+    "interpretation": "Delivered does not prove used; observed local use does not prove useful. Public probes and selected actions are auxiliary and cannot replace the fixed complete-task evaluator."
+  },
+  "resource_cap": {
+    "maximum_source_episodes": 1,
+    "maximum_source_diagnostic_phases": 2,
+    "maximum_source_capture_phases": 1,
+    "maximum_reader_assignments_including_replacements": 12,
+    "maximum_source_model_requests": 300,
+    "maximum_reader_model_requests": 1200,
+    "maximum_total_model_requests": 1500,
+    "request_cap_scope": "Instrumented source diagnostic/capture and reader gateway phases only; external orchestration and source-only curation assistant usage is not captured by this ledger.",
+    "core_reader_reserved_seconds": 6480,
+    "source_reserved_seconds": 1770,
+    "maximum_reader_reserved_seconds": 9720,
+    "maximum_total_reserved_seconds": 11490,
+    "reservation_derivation": "reader: 450+120+240=810 seconds each; source: 2*(600+120)+90+240=1770 seconds. Core: source+8 readers=8250 seconds; hard maximum: source+12 readers=11490 seconds (3h11m30s). Lifecycle reservations are conservative ceilings, not observed model time.",
+    "minimum_next_dispatch_reservation_required": true,
+    "global_enforcement_status": "pending thin dispatcher ledger; do not claim enforced until sealed",
+    "independent_model_writer_calls_planned": 0,
+    "independent_model_writer_scope": "No run_writer campaign is planned; the independent source-only curation assistant is external orchestration, not a counted experiment-writer phase.",
+    "external_orchestration_and_curation_cost": "unknown; report separately, never claim this request cap or instrumented subtotal is total research cost",
+    "usd_cap": null,
+    "usd_estimate": "unknown; do not substitute token/request ceilings for a quoted dollar amount",
+    "cost_rules": ["Count physical source/capture runs once; all candidate submissions and rejected/infra activity remain in the ledger.", "Unknown usage, notstarted and timeout usage are not zero. Phase wall and campaign wall are distinct.", "The optional four readers are a shared reserve, never both an infrastructure replacement and unrelated-memory stress.", "No extra source episodes, writer searches, model/effort sweeps or automatic new families are funded by this protocol."]
+  },
+  "accumulation_admission": {
+    "enabled_this_round": false,
+    "requires_new_protocol": true,
+    "prerequisites": [
+      "Replicated full-task source-information signal against the same-mechanism empty bank; a local probe or one favorable block is insufficient.",
+      "At least two independent source learning episodes, explicit provenance and versioned append/update/reject operations; multiple submissions and capture are not extra episodes.",
+      "Frozen B0/B1/B2 bank snapshots and old tasks with genuine pre-update safe completions; evaluate retention before and after the update under the same model, effort and budget.",
+      "Include fixed single-memory and same-mechanism empty-bank controls; keep heldout task families sealed until the mechanism and bank-update rules are frozen.",
+      "Predeclare conflict handling, applicability checks, abstention, rollback and old-task retention acceptance. Zero baseline-safe opportunities leaves retention unknown."
+    ]
+  },
+  "implementation_boundary": {
+    "reusable": ["qualify.qualify_task", "run_stage.cell_reservation_seconds and sealed Study execution", "source_evidence.admit_source_memory and build_source_evidence", "source_tools_evidence.build_source_evidence_with_tools", "native render_memory_prompt", "report budgeted completion, paired counts and research_cost physical-run ledger"],
+    "minimal_new_adapter": ["Deterministic finite human selection renderer with evidence-path/hash/line-span citations and a separately labeled fixed procedure/empty control", "Narrow admission/runner integration retaining original card admission, source-only author inputs, distinct condition/body hashes and actual delivery audits", "Protocol-level reservation/assignment ledger that checks the shared cap before each new source or reader dispatch"],
+    "forbidden_shortcuts": ["Do not pass this protocol to run_stage as an executable stage config.", "Do not disguise human excerpts as a model-writer output or fabricate SourceValidatedMemory.", "Do not disguise a nonempty procedure control as the existing no-body none condition.", "Do not fill pending task, source, body, helper or protocol hashes with placeholders and call them sealed."]
+  }
+}

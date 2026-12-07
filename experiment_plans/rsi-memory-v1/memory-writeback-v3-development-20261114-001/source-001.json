@@ -1,0 +1,34 @@
+{
+  "capture_format": "transferable-lesson-v2",
+  "capture_strategy": "transferable-derived-laws-v3",
+  "cells": [
+    {
+      "arm": "source",
+      "cell_id": "source-exp-19487",
+      "family": "writeback-v3-source-development",
+      "repetition": 1,
+      "role": "source",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "exp-19487"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v3-derived-laws-source-pool-20261114-001.json",
+    "sha256": "ed89ea3b48e8442e121a08a2633c4b4eebeb3b089464727c3cfaa95e33eb11a3"
+  },
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-memory-v2",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/memory-writeback-v3-development-20261114-001/source-001",
+  "profile_id": "codex-sol61-medium-memory-v2",
+  "purpose": "DEVELOPMENT SOURCE ONLY. One MED900 solve/eval120; existing separate read-only LOW90 capture using finite derived-law strategy. Writer sees only current source public request/successful code/public checks/pass flags. No target/private/ref content; no new card or reader qualification claimed before strict source admission.",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 1,
+  "source_seconds": 900,
+  "stage": "stage1-v3-source-exp19487-001"
+}

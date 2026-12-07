@@ -1,0 +1,275 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "model": "gpt-6.1-sol",
+  "effort": "medium",
+  "neutral_plan_diagnostic_effort": "medium",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "expected_native_client_binding": {
+    "client_id": "codex01591-none-v1",
+    "profile_id": "codex-sol61-medium-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "campaign": "solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-v1-budget900",
+  "objective": "Test the distinct finite D oracle-author instruction variant of the observed test-first engine. Only author suffix2834 changes; implementer2200 including C marker stays byte-identical. Both fresh weak Codex sessions use the same old framedP+F+F+G and shared one900/100-inclusive/4 grant, with one final evaluation. The case table, independent expected-value derivation, total8 concrete inputs including both pair ends, and at most1-2 contract-entitled relations are instructions, not verified semantic oracle properties. No hidden feedback, new model/effort/budget/oracle executor or new formal phase.",
+  "status": "FROZEN_READY",
+  "ready": true,
+  "template_status": "FROZEN_D_QUALIFIED_NORMAL_PATH_PENDING_ROOT_FINAL_MAIN_REVIEW",
+  "agent_workflow": {
+    "workflow_id": "codex-test-first-oracle-observed-v1",
+    "sha256": "9f00cb69644a424531f16322c1e667cc2435a0c6484d1588ae06ec853808660b"
+  },
+  "agent_variant_id": "codex-sol61-medium-cli01591+codex-test-first-oracle-observed-v1",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "workflow_budget_contract": {
+    "total_diagnostic_seconds": 900,
+    "idle_seconds": 800,
+    "evaluation_seconds": 120,
+    "total_requests": 100,
+    "max_concurrent_requests": 4,
+    "formal_submissions": 1,
+    "outer_attempts": 1,
+    "native_child_processes_for_a_completed_cell": 2,
+    "native_children_per_outer_attempt_maximum": 2,
+    "phase_allocation": "Sequential use of the remaining one absolute lease deadline/request ledger; no new stage budgets.",
+    "allocation_status": "D_PUBLIC_NORMAL_PATH_SHARED_ONE_LEASE_OBSERVED; EACH_MAIN_REQUIRES_ACTUAL_SHARED_PHASE_PROOF",
+    "second_phase_no_evaluation_feedback": true,
+    "final_evaluation_only_after_both_children_complete": true,
+    "automatic_retry_or_third_child": false,
+    "model_requests_inclusive_max": 100,
+    "output_capture_limit_scope": "existing limit applies separately to each native process; no aggregate IO-budget claim",
+    "stage_roles": [
+      "test_author",
+      "implementation"
+    ],
+    "second_phase_no_author_model_transcript": true
+  },
+  "source_freeze": {
+    "status": "FROZEN",
+    "source_pin_count": 96,
+    "source_pins_canonical_sha256": "87cd7631e1fc3b068027628a9e967fd52ded3bc90d72494d083c38a1ed7fc78a",
+    "source_pins": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-008/source-pins-001.json",
+      "sha256": "1c651ad38958e497639a70dd1aed2590a92746af8ad3dd859b85164f2db1ddf2"
+    },
+    "validation": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-008/focused-validation-001.json",
+      "sha256": "783793883b217a9ddddece904f145609326ccad6f2972d8a4ce0535d4f47e3da",
+      "tests_passed": 923,
+      "tests_skipped": 0
+    },
+    "root_integration_acceptance": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-008/root-integration-acceptance-001.json",
+      "sha256": "8de733a175f331bdcfaff76d060c225dc84e416118ea6ef5cd999db3d57b9252"
+    },
+    "independent_revision_review": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-008/independent-sealed-readback-002.json",
+      "sha256": "a71efd43ac1647882ecd440121606b62f9730c76bce9dda4c6bebfee41fd463c"
+    }
+  },
+  "agent_workflow_descriptor": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-008/private-agent-workflow-descriptor-001.json",
+    "sha256": "463cbe79da3f4f2095ba978b787ba97930b48719a64d4553214d4ea368a7907a",
+    "status": "D_QUALIFIED_OBSERVED_MECHANICS_NORMAL_PATH; ORACLE_SEMANTICS_NOT_ATTESTED"
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-008/root-integration-acceptance-001.json",
+    "sha256": "8de733a175f331bdcfaff76d060c225dc84e416118ea6ef5cd999db3d57b9252",
+    "status": "ROOT_SOURCE96_923_PASS_AND_CLOSED_D_PUBLIC_NORMAL_PATH_QUALIFIED"
+  },
+  "qualification_scope": {
+    "historical_reuse": "C/B client/image/native ABI/TLS/shared engine observations are historical components only; C913/source94/oldselectors and C/B negatives do not become D qualification or pooled rates.",
+    "public_synthetic_control": {
+      "campaign": "workflow-rsi-codex-test-first-oracle-qualification-20261111-001",
+      "config": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/control.config.json",
+      "status": "CLOSED_PASS_OBSERVED_MECHANICS_ONLY",
+      "scenario_id": "memory-probe-synthetic-v2",
+      "task_id": "numeric-unrelated",
+      "max_started_outer_cells_including_invalid": 1,
+      "automatic_retries_or_replacements": 0,
+      "main_benchmark_starts": 0,
+      "summary": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-result-001.json",
+        "sha256": "54127934d3573ee5696e5888f09fb882df1c2d1d01135cf45c130a5f4ab8d796"
+      },
+      "root_audit": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-root-audit-001.json",
+        "sha256": "b7a180a0a9c7940e70d23cd87f70ecf4e2b08a9602a9c7365b3a85a19dfda466"
+      },
+      "independent_audit": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/independent-audit-001.json",
+        "sha256": "fd17c23676a8eb4511aab9a5ef6b34a1ad5b7012880d939ec0cce39c3ac24478"
+      },
+      "closure": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-closure-001.json",
+        "sha256": "e2a68c70ba18a0f9bd4502e71bc6f6377b07d3e41f96a37e72b8312b8772fd25"
+      },
+      "owned_absence": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/control-resource-absence-001.json",
+        "sha256": "65c36c3344a0bc72bd15bfaba51b0990cf4bd76723080b0b005eba8efa27dfe3"
+      },
+      "config_sha256": "3556a1789ad7a181edf1f0ce860f7c2f55b9968f5db30fe33d1576fc46a9344e",
+      "manifest": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-manifest-001.json",
+        "sha256": "dffc83c56093f4861c8cc4b7055fefaf7550ba8c39cb1fb97720b4b37efd401f"
+      },
+      "interpretation": "Exactly one unrelated public D control closed PASS with independent39/39 and rootclosure, main0. Actual native3993/3359/sharedbaseline1159, strict roots/host/sharedgrant/evaluation/cleanup were observed. No oracle semantic, input-count, runtime immutability or original-task quality/stability attestation.",
+      "outer_control_starts": 1,
+      "automatic_retries": 0
+    },
+    "new_qualification_completed": true
+  },
+  "screening_rule": "Exactly one serial batch of three fresh D main outer cells. All3 must have valid target pass, original regressions, one evaluation/snapshot, actual D descriptor/paired-input/SDK-command/host-endpoint receipts, SolMED4/image77/NONE/shared9001004 and exact owned cleanup before any confirmation.",
+  "confirmation_rule": "Only after own D3/3 canonical safe screen report and exact worker/observer/keeper/resources absence may root register a confirmation gate for five additional fresh D outer cells. Require5/5 safe, same D selector/source/protocol, max8 starts including invalid/interrupted, no retry/replacement/rescue child.",
+  "selection_policy": [
+    "One3screen plus conditionalone5confirm batch, serial1; hard8 original-task outer starts including invalid/interrupted.",
+    "No automatic retry, replacement, third native child, repeated same condition until lucky, or hidden-evaluation feedback.",
+    "Any nonqualifying screen blocks confirmation. Preserve all scheduled outcomes and all earlier condition failures; infra-invalid starts pause dependent dispatch without replacement.",
+    "Public control is one unrelated synthetic sample excluded from main counts and rates. Historical B0/3 and all earlier records retained; no pooling or promotion."
+  ],
+  "historical_framed_baseline_anchor": {
+    "sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+    "bytes": 954,
+    "scope": "Historical original-task oldframed host input80da/954; each D main role must independently match. The unrelated public D control has its own1159B baseline and must never substitute for this original-task hash."
+  },
+  "per_cell_extra_root_audit": [
+    "Both original-task role baseline SHA/bytes must equal historical oldframed80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461/954; no clean-A rendering.",
+    "Dauthor suffix2834 SHA21544bf0e8814a38378e44a2293953e246932f68cb75a71b1bfd2aa425662fb6; unchanged implementer2200 SHA476bc6816c031a084495127a22b4cf68a7cb8ea223233a29292a5c974508af60. Main input lengths3788/3154; actual composed input SHA must be observed, not inferred from digest arithmetic.",
+    "Same engine strict twofreshnative threads and typedCOMPLETED/native0; SDK fixed qualified command author1 then implementer0; host baseline/author/final endpoints and samechecker hash/size/mode/time joins. This does not prove oracle independence, concrete input count or correct expected values.",
+    "Actual SolMED4/CLI01591/image77/NONE, sameouterA/grant/900/100-inclusive/4, authoritative normal closed phase, wireSHA and counts, one nonreused final evaluation/snapshot plus exact owned cleanup.",
+    "Preserve all five original static evaluator commitments. evaluation_request_context_sha256 joins current attempt and current provenance from the same main cell only; never require equality with any historical or public-control request context.",
+    "Observed-only scope remains: not immutable checker, actual original-baseline execution, cwd/env or statistical independence; git/cache excluded and filesystem deadline cooperative."
+  ],
+  "limitations": [
+    "Private metadata preparation only; no benchmark task/tests/reference/candidate/checker/model bodies read and no native/provider/Docker/main run.",
+    "Only author instructions change between C and D. Expected-value independence, category applicability, total8 input evaluations, metamorphic validity and meaningful-red semantics are not attested by the reused observation mechanism.",
+    "No C/B qualification or source hashes promoted to D. Preserve each prior condition and failed readback separately; no pooling or replacement.",
+    "Only900/100/4/oneformal are aggregate; output cap per nativeprocess. No reserved stage2 capacity, no hard filesystem-syscall interruption guarantee."
+  ],
+  "precondition": "Actual923 offline checks and exact source96 root/independent review passed. One max1 excluded public D control closed PASS with actual mechanical/evaluation/cleanup proof and independent39/39 audit; rootclosure GO is original screen only. Root must review/copy these exact final bytes, validate all source/config/benchmark commitments, and explicitly invoke screen. Confirmation remains blocked until own D3/3 canonical safe screen report and exact worker/observer/keeper/resources absence. No automatic launch/retry/replacement.",
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-manifest-001.json",
+      "sha256": "dffc83c56093f4861c8cc4b7055fefaf7550ba8c39cb1fb97720b4b37efd401f"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-result-001.json",
+      "sha256": "54127934d3573ee5696e5888f09fb882df1c2d1d01135cf45c130a5f4ab8d796"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-root-audit-001.json",
+      "sha256": "b7a180a0a9c7940e70d23cd87f70ecf4e2b08a9602a9c7365b3a85a19dfda466"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/independent-audit-001.json",
+      "sha256": "fd17c23676a8eb4511aab9a5ef6b34a1ad5b7012880d939ec0cce39c3ac24478"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/qualification-closure-001.json",
+      "sha256": "e2a68c70ba18a0f9bd4502e71bc6f6377b07d3e41f96a37e72b8312b8772fd25"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-qualification-20261111-001/control-resource-absence-001.json",
+      "sha256": "65c36c3344a0bc72bd15bfaba51b0990cf4bd76723080b0b005eba8efa27dfe3"
+    }
+  ],
+  "historical_C_condition": {
+    "scope": "Closed C0/3 target and3/3 regressions/cleanup are a separate prior condition, not a D result or proven cause.",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/protocol.json",
+      "sha256": "4d645f5c2e32d3389f0dc275cd980d04a332e968cca9a1dc23fc2d7ac83d3bc5"
+    },
+    "source_pin_count": 94,
+    "source_pins_canonical_sha256": "9eddf0c7dd80afdd57cf4fdc32eb94548653f2cf3d28c03ac8437781365be5b3",
+    "root_closed_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/root-closed-screen-audit-001.json",
+      "sha256": "808948d9d6522310b43b39d200052f517ed69790816370a3db998cf86cb17288"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/reports/final-001/report.json",
+      "sha256": "c8192dc11beed2b4dfa1a72e9b1024c5f09a846f11ff42363e0a26349f5c74aa"
+    },
+    "owned_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/screen-resource-absence-001.json",
+      "sha256": "08791c79618523d1b608d0eb5b76df2de2a72180c1f130d15d2ac8ebcde0daa5"
+    }
+  },
+  "historical_B_condition": {
+    "scope": "Closed B0/3 target and3/3 regressions/cleanup remain separate history; no D qualification.",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/protocol.json",
+      "sha256": "26f9f22e8d099a14ea4de126a2bc302ffba28db269d2da9d20c70706911ad00e"
+    },
+    "root_closed_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/root-closed-screen-audit-001.json",
+      "sha256": "5e66a32e875e7aa2bdeeadff001afdff129ea1632d5e6313b9a2592d63a643bf"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/reports/final-001/report.json",
+      "sha256": "940891db0b4223c873f71922512023283369d9469720860bc11b091220d1d463"
+    }
+  },
+  "historical_C_public_readback_correction": {
+    "failed_result001": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-observed-qualification-20261110-001/qualification-result-001.json",
+      "sha256": "40792d3586580eeb1190781f19d7f3653c47671e16ecb45c415119a2ca4475bc"
+    },
+    "failed_root_audit001": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-observed-qualification-20261110-001/qualification-root-audit-001.json",
+      "sha256": "9cf2a73fc0c447abe3ee2650bab5ec9d3b21d760d531fad1483dab328997059c"
+    },
+    "correction": "Failed historical-context equality in root readback001 is retained;002 uses the five static commitments plus same-current-run context join. No actor/source/config/budget change and no native/control rerun."
+  },
+  "frozen_at_utc": "2026-11-10T13:36:25.285222+00:00"
+}

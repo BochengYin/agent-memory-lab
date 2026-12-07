@@ -1,0 +1,23 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sphinx-include-source-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sphinx-include-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_trace": true,
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Preselected original Sphinx source capability calibration for include-event handling. Source and target baseline were separately qualified before this run. The source agent receives only its original public task and task-entry code, with no target issue/audit or earlier memory injected. Successful source experience is a prerequisite for a later separate reader comparison and is not a claim of memory gain. This source is a development task from the original seven-edge descriptor; it is not held-out confirmation.",
+  "cells": [
+    {
+      "cell_id": "source-sphinx-exp-11510-low-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "exp-11510",
+      "family": "sphinx-include-context",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

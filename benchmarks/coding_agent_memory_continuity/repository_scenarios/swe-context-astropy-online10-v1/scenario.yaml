@@ -1,0 +1,369 @@
+schema_version: 2
+scenario_id: swe-context-astropy-online10-v1
+version: 1.0.0
+source_revision: membench-chain-sha256:614e5765d183d4a5f0be384d25faa9f4732049c9877229ff09902ee4cad455bd
+repository_source_path: public/repository
+candidate_python_path: .
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: seq-13453
+  position: 1
+  specification_path: public/coding_tasks/seq-13453.md
+  reference_solution_path: private/reference_solutions/seq-13453
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: 200a1e804a7e7dcca72d7ffe547cbd76dacebc5a
+    upstream_revision: 19cc80471739bcb67b7e8099246b391c355023ee
+- coding_task_id: seq-13977
+  position: 2
+  specification_path: public/coding_tasks/seq-13977.md
+  reference_solution_path: private/reference_solutions/seq-13977
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: cfcdb53b7abb69c2d3cd94474b48cd0ecbbf3bef
+    upstream_revision: 5250b2442501e6c671c6b380536f1edb352602d1
+- coding_task_id: seq-14182
+  position: 3
+  specification_path: public/coding_tasks/seq-14182.md
+  reference_solution_path: private/reference_solutions/seq-14182
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: fb84061338afb52ec5f90f32e2a0c253ae27760a
+    upstream_revision: a5917978be39d13cd90b517e1de4e7a539ffaa48
+- coding_task_id: seq-14365
+  position: 4
+  specification_path: public/coding_tasks/seq-14365.md
+  reference_solution_path: private/reference_solutions/seq-14365
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: 897c5d45cf5d6f68c01ea49a6e7f1fa71f75add7
+    upstream_revision: 7269fa3e33e8d02485a647da91a5a2a60a06af61
+- coding_task_id: seq-14369
+  position: 5
+  specification_path: public/coding_tasks/seq-14369.md
+  reference_solution_path: private/reference_solutions/seq-14369
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: b86dfb2e851bbfec379c296c3d695f41c8a69131
+    upstream_revision: fa4e8d1cd279acf9b24560813c8652494ccd5922
+- coding_task_id: seq-14500
+  position: 6
+  specification_path: public/coding_tasks/seq-14500.md
+  reference_solution_path: private/reference_solutions/seq-14500
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: 583d4aef8e3420445cb4ec437314a1e070c92518
+    upstream_revision: 2869ba2e7d5194a844dac1ce0f853705071bead4
+- coding_task_id: seq-14508
+  position: 7
+  specification_path: public/coding_tasks/seq-14508.md
+  reference_solution_path: private/reference_solutions/seq-14508
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: be6e928ca7ab96b9173c1a86d180f3d653b451cd
+    upstream_revision: a3f4ae6cd24d5ecdf49f213d77b3513dd509a06c
+- coding_task_id: seq-14598
+  position: 8
+  specification_path: public/coding_tasks/seq-14598.md
+  reference_solution_path: private/reference_solutions/seq-14598
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: da9896fb5e08667a71c5268e57fd5a2e06bc0d3f
+    upstream_revision: 80c3854a5f4f4a6ab86c03d9db7854767fcd83c1
+- coding_task_id: seq-14995
+  position: 9
+  specification_path: public/coding_tasks/seq-14995.md
+  reference_solution_path: private/reference_solutions/seq-14995
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: b5f9b279dfde4fdabd15e9cc1a5cbe97a8b7ae1c
+    upstream_revision: b16c7d12ccbc7b2d20364b89fb44285bcbfede54
+- coding_task_id: seq-15082
+  position: 10
+  specification_path: public/coding_tasks/seq-15082.md
+  reference_solution_path: private/reference_solutions/seq-15082
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 03a500306fcbf3958e920a5d34bb7d0c0504deacae22b488f9adcc69d51f32b2
+    revision: 2d3090e9f3f2f6cf38d703e90d5365b034f918dd
+    upstream_revision: c5e2521db013d9641999be9c79d1d807741bc39a
+authoritative_guards:
+- guard_id: seq-13453-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-13453.patch
+  content_sha256: be7129ea12a3abcbf2b09882ef29e32376c84c7b2e94a08664df0e87a3b88597
+  evaluator_mount_path: /authoritative/hidden/seq-13453.patch
+  selector: seq-13453.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/io/ascii/tests/test_html.py::test_write_table_formatted_columns
+    pass_to_pass:
+    - astropy/io/ascii/tests/test_html.py::test_htmlinputter_no_bs4
+    - astropy/io/ascii/tests/test_html.py::test_listwriter
+    - astropy/io/ascii/tests/test_html.py::test_multi_column_write_table_html_fill_values_masked
+    - astropy/io/ascii/tests/test_html.py::test_multicolumn_table_html_fill_values
+    - astropy/io/ascii/tests/test_html.py::test_multicolumn_write
+    - astropy/io/ascii/tests/test_html.py::test_write_no_multicols
+    - astropy/io/ascii/tests/test_html.py::test_write_table_html_fill_values
+    - astropy/io/ascii/tests/test_html.py::test_write_table_html_fill_values_masked
+- guard_id: seq-13977-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-13977.patch
+  content_sha256: cbe6a342266ad5409f6407fcbebb5e32c98b75046651a79224eae097d4dac051
+  evaluator_mount_path: /authoritative/hidden/seq-13977.patch
+  selector: seq-13977.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity0-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity0-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity0-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity0-quantity1-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity1-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity1-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity1-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity1-quantity1-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity0-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity0-quantity0-multiply]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity0-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity0-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity0-quantity1-multiply]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity0-quantity1-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity1-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity1-quantity0-multiply]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity1-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity1-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity1-quantity1-multiply]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity1-quantity1-less]
+    pass_to_pass:
+    - astropy/units/tests/test_quantity.py::TestQuantityComparison::test_quantity_comparison
+    - astropy/units/tests/test_quantity.py::TestQuantityComparison::test_quantity_equality
+    - astropy/units/tests/test_quantity.py::TestQuantityComparison::test_quantity_equality_array
+    - astropy/units/tests/test_quantity.py::TestQuantityCreation::test_1
+    - astropy/units/tests/test_quantity.py::TestQuantityCreation::test_2
+    - astropy/units/tests/test_quantity.py::TestQuantityCreation::test_3
+    - astropy/units/tests/test_quantity.py::TestQuantityCreation::test_copy
+    - astropy/units/tests/test_quantity.py::TestQuantityCreation::test_creation_via_view
+- guard_id: seq-14182-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14182.patch
+  content_sha256: f2a453dd318ca28281ea0d8240c3b641478ba9846b09a7eb9f2ce84db665a972
+  evaluator_mount_path: /authoritative/hidden/seq-14182.patch
+  selector: seq-14182.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/io/ascii/tests/test_rst.py::test_rst_with_header_rows
+    pass_to_pass:
+    - astropy/io/ascii/tests/test_rst.py::test_read_normal
+    - astropy/io/ascii/tests/test_rst.py::test_read_normal_exclude
+    - astropy/io/ascii/tests/test_rst.py::test_read_normal_names
+    - astropy/io/ascii/tests/test_rst.py::test_read_normal_names_include
+    - astropy/io/ascii/tests/test_rst.py::test_read_right_indented_table
+    - astropy/io/ascii/tests/test_rst.py::test_read_unbounded_right_column
+    - astropy/io/ascii/tests/test_rst.py::test_read_unbounded_right_column_header
+    - astropy/io/ascii/tests/test_rst.py::test_trailing_spaces_in_row_definition
+- guard_id: seq-14365-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14365.patch
+  content_sha256: 70b55ca95da68ba8829a50ffd8aba4ad44d2d2e2539ad6b1cc23a6c59d78f528
+  evaluator_mount_path: /authoritative/hidden/seq-14365.patch
+  selector: seq-14365.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/io/ascii/tests/test_qdp.py::test_roundtrip[True]
+    pass_to_pass:
+    - astropy/io/ascii/tests/test_qdp.py::test_get_lines_from_qdp
+    - astropy/io/ascii/tests/test_qdp.py::test_get_tables_from_qdp_file
+    - astropy/io/ascii/tests/test_qdp.py::test_read_example
+    - astropy/io/ascii/tests/test_qdp.py::test_read_write_simple
+    - astropy/io/ascii/tests/test_qdp.py::test_read_write_simple_specify_name
+    - astropy/io/ascii/tests/test_qdp.py::test_roundtrip[False]
+    - astropy/io/ascii/tests/test_qdp.py::test_roundtrip_example
+    - astropy/io/ascii/tests/test_qdp.py::test_roundtrip_example_comma
+- guard_id: seq-14369-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14369.patch
+  content_sha256: dc05f26fb59ff1f69b7f7ffe07cf73f279abea6393fde4d6bc2f3d22fd524047
+  evaluator_mount_path: /authoritative/hidden/seq-14369.patch
+  selector: seq-14369.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/units/tests/test_format.py::test_cds_grammar[strings4-unit4]
+    - astropy/units/tests/test_format.py::test_cds_grammar[strings6-unit6]
+    - astropy/units/tests/test_format.py::test_cds_grammar_fail[km/s.Mpc-1]
+    pass_to_pass:
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit0]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit100]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit101]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit102]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit103]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit104]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit105]
+    - astropy/units/tests/test_format.py::TestRoundtripCDS::test_roundtrip[unit10]
+- guard_id: seq-14500-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14500.patch
+  content_sha256: daf6de5b1a918915d2e25a0c65aac57ddf9d38bd3e5ff948d70d33216b7361df
+  evaluator_mount_path: /authoritative/hidden/seq-14500.patch
+  selector: seq-14500.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity1-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity1-less]
+    pass_to_pass:
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestUnaryUfuncs::test_basic[duck_quantity0-absolute]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestUnaryUfuncs::test_basic[duck_quantity0-negative]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity0-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity0-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity0-multiply]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity1-add]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity1-less]
+    - astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity1-multiply]
+- guard_id: seq-14508-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14508.patch
+  content_sha256: 8075ba64951c59769d135a6c5e531173aff18f9eb613472fbef3b5670a14db62
+  evaluator_mount_path: /authoritative/hidden/seq-14508.patch
+  selector: seq-14508.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_floating_point_string_representation_card
+    pass_to_pass:
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_add_blank
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_add_history
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_append_end_card
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_boolean
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_inf_nan
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_non_ascii
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_unicode
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_blank_keyword
+- guard_id: seq-14598-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14598.patch
+  content_sha256: c790ba338bd320c416771738a49f657b02c2bf4e16dcd0d575d1e55d61c4b150
+  evaluator_mount_path: /authoritative/hidden/seq-14598.patch
+  selector: seq-14598.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_long_string_value_with_quotes
+    pass_to_pass:
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_add_blank
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_add_history
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_append_end_card
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_boolean
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_inf_nan
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_non_ascii
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_assign_unicode
+    - astropy/io/fits/tests/test_header.py::TestHeaderFunctions::test_blank_keyword
+- guard_id: seq-14995-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-14995.patch
+  content_sha256: e3bb402eed057015fbbf5c551110ea264e7fc449174fa11c5c66136c74f5a0a7
+  evaluator_mount_path: /authoritative/hidden/seq-14995.patch
+  selector: seq-14995.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_nddata_bitmask_arithmetic
+    pass_to_pass:
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data10-data20]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data11-data21]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data12-data22]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data13-data23]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data14-data24]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data15-data25]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data16-data26]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data_invalid
+- guard_id: seq-15082-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-15082.patch
+  content_sha256: f16303bcb47c38fe6a78b4f722e0256dbcf3ce3308480f08c314127d51058613
+  evaluator_mount_path: /authoritative/hidden/seq-15082.patch
+  selector: seq-15082.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_collapse_masks[0-mask_sum0-Jy]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_collapse_masks[1-mask_sum1-None]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_collapse_masks[2-mask_sum2-Jy]
+    pass_to_pass:
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data10-data20]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data11-data21]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data12-data22]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data13-data23]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data14-data24]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data15-data25]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data[data16-data26]
+    - astropy/nddata/mixins/tests/test_ndarithmetic.py::test_arithmetics_data_invalid

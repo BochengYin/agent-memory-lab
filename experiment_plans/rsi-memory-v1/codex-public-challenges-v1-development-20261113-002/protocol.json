@@ -1,0 +1,245 @@
+{
+  "actual_serial_live_cells": 1,
+  "agent_workflow": {
+    "sha256": "563b7a434ab208b348cf964f6ad51aa05b7924e171aeb102e20b6828aecf1710",
+    "workflow_id": "codex-public-checker-challenges-v1"
+  },
+  "baseline_descriptor": {
+    "base_suffix_bytes": 1400,
+    "base_suffix_sha256": "cec87b9308ebdc21dc148075102c4911c9d1001dca7b5719752069c393f99685",
+    "composition": "P+twoLF+G+contract",
+    "contract_suffix_bytes": 1163,
+    "contract_suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+    "guidance_bytes": 235,
+    "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+    "legacy_experience_frame_count": 0,
+    "none_rendering": {
+      "rendering_id": "clean-none-context-v1",
+      "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+    },
+    "policy": {
+      "policy_id": "generic-contract-contrasts-v1",
+      "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+    },
+    "schema": "rsi-memory-v1.codex-public-checker-base/v1"
+  },
+  "changed_factors": [
+    "Run public checker under real script __main__/original __file__/argv0 via runpy; readonly mutation overlay at original checker path",
+    "Author explicitly emits directassert checker, not discovery/test runner/SystemExit wrappers"
+  ],
+  "cohort_id": "codex-public-challenges-development-20261113-002",
+  "comparison_scope": "candidate3 then control3 sequential, nonrandomized; whole bundle comparison, not singlefactor causal claim or all-resource equality",
+  "configs": {
+    "candidate": {
+      "path": "experiment_plans/rsi-memory-v1/codex-public-challenges-v1-development-20261113-002/candidate-001.json",
+      "sha256": "ea83fd041388a29d422866119250cf5328448becdcf1fa4beaf5ef77a0750310"
+    },
+    "confirm": {
+      "path": "experiment_plans/rsi-memory-v1/codex-public-challenges-v1-development-20261113-002/confirm-001.json",
+      "sha256": "75537bb2d71016cd38d636631486722c56df0a059c7c364298eb0ffdde7473e6"
+    },
+    "control": {
+      "path": "experiment_plans/rsi-memory-v1/codex-public-challenges-v1-development-20261113-002/control-001.json",
+      "sha256": "acce14367ec7c7b6e5f54b28e3d44ff274ab24b3fe82eb39202bbf42a810ea9c"
+    },
+    "qualification": {
+      "path": "experiment_plans/rsi-memory-v1/codex-public-challenges-v1-development-20261113-002/qualification-001.json",
+      "sha256": "9b9fc8b05a76708f2434121e6335c2f28245fe14829daffda084075b7cae8d4e"
+    }
+  },
+  "confirmation_rule": "Candidate3 target/regression/cleanup/proof/mechanism allpass then fivefresh; all8 mustpass. NONE results separately retained. No strictgain requirement for stability endpoint; report zero gain honestly if control3pass. Never rescue/replace failed3/5.",
+  "control_agent_policy": {
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+  },
+  "control_none_prompt_rendering": {
+    "rendering_id": "clean-none-context-v1",
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+  },
+  "coverage": "Original1F2P plus fixed8P2P, not full84/allproject/retention/heldout",
+  "development_contamination": "Omitted-keyword challenge was motivated by disclosed Sympy defaultparameter diagnosis. No task-specific APIs, variable names, expected answers or hidden evaluation feedback in mechanism; Sympy results are development evidence only.",
+  "evaluation_seconds": 120,
+  "formal_attempts_per_cell": 1,
+  "held_out_admitted": false,
+  "historical_results_pooled": false,
+  "idle_seconds": 800,
+  "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "max_registered_quality_starts_including_invalid": 12,
+  "model": "gpt-6.1-sol",
+  "native_cli_version": "codex-cli 0.159.1",
+  "native_client": "codex01591-none-v1",
+  "original_benchmark": {
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    },
+    "original_input_sha256": "b66a69f77142612f66f0c34aadf1e145f3accd45a26c3d7344e9856d12295aa1",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "public_task": {
+      "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10/public/coding_tasks/rel-19484.md",
+      "sha256": "b66a69f77142612f66f0c34aadf1e145f3accd45a26c3d7344e9856d12295aa1"
+    },
+    "runtime_scenario_id": "memory-probe-v1-swe-context-sympy-10-rel-19484",
+    "scenario_id": "swe-context-sympy-10",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "task_id": "rel-19484"
+  },
+  "parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "phase_counts": {
+    "candidate": 3,
+    "confirm": 5,
+    "control": 3,
+    "qualification": 1
+  },
+  "phase_order": [
+    "qualification",
+    "candidate",
+    "control",
+    "confirm_if_eligible"
+  ],
+  "preceding_closed_implementation": {
+    "path": "artifacts/rsi-memory-v1/codex-public-challenges-v1-development-20261113-001/cohort-closure-001.json",
+    "sha256": "03149bb8fd2615b114733b8e89ebad2956114c4bf810d16cd39e1cfe2f617333"
+  },
+  "profile_id": "codex-sol61-medium-cli01591",
+  "provider_concurrency": 4,
+  "provider_requests_per_attempt": 100,
+  "qualification_benchmark": {
+    "catalog_sha256": "501c92fd169fc1295d3c0794f7fa341aca9cc3ddafd8e6bc6199a4a6b14a5d3f",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "df7cae5e43c55430635fccf9fac89737a809bd6eb6869b9a77e85c1fab96582c",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "0c7b23153f204bc4ed9d356ef5ac414cd58c639a26fb5a1ac3aeab9894dee143"
+    },
+    "original_input_sha256": "03441042efc7ac60946cf471aca9884c61566b132301ff21a4364e8666a9f07f",
+    "projection_sha256": "ae0ee88b20427202b424b53bd42c20fa753f87e980828a3b50412b3db41e2b9a",
+    "public_task": {
+      "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/public/coding_tasks/numeric-unrelated.md",
+      "sha256": "03441042efc7ac60946cf471aca9884c61566b132301ff21a4364e8666a9f07f"
+    },
+    "runtime_scenario_id": "memory-probe-v1-memory-probe-synthetic-v2-numeric-unrelated",
+    "scenario_id": "memory-probe-synthetic-v2",
+    "source_revision": "memory-probe-v1:sha256:2e1d785a3bcb32859ab68ca7a0481b477b0c485183ab7a78d1091b87a2ec47dc",
+    "task_id": "numeric-unrelated"
+  },
+  "recorded_at_utc": "2026-11-13T11:35:47.768438+00:00",
+  "retention_admitted": false,
+  "retries_or_replacements": 0,
+  "schema": "rsi-memory-v1.public-challenge-protocol/v1",
+  "solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "solver_seconds": 900,
+  "source_attempts_field_unused": true,
+  "source_capture_or_memory": false,
+  "source_seconds_field_unused": true,
+  "status": "PROSPECTIVELY_REGISTERED_AWAITING_FINAL_FREEZE",
+  "unchanged_factors": [
+    "model/image/nativeclient/profile/4parameters",
+    "shared900/100requests/4concurrency/1attempt/eval",
+    "mechanicalAssertionError→normalpass eligibility, not relaxed",
+    "originalbenchmark target/regression",
+    "commonB and implementation suffix",
+    "all prior observed outcomes retained, no pooling"
+  ],
+  "weakness_scope": "Initial CodexMED is lower effort than tested CodexMAX, not a cross-provider ordering; a success admits a separately registered lower-effort cohort, not globalweakest claim.",
+  "workflow_descriptor": {
+    "author_runtime_read_only_proven": false,
+    "author_suffix_bytes": 2191,
+    "author_suffix_sha256": "1e7e35362d9f275ca9606ed76370df8b22538c0747a027da6f5df95bd570b82b",
+    "baseline": {
+      "base_suffix_bytes": 1400,
+      "base_suffix_sha256": "cec87b9308ebdc21dc148075102c4911c9d1001dca7b5719752069c393f99685",
+      "composition": "P+twoLF+G+contract",
+      "contract_suffix_bytes": 1163,
+      "contract_suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+      "guidance_bytes": 235,
+      "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+      "legacy_experience_frame_count": 0,
+      "none_rendering": {
+        "rendering_id": "clean-none-context-v1",
+        "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+      },
+      "policy": {
+        "policy_id": "generic-contract-contrasts-v1",
+        "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+      },
+      "schema": "rsi-memory-v1.codex-public-checker-base/v1"
+    },
+    "client_id": "codex01591-none-v1",
+    "development_contamination": "generic omitted-keyword mechanism motivated by disclosed development diagnosis; not independent held-out evidence",
+    "diagnostic_seconds": 900,
+    "evaluation_seconds": 120,
+    "formal_attempts": 1,
+    "formal_evaluations_max": 1,
+    "formal_quality_even_if_mechanism_ineligible": true,
+    "fresh_child_sessions": 2,
+    "host_batch_processes": 2,
+    "host_batches": 2,
+    "host_challenge_spec_sha256": "74878eb76c7ac5f894528ba67a7539c080c3bdbf4dd088c8e495fed2a9838849",
+    "host_context_prefix_sha256": "8a4a220339798ea6f94bcbf130fab2bab012e697026bc1012b75c28403663c06",
+    "host_context_suffix_sha256": "7261c098253c7940c83aca979653aa01fc6e0944e2d3aae8a33dbbeed0757868",
+    "host_feedback": "bounded_actual_public_execution_results_not_formal_feedback_or_oracle",
+    "host_witness_spec": {
+      "checker_relative_path": ".aml-public-contract-checker.py",
+      "excluded_directory_names": [
+        ".git",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache"
+      ],
+      "max_checker_bytes": 65536,
+      "max_directory_depth": 128,
+      "max_entries": 100000,
+      "max_file_bytes": 16777216,
+      "max_total_file_bytes": 268435456,
+      "schema": "rsi-memory-v1.test-first-host-witness-spec/v1",
+      "scope": "endpoint_observation_of_path_kind_mode_and_content_only; git_and_declared_cache_directories_excluded; not_frozen_not_quiescent_not_semantic_not_complete_metadata; cooperative_deadline_not_hard_syscall_interruption"
+    },
+    "idle_seconds": 800,
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "implementation_suffix_bytes": 1266,
+    "implementation_suffix_sha256": "98e8a531fb268f2efe89dffb801b2760d056f099268b00cc354379c6ca1e78fe",
+    "max_concurrency": 4,
+    "max_generated_variants": 8,
+    "max_host_report_bytes": 65536,
+    "max_native_input_bytes": 120000,
+    "max_requests": 100,
+    "max_sandbox_check_processes": 18,
+    "mechanism_eligibility": "original_baseline_assertion_failure; original_final_pass; keyword_variant_at_least1; frozen_checker_and_registered_test_paths_unchanged",
+    "native_processes": 2,
+    "oracle_semantic_validity": "unknown",
+    "process_output_limit_scope": "existing per-process limit; no all-resource parity with single-process NONE",
+    "profile_id": "codex-sol61-medium-cli01591",
+    "provider_effort_from_actual_wire": "medium",
+    "provider_model_from_actual_wire": "gpt-6.1-sol",
+    "public_test_preservation_scope": "registered test/tests directories and test_*.py/*_test.py policy; not all possible test locations",
+    "schema": "rsi-memory-v1.codex-public-checker-challenges-workflow/v1",
+    "sha256": "563b7a434ab208b348cf964f6ad51aa05b7924e171aeb102e20b6828aecf1710",
+    "source_memory": false,
+    "stage_order": [
+      "native_author",
+      "host_baseline",
+      "native_implementation",
+      "host_final"
+    ],
+    "stage_roles": [
+      "test_author",
+      "implementation"
+    ],
+    "workflow_id": "codex-public-checker-challenges-v1"
+  }
+}

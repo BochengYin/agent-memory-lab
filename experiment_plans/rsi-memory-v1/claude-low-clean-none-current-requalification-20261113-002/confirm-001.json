@@ -1,0 +1,71 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-claude-low-clean-current-confirm-002",
+  "output": "artifacts/rsi-memory-v1/claude-low-clean-none-current-requalification-20261113-002/confirm-001",
+  "profile_id": "claude-sonnet5-low",
+  "idle_seconds": 800,
+  "purpose": "Current implementation requalification; protocol_sha256=e3957749d877dea5fb2c6a991dd9194721be5b52ed8d7e265595f6c3051c6be9. Existing exact Sonnet5 actualLOW/adaptive32000 + generic contract + clean NONE, originalrel19484 only. Ownscreen3 then gatedconfirm5; newcohort separatefromhistorical65pin8; all startsinvalidinclusive/no retries. No source/capture/memory/synthetic scope, no gate bypass;900/800/120/1004 targetattempt1,sourceattempts2unused. No held-out.",
+  "cells": [
+    {
+      "cell_id": "claude-low-clean-current2-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "claude-low-clean-current2-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "claude-low-clean-current2-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "claude-low-clean-current2-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "claude-low-clean-current2-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ],
+  "agent_policy": {
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+  },
+  "none_prompt_rendering": {
+    "rendering_id": "clean-none-context-v1",
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+  }
+}

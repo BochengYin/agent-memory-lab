@@ -1,0 +1,21 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sympy-equality-source-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sympy-equality-low-001",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Development calibration of assumptions propagation in a real SymPy source. Source-only memory may be captured only after full task and unchanged regression pass. No ordered-relations target information is provided to source or writer.",
+  "cells": [
+    {
+      "cell_id": "source-sympy-rel-21203-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21203",
+      "family": "sympy-assumptions-order",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

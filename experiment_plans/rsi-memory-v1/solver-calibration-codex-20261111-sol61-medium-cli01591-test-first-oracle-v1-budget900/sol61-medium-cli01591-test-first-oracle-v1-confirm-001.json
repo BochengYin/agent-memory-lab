@@ -1,0 +1,72 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "idle_seconds": 800,
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "stage": "stage2-sol61-medium-cli01591-test-first-oracle-v1-confirm-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-v1-budget900/sol61-medium-cli01591-test-first-oracle-v1-confirm-001",
+  "purpose": "FROZEN finite D oracle-author-instruction variant protocol SHA505afbd78963bd5269b205890b6e4242ae66bc2e59b7ddac8a93a8a67327ae5d. Current source96+actual923 offline and one closed excluded D public control independently qualified observed mechanics. Same weakSolMED4/CLI01591/image77/NONE/oldframed/shared900/100-inclusive/4/oneformal; author2834 and unchangedimpl2200. Mainactual3788/3154 must pair with oldframed80da/954. Own3freshscreen then conditional5freshconfirm after own3safe report+ownedabsence; hard8 invalid-inclusive/serial1/noRetry/noReplacement. Every main requires actual descriptor/native/SDK/host/sharedclose/wire/eval/snapshot/cleanup. No oracle semantic/independence/casecount/immutable-checker/original-baseline/cwd/env attestation.",
+  "cells": [
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-v1-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-v1-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-v1-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-v1-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-v1-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ],
+  "agent_workflow": {
+    "workflow_id": "codex-test-first-oracle-observed-v1",
+    "sha256": "9f00cb69644a424531f16322c1e667cc2435a0c6484d1588ae06ec853808660b"
+  }
+}

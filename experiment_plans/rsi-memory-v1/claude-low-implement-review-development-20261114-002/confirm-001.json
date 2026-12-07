@@ -1,0 +1,67 @@
+{
+  "agent_workflow": {
+    "sha256": "86fd0fbb52b2f1982b7a392f5b2c2ced5dbd65740ebd445c2e89f2c1f63c5226",
+    "workflow_id": "claude-low-implement-review-v1"
+  },
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "claude-implement-review-confirm-r1",
+      "family": "claude-low-implement-review-confirm",
+      "repetition": 1,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "claude-implement-review-confirm-r2",
+      "family": "claude-low-implement-review-confirm",
+      "repetition": 2,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "claude-implement-review-confirm-r3",
+      "family": "claude-low-implement-review-confirm",
+      "repetition": 3,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "claude-implement-review-confirm-r4",
+      "family": "claude-low-implement-review-confirm",
+      "repetition": 4,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "claude-implement-review-confirm-r5",
+      "family": "claude-low-implement-review-confirm",
+      "repetition": 5,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "output": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-002/confirm-001",
+  "profile_id": "claude-sonnet5-low",
+  "purpose": "New actual two-native implementation/fresh-review path; one shared parent900/100/4, no hard stage slices, no memory/host/capture; fresh original3+5 only.",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 900,
+  "stage": "stage2-claude-low-implement-review-confirm-002"
+}

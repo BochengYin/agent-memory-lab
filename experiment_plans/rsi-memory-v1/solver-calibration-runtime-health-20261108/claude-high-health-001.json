@@ -1,0 +1,23 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-solver-calibration-runtime-health-claude-high-control-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-runtime-health-20261108/claude-high-health-001",
+  "profile_id": "claude-sonnet5-high",
+  "source_seconds": 600,
+  "reader_seconds": 90,
+  "source_attempts": 1,
+  "evaluation_seconds": 120,
+  "idle_seconds": 60,
+  "purpose": "Runtime health only: one fresh no-memory calibration session on an existing small validated synthetic fixture, to observe real provider -> gateway -> native Claude CLI completion and CandidateCompleted. This is not a rel-19484 benchmark cell, solver-selection success-rate sample, memory-efficacy result or main-goal completion. The main goal remains swe-context-sympy-10/rel-19484 with its original prompt and fixed 1 target plus 8 regression selectors. Protocol SHA256 7f4a2a34dd3027409801821131b4837372cfd826d725ebcdee26d8da5a31b9b9. Run only after both current live v2 stages are terminal and root-owned cleanup/readiness is checked; keep health-control time and usage separate. No source memory, prior candidate, hidden/reference body, answer or rel-19484 diagnostic hint is supplied.",
+  "cells": [
+    {
+      "cell_id": "runtime-health-claude-high-numeric-unrelated-r1",
+      "scenario_id": "memory-probe-synthetic-v2",
+      "task_id": "numeric-unrelated",
+      "family": "runtime-health-only",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    }
+  ]
+}

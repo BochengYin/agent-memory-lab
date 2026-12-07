@@ -1,0 +1,280 @@
+{
+  "config": {
+    "schema": "rsi-memory-v1.sympy-sequence/v1",
+    "scenario": "swe-context-sympy-10",
+    "qualification": false,
+    "profile_id": "claude-sonnet5-low-sequence-v1",
+    "agent_workflow": {
+      "workflow_id": "claude-low-sequence-review-v1",
+      "sha256": "205130d0674329a1daa8020f0915212fb6f684ca6c1f1a00bb759981b4794b7b"
+    },
+    "task_order": [
+      "exp-18199",
+      "exp-19487",
+      "exp-21055",
+      "rel-17377",
+      "rel-18212",
+      "rel-19558",
+      "rel-19484",
+      "rel-21203",
+      "rel-21309",
+      "rel-9384"
+    ],
+    "assignments": [
+      {
+        "cell_id": "p01-none-exp-18199",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "exp-18199",
+        "role": "target",
+        "arm": "none",
+        "position": 1,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p01-memory-exp-18199",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "exp-18199",
+        "role": "source",
+        "arm": "memory",
+        "position": 1,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p02-memory-exp-19487",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "exp-19487",
+        "role": "source",
+        "arm": "memory",
+        "position": 2,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p02-none-exp-19487",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "exp-19487",
+        "role": "target",
+        "arm": "none",
+        "position": 2,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p03-none-exp-21055",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "exp-21055",
+        "role": "target",
+        "arm": "none",
+        "position": 3,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p03-memory-exp-21055",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "exp-21055",
+        "role": "source",
+        "arm": "memory",
+        "position": 3,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p04-memory-rel-17377",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-17377",
+        "role": "source",
+        "arm": "memory",
+        "position": 4,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p04-none-rel-17377",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-17377",
+        "role": "target",
+        "arm": "none",
+        "position": 4,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p05-none-rel-18212",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-18212",
+        "role": "target",
+        "arm": "none",
+        "position": 5,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p05-memory-rel-18212",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-18212",
+        "role": "source",
+        "arm": "memory",
+        "position": 5,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p06-memory-rel-19558",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-19558",
+        "role": "source",
+        "arm": "memory",
+        "position": 6,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p06-none-rel-19558",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-19558",
+        "role": "target",
+        "arm": "none",
+        "position": 6,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p07-none-rel-19484",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-19484",
+        "role": "target",
+        "arm": "none",
+        "position": 7,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p07-memory-rel-19484",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-19484",
+        "role": "source",
+        "arm": "memory",
+        "position": 7,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p08-memory-rel-21203",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-21203",
+        "role": "source",
+        "arm": "memory",
+        "position": 8,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p08-none-rel-21203",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-21203",
+        "role": "target",
+        "arm": "none",
+        "position": 8,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p09-none-rel-21309",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-21309",
+        "role": "target",
+        "arm": "none",
+        "position": 9,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p09-memory-rel-21309",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-21309",
+        "role": "source",
+        "arm": "memory",
+        "position": 9,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p10-memory-rel-9384",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-9384",
+        "role": "source",
+        "arm": "memory",
+        "position": 10,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      },
+      {
+        "cell_id": "p10-none-rel-9384",
+        "scenario_id": "swe-context-sympy-10",
+        "task_id": "rel-9384",
+        "role": "target",
+        "arm": "none",
+        "position": 10,
+        "repetition": 1,
+        "family": "sympy-sequence",
+        "dataset": "development"
+      }
+    ],
+    "solver_seconds": 900,
+    "evaluation_seconds": 120,
+    "capture_seconds": 90,
+    "formal_attempts": 1,
+    "max_requests_per_phase": 100,
+    "max_concurrency": 4,
+    "initial_bank": [],
+    "memory_format": "transferable-lesson-v2",
+    "retrieval_limit": 2,
+    "memory_proxy_tokens_max": 2048,
+    "writeback_rule": "both_authoritative_checks_pass_valid_capture_cleanup_proven",
+    "ordinary_failure_continues": true,
+    "source_code_reset_each_task": true,
+    "external_past_cards_allowed": false,
+    "heldout": false,
+    "scope": "one initial complete task sequence per arm; no stability or equal-cost claim"
+  },
+  "inventory": {
+    "scenario_manifest_sha256": "0971148bff1f058051ced033ece7508ccb0c3014e4a3409228e32b2277b91445",
+    "public_tasks": {
+      "exp-18199": "f924a86977e3f582195e61c4128efdf25e1eb0c36943dc7b8d274057c72bee69",
+      "exp-19487": "952916114c86699067118d754821defba5fcf4a05261c08528721d0f90508e4d",
+      "exp-21055": "6dd324d3364f39a0192f111d36f905a6fa7c8a71474452f64b8042f9f9fc0ffc",
+      "rel-17377": "8c96db6fef8ca92bbe5cc353088337668e1d0e406dbe0b04bfed8f86aa0b6755",
+      "rel-18212": "b1c6bb21491a3c2074bda169716745accd53e9eda6198a32b93c6be27235dcb9",
+      "rel-19558": "0561a6747f7963fd3eeab7a2beaaf7cd02d0a5bc68df8800538fdf2d93b08739",
+      "rel-19484": "b66a69f77142612f66f0c34aadf1e145f3accd45a26c3d7344e9856d12295aa1",
+      "rel-21203": "5d14806709bec217dc09a74aa827965cdde918110630ff4d0c998fc414b9fe76",
+      "rel-21309": "9ec91f05ee806a5e037b967f5696185e42c36b92c8c0a8778b98bbc830f0ec35",
+      "rel-9384": "c60d5c4c01c2160cb0e8b372c62c56ea76bcf80cfc9227b6eea18201903b3808"
+    }
+  },
+  "native_qualification_required": "artifacts/rsi-memory-v1/sympy-sequence-qualification-20261115-001/sequence-independent-audit.json",
+  "protocol": "docs/research/2026-11-15-sympy-sequential-memory-initial.zh.md",
+  "baseline_closure": "artifacts/rsi-memory-v1/sympy-sequence-baseline-20261115-001/closure.json"
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sympy-sign-source-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sympy-sign-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_trace": true,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "CONDITIONAL DEVELOPMENT SOURCE ONLY. Dispatch only if the predeclared fresh rel-19484 LOW none capability cell finishes with authoritative target FAIL/regression PASS, observed gpt-5.6-sol LOW identity and proven cleanup. If capability none passes, do not collect this source to pursue repair gain. Use only the exp-19487 public issue and its frozen task-entry production code; capture actual source-only public observations and one safe completion within two 600-second attempts. This config does not itself implement the external trigger. No target task details or evaluator bodies are given to the source agent. Source completion is formation evidence, not transfer or retention success.",
+  "cells": [
+    {
+      "cell_id": "source-sympy-exp-19487-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "exp-19487",
+      "family": "sympy-sign-abs-simplify",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

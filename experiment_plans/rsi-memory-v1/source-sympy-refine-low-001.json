@@ -1,0 +1,23 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sympy-refine-source-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sympy-refine-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_trace": true,
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Development source formation for the predeclared refine-arg to Piecewise transfer edge. Capture bounded public source diagnostic tool evidence and actual production candidate history; no target materials or hidden tests are available to the solver or source writer. This is source calibration, not evidence of memory benefit.",
+  "cells": [
+    {
+      "cell_id": "source-sympy-exp-21055-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "exp-21055",
+      "family": "sympy-assumptions-refine",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

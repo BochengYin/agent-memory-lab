@@ -1,0 +1,27 @@
+{
+  "schema": "rsi-memory-v1.writer-config/v1",
+  "source": {
+    "root": "artifacts/rsi-memory-v1/calibration/source-sympy-equality-astra-medium-001",
+    "stage": "stage1-sympy-equality-source-astra-medium-001",
+    "cell_id": "source-sympy-rel-21203-astra-medium-r1",
+    "memory_file": "stage1-sympy-equality-source-astra-medium-001/memories/source-sympy-rel-21203-astra-medium-r1.json",
+    "sha256": "dadad8049371bf511e89b7802be83aefb87c5d71b5d28ea50ffd5801c2e852f9",
+    "request_sha256": "41998c29e539a3def46ef82665fd8c098c94cbb2ff879d712c1c40e321384248"
+  },
+  "production_allowlist": [
+    "sympy/core/relational.py",
+    "sympy/assumptions/relation/equality.py",
+    "sympy/assumptions/handlers/sets.py"
+  ],
+  "writer_profile_id": "codex-pinned-low",
+  "variants": [
+    "summary",
+    "contrast",
+    "scoped"
+  ],
+  "writer_seconds": 180,
+  "evaluation_seconds": 120,
+  "idle_seconds": 120,
+  "proxy_token_budget": 256,
+  "purpose": "Bounded independent manual writer comparison for content diagnosis, not RSI or evidence of coding benefit. Three fresh source-only sessions see the same verified equality history: original public issue and admitted production diffs from first failed and final safe submissions. No target query, evaluator body/reference solution, other writer output, or target-aware selection audit is mounted. Compact outputs will require separate source-lineage admission and factual review before any target use."
+}

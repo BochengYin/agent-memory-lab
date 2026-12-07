@@ -1,0 +1,82 @@
+{
+  "pair_map": {
+    "seq-25365": "seq-26323",
+    "seq-26300": "seq-25102"
+  },
+  "schema_version": 1,
+  "source": "SWE-ContextBench 5bec275a2095768a53ac804ae4fdf90b1723b8af (MIT)",
+  "source_chain_sha256": "55598d63c93faef551fdbae886ad9a6136427a9e7bdf44805a5419c4297dbed1",
+  "source_world": "swe-context-scikit-learn-online10-v1",
+  "steps": [
+    {
+      "coding_task_id": "seq-25102",
+      "instance_id": "scikit-learn__scikit-learn-25102",
+      "role": "experience",
+      "upstream_revision": "f9a1cf072da9d7375d6c2163f68a6038b13b310f",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25500",
+      "instance_id": "scikit-learn__scikit-learn-25500",
+      "role": "experience",
+      "upstream_revision": "4db04923a754b6a2defa1b172f55d492b85d165e",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25570",
+      "instance_id": "scikit-learn__scikit-learn-25570",
+      "role": "experience",
+      "upstream_revision": "cd25abee0ad0ac95225d4a9be8948eff69f49690",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25578",
+      "instance_id": "scikit-learn__scikit-learn-25578",
+      "role": "experience",
+      "upstream_revision": "6adb209acd63825affc884abcd85381f148fb1b0",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25747",
+      "instance_id": "scikit-learn__scikit-learn-25747",
+      "role": "experience",
+      "upstream_revision": "2c867b8f822eb7a684f0d5c4359e4426e1c9cfe0",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25931",
+      "instance_id": "scikit-learn__scikit-learn-25931",
+      "role": "experience",
+      "upstream_revision": "e3d1f9ac39e4bf0f31430e779acc50fb05fe1b64",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25973",
+      "instance_id": "scikit-learn__scikit-learn-25973",
+      "role": "experience",
+      "upstream_revision": "10dbc142bd17ccf7bd38eec2ac04b52ce0d1009e",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-26300",
+      "instance_id": "scikit-learn__scikit-learn-26300",
+      "role": "related",
+      "upstream_revision": "188267212cb5459bfba947c9ece083c0b5f63518",
+      "version": ""
+    },
+    {
+      "coding_task_id": "seq-26323",
+      "instance_id": "scikit-learn__scikit-learn-26323",
+      "role": "experience",
+      "upstream_revision": "586f4318ffcdfbd9a1093f35ad43e81983740b66",
+      "version": "1.3"
+    },
+    {
+      "coding_task_id": "seq-25365",
+      "instance_id": "scikit-learn__scikit-learn-25365",
+      "role": "related",
+      "upstream_revision": "f45a9071e1ff2bdc044c040959b5387c3d9559c8",
+      "version": "1.3"
+    }
+  ]
+}

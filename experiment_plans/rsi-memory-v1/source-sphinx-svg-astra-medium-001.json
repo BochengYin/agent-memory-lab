@@ -1,0 +1,23 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sphinx-svg-source-astra-medium-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sphinx-svg-astra-medium-001",
+  "profile_id": "codex-astra-medium",
+  "source_trace": true,
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Separate teacher capability calibration after two valid pinned-low source submissions failed target but passed regression. Same original source code, issue and evaluator; fresh unconditioned source session, no earlier solver trace or target material injected. Diagnostic model explicitly Astra medium; capture low. A source success here would not itself prove memory transfer or effort superiority under equal compute cost.",
+  "cells": [
+    {
+      "cell_id": "source-sphinx-exp-10614-astra-medium-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "exp-10614",
+      "family": "sphinx-svg-path",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

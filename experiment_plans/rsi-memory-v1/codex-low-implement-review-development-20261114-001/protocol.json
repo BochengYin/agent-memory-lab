@@ -1,0 +1,401 @@
+{
+  "actual_model": "gpt-6.1-sol",
+  "actual_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "low",
+    "verbosity": "low"
+  },
+  "actual_wire_observation_status": "not_observed_until_new_qualification",
+  "audit_contract": {
+    "owner_role_counts": {
+      "confirm": 12,
+      "qualification": 8,
+      "screen": 10
+    },
+    "preparation_names": [
+      "prepare_expected.py",
+      "expected-metadata.json",
+      "audit_closed.py",
+      "audit_qualification_closed.py",
+      "audit_screen_closed.py",
+      "audit_confirm_closed.py",
+      "owner-ready-interface.json",
+      "README.zh.md",
+      "handoff.json"
+    ],
+    "private_directory": "/private/tmp/aml-codex-low-implement-review-independent-audit-preparation-20261114-001",
+    "row_true_flags": [
+      "strict_main_cell_proof_pass",
+      "native_typed_close_pass",
+      "paired_native_workflow_chain_pass",
+      "two_role_cli_inference_proven",
+      "actual_low4_proven",
+      "formal_semantics_proven"
+    ],
+    "schemas": {
+      "absence": "rsi-memory-v1.codex-low-review-owned-absence/v1",
+      "audit": "rsi-memory-v1.codex-low-review-stage-independent-audit/v1",
+      "freeze": "rsi-memory-v1.codex-low-review-code-freeze/v1",
+      "gate": "rsi-memory-v1.codex-low-review-stage-gate/v1",
+      "launch": "rsi-memory-v1.codex-low-review-stage-launch/v1",
+      "ledger": "rsi-memory-v1.codex-low-review-first-audit-start/v1",
+      "owner": "rsi-memory-v1.codex-low-review-audit-owner-ready/v1",
+      "preflight": "rsi-memory-v1.codex-low-review-stage-preflight/v1",
+      "protocol": "rsi-memory-v1.codex-low-review-protocol/v1"
+    }
+  },
+  "baseline_benchmark_registration": {
+    "path": "experiment_plans/rsi-memory-v1/claude-low-implement-review-development-20261114-002/protocol.json",
+    "sha256": "2ace4a7bd068d4abf11b0e103ab7e4167cdee54573eef79c7b2291ca0c4d9504"
+  },
+  "benchmark_identity_origin": {
+    "audit": {
+      "path": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/qualification-independent-audit-001.json",
+      "sha256": "634d5e64063c4f38fb82b9de7a6eba6ce7a8c761647c31b1ddbb5dfcc81e5397"
+    },
+    "scope": "Historical opaque benchmark identity only; zero old execution-path qualification or quality samples inherited",
+    "telemetry": {
+      "path": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/qualification-001/stage2-claude-low-3fb-stability-public-001/work/claude-3fb-stability-public-none-r1/telemetry.json",
+      "sha256": "415fedc91b3d02383a66e085a6e01ab28256fd2375069278795cbeecb0ad0751"
+    }
+  },
+  "benchmarks": {
+    "original": {
+      "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+      "fixed_evaluation_semantic_commitment": {
+        "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+        "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+        "evaluator_id": "swebench",
+        "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+        "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+      },
+      "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10/public/coding_tasks/rel-19484.md",
+        "sha256": "b66a69f77142612f66f0c34aadf1e145f3accd45a26c3d7344e9856d12295aa1"
+      },
+      "scenario_id": "swe-context-sympy-10",
+      "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+      "task_id": "rel-19484"
+    },
+    "qualification": {
+      "catalog_sha256": "554f9cf52b960f1a59d7cdec7816d549589854329d707fc6625c53e41a4e394b",
+      "fixed_evaluation_semantic_commitment": {
+        "authoritative_guard_assets_sha256": "ee64ecd7ee27d122883efe15369a96795fff2d876246875b1df72856ec1b8dd0",
+        "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+        "evaluator_id": "swebench",
+        "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+        "invocation_plan_sha256": "f84176960688f8663c77c7a8a927a6d00d49c19e8a39b77accdb650bced68759"
+      },
+      "projection_sha256": "fdc824b96fae18176febd9ecdbf15b1cedbe50548f352709edfee04b85f9a0b4",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/public/coding_tasks/numeric-related-v1.md",
+        "sha256": "afedfb16999140e1a68578e0a06092a4964ee21fc7a42a21457dac97b487072f"
+      },
+      "scenario_id": "memory-probe-synthetic-v2",
+      "source_revision": "memory-probe-v1:sha256:83ee501f0ff51dae8c8b8af6f78c859a4ae1f862c905950f7d732be042112021",
+      "task_id": "numeric-related-v1"
+    }
+  },
+  "campaign": "artifacts/rsi-memory-v1/codex-low-implement-review-development-20261114-001",
+  "clock_observer": {
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/observe-resources-clock-witness-001.py",
+    "sha256": "06479197de71cb4b270916c868a1e6335b085153b94e992e0ba31496448ee712"
+  },
+  "cohort_id": "codex-low-implement-review-development-20261114-001",
+  "component_bindings": {
+    "path": "artifacts/rsi-memory-v1/codex-low-implement-review-development-20261114-001/component-bindings-001.json",
+    "sha256": "3498058305571fbf0e78ed26f638276059e7e6c4d5434908d57617109511a753"
+  },
+  "component_source_refs": {
+    "src/agent_memory_lab/experiment_orchestrator/learning_production_runtime.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/learning_production_runtime.py",
+      "sha256": "6d5fbe5584899b4c488bc0f120ce4e20b084dd654e84a8bdd5f1867835780f1d"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_agent_policy.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_agent_policy.py",
+      "sha256": "9172da80c05385c483eb3f41c87d74624fd57c3b6d78083c83911c1c89603b0d"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_application.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_application.py",
+      "sha256": "ba7d107167111e3be65c90891275f56276071a0d8d956fa9d409496d816913ba"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_codex01591_low.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_codex01591_low.py",
+      "sha256": "123270644e07dc93dbbec06dcb6b24b46dba141a1c269e683ae332a2b98a7dd7"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_codex_low_review_workflow.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_codex_low_review_workflow.py",
+      "sha256": "966ee2025f065ee79e7bf18ebba2284618871bb43933a47513ef262b48ff3d88"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_runtime.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_runtime.py",
+      "sha256": "24b064728ab8ef7001c94bb72bc0feb4d3ba00790843392a168823aef66f2fef"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_study_run.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_study_run.py",
+      "sha256": "fc92c63c972c0baeee4abe0bc30fb73e01bc3dd7231ec4e16784e289b8136c35"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/pandas_probe_policy.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/pandas_probe_policy.py",
+      "sha256": "5923fb5c959103574168cdaabeabc22761df9ee76fffc4dc3c9e0506a79b4d5e"
+    },
+    "src/agent_memory_lab/implementations/agents/codex/agent.py": {
+      "path": "src/agent_memory_lab/implementations/agents/codex/agent.py",
+      "sha256": "81e991befb92505dfe783ca8777d4c55caa758dffc76d62ec89b8c73c3a3f161"
+    },
+    "src/agent_memory_lab/implementations/agents/codex/learning_declared_gateway.py": {
+      "path": "src/agent_memory_lab/implementations/agents/codex/learning_declared_gateway.py",
+      "sha256": "808ea5c712e21b0a4701229c5c1dfc87dfa08650887dfdbf4c6bcbca0b809beb"
+    },
+    "src/agent_memory_lab/implementations/execution/docker.py": {
+      "path": "src/agent_memory_lab/implementations/execution/docker.py",
+      "sha256": "560968e3e534b64b1b07d06651b2c6d461bd68747e0d1ce0be2fde6dae9eae38"
+    },
+    "src/agent_memory_lab/implementations/execution/production_docker.py": {
+      "path": "src/agent_memory_lab/implementations/execution/production_docker.py",
+      "sha256": "0a8411b6b41e0743664f9e81d270b7dcbde2f6575c769d12d9c880d396ecdd7a"
+    },
+    "src/agent_memory_lab/model_gateway/profile.py": {
+      "path": "src/agent_memory_lab/model_gateway/profile.py",
+      "sha256": "f029a0815ca7b44233891dcbd2591d6e2edfa2cfd078b86f2201bcffe16caf55"
+    },
+    "tools/rsi_memory_study/codex_low_review_workflow_report.py": {
+      "path": "tools/rsi_memory_study/codex_low_review_workflow_report.py",
+      "sha256": "c37943323448ab57bea9eb345402d5e70f15772f2e18ca944c053aa469c165fe"
+    },
+    "tools/rsi_memory_study/diagnostics.py": {
+      "path": "tools/rsi_memory_study/diagnostics.py",
+      "sha256": "a19cc34a8eb6007096ba8ad9f014a29b5d2608afaef9702b45fe5ebbabc81d6a"
+    },
+    "tools/rsi_memory_study/profiles.py": {
+      "path": "tools/rsi_memory_study/profiles.py",
+      "sha256": "db87ba68357dc32870b0b5b294dba2a8d724169681aeba7756d24e1d94fee1cb"
+    },
+    "tools/rsi_memory_study/report.py": {
+      "path": "tools/rsi_memory_study/report.py",
+      "sha256": "737c96946af4c40771aaa17655c6769c3c6838157ce59d7a6f89e2078f54e0f9"
+    },
+    "tools/rsi_memory_study/run_stage.py": {
+      "path": "tools/rsi_memory_study/run_stage.py",
+      "sha256": "a55bc81ec4bbf345ab8fb934c079e11cb3f7e33426f3f87654c0173c979bce63"
+    }
+  },
+  "configs": {
+    "confirm": {
+      "path": "experiment_plans/rsi-memory-v1/codex-low-implement-review-development-20261114-001/confirm-001.json",
+      "sha256": "308afe7c3079522f07f7a2e6a21128068a3caf5291bbde342cdae0badb9ed695"
+    },
+    "qualification": {
+      "path": "experiment_plans/rsi-memory-v1/codex-low-implement-review-development-20261114-001/qualification-001.json",
+      "sha256": "9b9ddc32e9d500c98a1cd1f3b68d3be756733854cbdc3aab8306123fd572c55d"
+    },
+    "screen": {
+      "path": "experiment_plans/rsi-memory-v1/codex-low-implement-review-development-20261114-001/screen-001.json",
+      "sha256": "1aea09f9cf1e3e4cb3a00b68134bf676ddc8afc4cab29c64c07fb16481e6a125"
+    }
+  },
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "held_out_admitted": false,
+  "historical_results_pooled": false,
+  "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "implementation_manifest": {
+    "files": {
+      "execution/learning_production_source.py": "d3f1038e60a33c9ad91eef719668b3375446c6546d4054a32980dadd51d5d3b8",
+      "execution/public_checker_challenges.py": "fb8c74c28d76b1d97efe6c4233c2b9a374069424f1a6fbee3f005f1afdc957b6",
+      "execution/test_first_host_witness.py": "cffc105a94797eb97c103a77a2503ca03cf8dc336477318bd97eb7073fc8c04a",
+      "experiment_orchestrator/memory_probe_agent_policy.py": "9172da80c05385c483eb3f41c87d74624fd57c3b6d78083c83911c1c89603b0d",
+      "experiment_orchestrator/memory_probe_application.py": "ba7d107167111e3be65c90891275f56276071a0d8d956fa9d409496d816913ba",
+      "experiment_orchestrator/memory_probe_bindings.py": "31503b9abdd9f658ab635b8f2da559ac527eb2d274ae1808aad09c5ef302cc96",
+      "experiment_orchestrator/memory_probe_capture.py": "613a080b2365d9fc4e382e9ac030ab70594bddef1405f69ff2a7541207ca0027",
+      "experiment_orchestrator/memory_probe_capture_strategy.py": "cb0c306fd0ea21edf6c9a2f72b593636afad6a8ac566a780fdbc64f250a04893",
+      "experiment_orchestrator/memory_probe_capture_strategy_bounded.py": "40123c2035aa82e0d9e65898bd72f733bcb7c5f5c11ad642d9259ed753879958",
+      "experiment_orchestrator/memory_probe_capture_strategy_router.py": "ec0a39d8be378deb339acf0b41787d46b1ab652273d9af22621aae3a600b058d",
+      "experiment_orchestrator/memory_probe_claude_lesson_delivery.py": "32e3ab0cb978761bd0f49310ea951b23eb18a2a3bbd94342a7e4867696f06ac9",
+      "experiment_orchestrator/memory_probe_claude_lessons.py": "2794b2f046c179a7c568272c6d7c2368a468b774b99354344f189b1c33d2c062",
+      "experiment_orchestrator/memory_probe_claude_review_workflow.py": "f595ee509a08c66551def2f658bf150376d4068bb08d39622256361ebc77ef80",
+      "experiment_orchestrator/memory_probe_cli.py": "b9811bbc5d8f931e5ca7c0c8bda1f3e452bd6c7feddb10617d2a77183aa02912",
+      "experiment_orchestrator/memory_probe_codex01441_context.py": "314bf7592d619b830cbe9589d3d493058dcbba2df3af277918c999bf17525256",
+      "experiment_orchestrator/memory_probe_codex01591.py": "fa519bc242a5bf57f1414a0b301be17438ee1ca719ab6250b3c4b71d2f044603",
+      "experiment_orchestrator/memory_probe_codex01591_low.py": "123270644e07dc93dbbec06dcb6b24b46dba141a1c269e683ae332a2b98a7dd7",
+      "experiment_orchestrator/memory_probe_codex01591_memory.py": "d1a9e86875f429839fea176422749212d475dda350b5ce443fadbe85010553e8",
+      "experiment_orchestrator/memory_probe_codex_challenge_workflow.py": "e90e465f47de0c8ae9a6c44db7ed43390eac981779e79d4e9998bbb2e55d116c",
+      "experiment_orchestrator/memory_probe_codex_lessons_challenge_workflow.py": "f1fb763f63aa195337ea83e448a2a4bfa532a361f5bf7828217109fd8ef41657",
+      "experiment_orchestrator/memory_probe_codex_low_review_workflow.py": "966ee2025f065ee79e7bf18ebba2284618871bb43933a47513ef262b48ff3d88",
+      "experiment_orchestrator/memory_probe_codex_review_workflow.py": "27fa3bbc1c667be2af01594fc447f18a7999338f991c4e800b361604b237ea76",
+      "experiment_orchestrator/memory_probe_codex_test_first_workflow.py": "31c24db8a6c4cc067f0cff447b9a9e8e3b2cfa7ccc5c7928c879a85a6578bec4",
+      "experiment_orchestrator/memory_probe_environment.py": "cec7f368a39f2dd5c2b0aff7fe86fadff86abebb46988c842981bf8c7a48dd19",
+      "experiment_orchestrator/memory_probe_mechanism.py": "55827522f5d65d489b650947818b3a6e00038bd9f11f1c27a549379d300e2558",
+      "experiment_orchestrator/memory_probe_memory.py": "58736330d0b76064c341bb2f5dae9661923de8c3a8a5649203ce9a2d158d520f",
+      "experiment_orchestrator/memory_probe_memory_v2.py": "4baaf2a9d10f5b02beb1fae66422869edd48d9cc0ec7d026f5dfd9eb4e0261fa",
+      "experiment_orchestrator/memory_probe_protocol.py": "25b4221c6ac81099a1e9f84b2f5160b3ecf65f52e1231782e81581adfe38b5d7",
+      "experiment_orchestrator/memory_probe_runtime.py": "24b064728ab8ef7001c94bb72bc0feb4d3ba00790843392a168823aef66f2fef",
+      "experiment_orchestrator/memory_probe_scenarios.py": "fe8d2ae6c631428bbca001c35b83b75f2f364880924fec799ef97f339af63ea5",
+      "experiment_orchestrator/memory_probe_study.py": "f277c9c286fe4e86a721638f274d28b9feba8dabc6e19a6ad7e5462db49e46f1",
+      "experiment_orchestrator/memory_probe_study_report.py": "a0a3afeeaeb87f432101b839c97ee08661516f3eff240511fd74d00262d8cd2c",
+      "experiment_orchestrator/memory_probe_study_run.py": "fc92c63c972c0baeee4abe0bc30fb73e01bc3dd7231ec4e16784e289b8136c35",
+      "experiment_orchestrator/memory_probe_synthetic.py": "0ba7b3a2976a96546d4703e44df607ee56ad014ec8815fe793c9e22c61a9f770",
+      "experiment_orchestrator/memory_probe_timing.py": "b487735d6f1b89e6d6e8b469410de5a24c3a913f7586002a6a0e16fa41ab754d",
+      "experiment_orchestrator/memory_probe_workflow_lesson_context.py": "eaec6a81178211d4c0ae53c00044a132c1e2a2ee79feccee4efc85c80a971d17",
+      "experiment_orchestrator/memory_probe_writer.py": "357e5b8f383cf2673fa7f9aaa9538d415366abf17aca08d5952160575fca306d",
+      "experiment_orchestrator/memory_probe_writer_evidence.py": "1f4300d35cff325e904be49af7f528dc7803fbbf4a8cc92dc95d214d4257be85",
+      "experiment_orchestrator/pandas_accumulation_eval.py": "5aeb97a6122d211e1560499fa68f30f7be9680814cb9b1bae597a378152f6a6c",
+      "experiment_orchestrator/pandas_accumulation_followup.py": "e0956e5ebb9268b148bc5bcf7d34323278bd00b031e6669bac1e1f546a3c6623",
+      "experiment_orchestrator/pandas_accumulation_run.py": "a40c3f886e419cf252b010038c372284267bcd3ef16462e9ab76f75e1bc263a1",
+      "experiment_orchestrator/pandas_claude_run.py": "1b0e153ac784d6455ee1536608c1fcdccdb992c0a25b65f237f5c267adb408d9",
+      "experiment_orchestrator/pandas_diverse_retrieval.py": "354aa95f77decc91d8f90de7e917d958f8ac654819771c1891a158454829cf4e",
+      "experiment_orchestrator/pandas_diverse_run.py": "40ee55aa4a460c55c0013c4bb09184b2adcba063362ec2a74e39d0c619d3ea70",
+      "experiment_orchestrator/pandas_example_run.py": "8a4cd29d6d967e0ef7e89eccd3e3f65c408a2793fa7320ea773dc9507e60c0d0",
+      "experiment_orchestrator/pandas_goal_baseline.py": "d1669f0028be0af26ab5d4588c0fd83d05cc6f6ff21a8db3949f5b22f5e84ce3",
+      "experiment_orchestrator/pandas_goal_control.py": "3ab05a81f90b8e0540307f4af65c34bfdf0412886a3276995d06204f25f709eb",
+      "experiment_orchestrator/pandas_goal_gateway.py": "5357eb33623b1aac54b591e331ace4f0546b3fcb7a2d3ceed83b75ab21c5ea5b",
+      "experiment_orchestrator/pandas_goal_resources.py": "2f9f88872edc1b3e411473a21e8278f3e36b4b6f84bd115f838a0e432267a879",
+      "experiment_orchestrator/pandas_goal_run.py": "096e4f541525ad77ecae0a1711ef3f67dcfdcf58bacb98affd3c87c4c63480cf",
+      "experiment_orchestrator/pandas_goal_trace.py": "eba7ce12af16974622268d1b9873c8d298a5c38b37bba9649667ff5ef16ed72c",
+      "experiment_orchestrator/pandas_memory_bank.py": "7637de8c824b86015edfd320fbe153785d8a16ab68232d54bd7c16a6db42e7d4",
+      "experiment_orchestrator/pandas_memory_delivery.py": "8cec111412e329e20702f6e6a02b5dbfd539f1236ca99bd9fadbeeab83c0c191",
+      "experiment_orchestrator/pandas_memory_examples.py": "f1b8fdd17f1fdcd495192da3660e6d799f0eff6f5be7286054390edb9de84219",
+      "experiment_orchestrator/pandas_memory_writer.py": "df3704aa0ecee4d2d71a3d7cff4fa6593dcf3557964872ede39d1fac90334d06",
+      "experiment_orchestrator/pandas_probe_network.py": "e3e0b0fe7410cb8c7d04ccb520b1d0dd4d4d47ea47341df5da9487288599931a",
+      "experiment_orchestrator/pandas_probe_policy.py": "5923fb5c959103574168cdaabeabc22761df9ee76fffc4dc3c9e0506a79b4d5e",
+      "experiment_orchestrator/pandas_probe_replay.py": "199e49211b337b7c0376be4431a1bb783fdbc0ffc8d810675d4bde1aa032f1b5",
+      "experiment_orchestrator/pandas_probe_run.py": "4d36c7eb8b553c53753b3489641207c641be68393d1552447d439a53f72e47fd",
+      "experiment_orchestrator/pandas_probe_writer_run.py": "bf21b8920454e2f583accfcd8ae1b9b36a5409bca0475ccdaaa91ea91e6a30a2",
+      "experiment_orchestrator/pandas_source_evidence.py": "93e99af19d2395ba3bb0d8046a199cbf58fbdae3a5062aba7a9ea0a58f12708e",
+      "implementations/agents/claude_code/learning_declared_gateway.py": "d8bed5ba1c0a635decb640eeabcb3e2d5fe8a39261d8ddfcd6946f38afdba8db",
+      "implementations/agents/codex/learning_declared_gateway.py": "808ea5c712e21b0a4701229c5c1dfc87dfa08650887dfdbf4c6bcbca0b809beb",
+      "implementations/execution/docker.py": "560968e3e534b64b1b07d06651b2c6d461bd68747e0d1ce0be2fde6dae9eae38",
+      "implementations/execution/production_docker.py": "0a8411b6b41e0743664f9e81d270b7dcbde2f6575c769d12d9c880d396ecdd7a",
+      "models/learning_production.py": "9553652b5bf6e43013dc7ab18a51d1a128ed634338d375f0fd8a2c6fcca78b55"
+    },
+    "schema_version": "memory-probe-local-implementation-v1",
+    "scope": "Selected local Python modules; not canonical learning-v1 admission.",
+    "source_archive": "implementation-source"
+  },
+  "interpretation_limits": [
+    "All source/image/LOW fields register expectations until new actual qualification.",
+    "Actual CLI per-role usage is separate from aggregate LOW4 gateway proof.",
+    "No inherited quality/qualification; fresh public1 then original3+5 only.",
+    "One parent900/100/4; no hard stage slices, semantic-execution or independent-reasoning claim.",
+    "Original1F2P+8P2P only; no heldout/full-project claim."
+  ],
+  "limits": {
+    "concurrency_max": 4,
+    "evaluation_seconds": 120,
+    "hard_stage_slices": null,
+    "host_processes": 0,
+    "idle_seconds": 800,
+    "native_processes": 2,
+    "reader_seconds": 900,
+    "requests_total": 100,
+    "resume": false,
+    "simultaneous_cells": 1,
+    "source_attempts_unused": 2,
+    "source_capture": false,
+    "source_seconds_unused": 900,
+    "target_attempts": 1
+  },
+  "native_client": "codex01591-low-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "native_starts_at_registration": 0,
+  "neutral_plan_effort": "low",
+  "no_retries_or_replacements": true,
+  "offline_validation": {
+    "path": "artifacts/rsi-memory-v1/codex-low-implement-review-development-20261114-001/offline-validation-result-003.json",
+    "sha256": "6d45abfabb36bb35337acc0d8966e503d618b2f8bb2ee226d459b1027b4928f5"
+  },
+  "old_qualification_inherited": false,
+  "original_quality_scope": "unchanged 1F2P plus 8P2P; fixed full3 and fixed5 + actual same-run sixth context; not full project or heldout",
+  "phase_counts": {
+    "confirm": 5,
+    "qualification": 1,
+    "screen": 3
+  },
+  "prior_native_window_closure": {
+    "path": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-002/cohort-closure-001.json",
+    "sha256": "ed89222fc17d9dbe6c4cfff7d428c6767501c7804ae8abf1cc71068e75b88618"
+  },
+  "prior_native_window_identity": {
+    "cohort_id": "claude-low-implement-review-development-20261114-002",
+    "source_pins": {
+      "canonical_sha256": "1f959f334aa4ea7a92eac7e83fcea7f7fab03b6e580d3e56f0f38cb0182ffe2b",
+      "path": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-002/source-pins-001.json",
+      "pin_count": 469,
+      "sha256": "02f195ca293c5da4ab2c89856c78a1f6c86da01549485066359ee011c0cf25c2"
+    }
+  },
+  "profile_id": "codex-sol61-low-cli01591",
+  "registered_total_cells": 9,
+  "schema": "rsi-memory-v1.codex-low-review-protocol/v1",
+  "source_or_writer_admitted": false,
+  "stages": {
+    "confirm": "stage2-codex-low-implement-review-confirm-001",
+    "qualification": "stage2-codex-low-implement-review-qualification-001",
+    "screen": "stage2-codex-low-implement-review-screen-001"
+  },
+  "status": "PROSPECTIVE_OFFLINE_VALIDATED_NATIVE_UNQUALIFIED",
+  "wall_clock_policy": {
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/wall-clock-acceptance-policy-001.json",
+    "sha256": "011119e786c4cfcbacb022bffd1a4ffc2d1bae69ebb11062752bbd5c759ffb35"
+  },
+  "workflow_descriptor": {
+    "base_suffix_bytes": 1400,
+    "base_suffix_sha256": "cec87b9308ebdc21dc148075102c4911c9d1001dca7b5719752069c393f99685",
+    "baseline_composition": "P+2LF+unchanged_GUIDANCE+unchanged_CONTRACT_both_roles",
+    "client_id": "codex01591-low-none-v1",
+    "contract_suffix_bytes": 1163,
+    "contract_suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+    "diagnostic_seconds": 900,
+    "evaluation_seconds": 120,
+    "formal_attempts": 1,
+    "formal_evaluations_max": 1,
+    "fresh_child_sessions": 2,
+    "guidance_bytes": 235,
+    "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+    "hard_stage_caps_seconds": null,
+    "host_processes": 0,
+    "idle_seconds": 800,
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "implementation_planning_suggestion_seconds": 600,
+    "implementation_suffix_bytes": 690,
+    "implementation_suffix_sha256": "0d68beec8623a43eaa264b1e3c4b82b58cdcc69785333e6f5bb4981c20e25cb3",
+    "max_concurrency": 4,
+    "max_native_input_bytes": 120000,
+    "max_receipt_bytes": 65536,
+    "max_requests": 100,
+    "native_processes": 2,
+    "per_role_gateway_request_counts": "unknown",
+    "per_role_interaction_evidence": "CLI root turn.completed actual positive output usage and completed agent_message; not per-role gateway request counts",
+    "plan_effort": "low",
+    "process_output_limit_scope": "existing limit separately applies to each native process; no aggregate IO-budget claim",
+    "profile_id": "codex-sol61-low-cli01591",
+    "provider_model_from_actual_wire": "gpt-6.1-sol",
+    "provider_parameters_from_actual_wire": {
+      "parallel_tool_calls": false,
+      "reasoning_context": "all_turns",
+      "reasoning_effort": "low",
+      "verbosity": "low"
+    },
+    "provider_user_message_observation": "not_observed",
+    "review_context": "fresh_first_exec_no_resume; original_public_input_and_shared_workspace; no_implementation_transcript_or_formal_feedback",
+    "review_correctness": "unknown",
+    "review_suffix_bytes": 909,
+    "review_suffix_sha256": "aeaa08c96e817f5746f66fc3dc9c03271f1f3597d1f4ba66b2ca51ec37c40f82",
+    "schema": "rsi-memory-v1.codex-low-implement-review-workflow/v1",
+    "semantic_check_execution": "unknown",
+    "sha256": "fcc8291706b72aa525bfd81a2d2c6f3e96544a7128371b19516a1af7ee9a13ab",
+    "source_memory": false,
+    "workflow_id": "codex-low-implement-review-v1"
+  },
+  "workflow_selection": {
+    "sha256": "fcc8291706b72aa525bfd81a2d2c6f3e96544a7128371b19516a1af7ee9a13ab",
+    "workflow_id": "codex-low-implement-review-v1"
+  }
+}

@@ -1,0 +1,275 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261110-sol61-high-cli01591-self-review-v1-budget900",
+  "template_status": "FROZEN_CONCRETE_NEW_MODEL_POLICY_CONDITION",
+  "objective": "Distinct existing Sol6.1/HIGH/CLI01591 plus unchanged generic-self-review-v1 original-task NONE900 condition. Source55/e9a and original1337 validation unchanged; future own profile-specific REUSE attestation and fresh workflow qualification mandatory. Policy body479/suffix560 unchanged. Original composed baseline prefix preserved; wholeprompt differs from vanilla. Instruction presence is not review-performance proof.",
+  "parent_protocol": {
+    "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/protocol.json",
+    "sha256": "45fead65267e5777a7dcb737f34cc3c183ba534c782996a1bd79a2c2fa3757ae"
+  },
+  "parent_result": {
+    "status": "CLOSED_STRICT_NONACCEPTED",
+    "condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/condition-closure-001.json",
+      "sha256": "007dc9c76c3c1a6dd774f8fabd21d1ac15ee2acee548735e75ca3d7a0d6f8c6e"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/reports/medium-self-review-final-001/report.json",
+      "sha256": "65fec584401ef3fd27a666a995d4be080c1f3ded3f5c78cac6e26746a5d1ef7f"
+    },
+    "native_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/final-native-client-audit-001.json",
+      "sha256": "0863e3545d75539f2f272b2b22800109d528fdadeff22541a66cdb485961e40c"
+    },
+    "resource_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/resource-absence-001.json",
+      "sha256": "7c891143ee3839e5608b72de750737f7f3922b0c7bd71f706a9a829570db6584"
+    },
+    "valid_target_failures": 3,
+    "valid_target_passes": 0,
+    "regression_passes": 3,
+    "confirmations_started": 0
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-sol61-high-cli01591",
+  "native_client": "codex01591-high-none-v1",
+  "model": "gpt-6.1-sol",
+  "effort": "high",
+  "neutral_plan_diagnostic_effort": "high",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "high",
+    "verbosity": "low"
+  },
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "high",
+    "verbosity": "low"
+  },
+  "expected_native_client_binding": {
+    "client_id": "codex01591-high-none-v1",
+    "profile_id": "codex-sol61-high-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "agent_policy": {
+    "policy_id": "generic-self-review-v1",
+    "sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4"
+  },
+  "agent_variant_id": "codex-sol61-high-cli01591+generic-self-review-v1",
+  "agent_policy_contract": {
+    "text_sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4",
+    "text_bytes": 479,
+    "suffix_sha256": "0b50322cf385d7802fcc0c4952638e3f14b9262b6a2a9da0088412323cb5c1ae",
+    "placement": "append_once_to_paired_initial_input",
+    "original_task_problem_preserved": true,
+    "existing_composed_baseline_suffix_prefix_preserved": true,
+    "same_prompt_policy": false,
+    "forced_second_model_turn": false,
+    "native_processes_per_formal_attempt": 1,
+    "new_attempt_or_grant": false,
+    "new_evaluation_or_retry": false,
+    "configured_identity_is_not_application_proof": true,
+    "actual_paired_receipt_required": true,
+    "safe_receipt_scope": "Trustedhostoutsidecandidate; boundrun/task/session/attempt, prefix/inputhash/bytecounts/addonce/start-vs-firstrequestmatch; no rawprompt/providerthoughts.",
+    "model_performance_of_selfreview": "not_inferred_from_instruction_presence",
+    "suffix_bytes": 560
+  },
+  "agent_policy_text_artifact": {
+    "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/policy/generic-self-review-v1.txt",
+    "sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4",
+    "bytes": 479,
+    "status": "FROZEN_EXACT_UNCHANGED_PUBLIC_POLICY_BYTES_NOT_APPLICATION_PROOF"
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "supported_scope": "Existing finite SolHIGH/clientcodex01591-high-none-v1/neutralHIGH/actualhigh4/NONE calibration with selectedSELF only. No source/writer/capture/memory/trace/environment override, extra feedback/modelturn/process/grant/formalsubmit/retry/rescue.",
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001",
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-high-cli01591-self-review-v1-budget900/implementation-seal-001.json",
+    "sha256": "e6edc3c931dcc8248e235573dd944dd5cfbf12831c11d9fb3d48cfc00bf236e4",
+    "status": "frozen_SolHIGH_unchanged_SELF479_560_REUSED1337_SOURCE55_own_wrapped_UPDATE_native_receipt_TLS_PASS"
+  },
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/validation-reuse-001.json",
+      "sha256": "b6c35c570fb74eb93c02180006172f889448c4a3e1d1613d11ef1054db90a808"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "14d8633201ef606b4d98e49cd0e24c02611d667f3bb26d18b32c25bacfa63d38"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "dcb480d05a661012969523059cfb8fb5fa032bfe916ccad0639d5989b432da32"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "016a00d645cbc045f767363577242fea675fd6b25a8ea9719e611939baab44e3"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/qualified-tool-001/policy-application.json",
+      "sha256": "bb7ba40164124844a0e35bd4903c96003ef1f02f34b387cf6e2c6351005f15f0"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/qualified-tool-001/diagnostics.json",
+      "sha256": "e7e8e2f1f15bf40de3625e3a7cd05edbcd8b309bacdeafeaf886f4ac2774a940"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/independent-native-update-audit-001.json",
+      "sha256": "4681a471b2f47a5e04dd8a202d6ff6e672c6308fa33458914fd74b91950f25cf"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/independent-native-update-full-audit-001.json",
+      "sha256": "05d9ab1ba0e66690a99ca6a0a4fb10e6575ac036d41a06c2a661f80c8af0cfc1"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/tls-tool-001/summary.json",
+      "sha256": "4363238814f2248de4b18fa70d1fe37403da3506a718c14e1e2a86cf88b82353"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/harness-source-001/tls/input-tool-ready-001.json",
+      "sha256": "eff0cdc3d50c7d087f2a9163376c93ce4cdc87ad0b3670159ffde5fd261e5fac"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/policy/generic-self-review-v1.txt",
+      "sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4"
+    }
+  ],
+  "validation_evidence_reuse": {
+    "attestation": {
+      "path": "artifacts/rsi-memory-v1/codex01591-high-self-review-v1-qualification-20261110-001/validation-reuse-001.json",
+      "sha256": "b6c35c570fb74eb93c02180006172f889448c4a3e1d1613d11ef1054db90a808"
+    },
+    "original_validation": {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "14d8633201ef606b4d98e49cd0e24c02611d667f3bb26d18b32c25bacfa63d38"
+    },
+    "tests_passed": 1337,
+    "tests_skipped": 0,
+    "source_pin_count": 55,
+    "source_pins_canonical_sha256": "e9a246332752fc209639f7fa7fd438ede6f1c5f706a7f309ebc09f343b072f04",
+    "source_test_admission_changes": 0,
+    "tests_executed_for_this_condition": false,
+    "new_suite_run_claimed": false,
+    "fresh_own_workflow_qualification_required_separately": true
+  },
+  "candidate_implementation_status": "frozen_SolHIGH_unchanged_SELF479_560_REUSED1337_SOURCE55_own_wrapped_UPDATE_native_receipt_TLS_PASS",
+  "observed_agent_policy_application": {
+    "scope": "Fresh ownSolHIGH+SELF wrapped publicUPDATE/start/run/finalize/pairedreceipt and2bodyTLS verified; actualmainreceipt/native/full4 required separately percell.",
+    "paired_public_api": true,
+    "actual_policy_wire_once_and_existing_baseline_prefix": true,
+    "one_task_native_process": true,
+    "standalone_text_control_executed": false,
+    "model_local_validation_performed": "not_inferred"
+  },
+  "additional_preserved_history": {
+    "prior_MAX_SELF_protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900/protocol.json",
+      "sha256": "45f87dcb3176b075ceb5c4ed79202a053dd0aaf420e5bba305e21a7a0c487e32"
+    },
+    "prior_MAX_SELF_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900/condition-closure-001.json",
+      "sha256": "90cf9b6a48ec64cbeb8a738a0b11d65acd5dc85d73cf67e759f7df9ce2e10723"
+    },
+    "prior_MAX_SELF_started": 1,
+    "prior_MAX_SELF_infrastructure_invalid": 1,
+    "prior_MAX_SELF_formal_evaluations": 0,
+    "prior_MAX_SELF_cause": "UNKNOWN_PAYLOAD_NOT_RETAINED",
+    "prior_MAX_SELF_not_target_quality_failure": true,
+    "checkpoint": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-summary/checkpoint-008.json",
+      "sha256": "ef251b64aaed38cdf4ebf4655a1cd33017905c6df302f77da00e784de32a155d"
+    },
+    "all_prior_outcomes_and_controls_retained": true,
+    "new_HIGH_SELF_not_retry_or_replacement": true,
+    "vanilla_HIGH_protocol_descriptor_only": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-high-cli01591-budget900/protocol.json",
+      "sha256": "6f74c0d6f5a96a3fcdfc5e506466483f048f505b2a295d2ab27f642d2331138a"
+    },
+    "current_MEDIUM_SELF_parent_protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/protocol.json",
+      "sha256": "45fead65267e5777a7dcb737f34cc3c183ba534c782996a1bd79a2c2fa3757ae"
+    },
+    "actual_MEDIUM_SELF_parent_outcome": {
+      "status": "CLOSED_STRICT_NONACCEPTED",
+      "condition_closure": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/condition-closure-001.json",
+        "sha256": "007dc9c76c3c1a6dd774f8fabd21d1ac15ee2acee548735e75ca3d7a0d6f8c6e"
+      },
+      "report": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/reports/medium-self-review-final-001/report.json",
+        "sha256": "65fec584401ef3fd27a666a995d4be080c1f3ded3f5c78cac6e26746a5d1ef7f"
+      },
+      "native_audit": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/final-native-client-audit-001.json",
+        "sha256": "0863e3545d75539f2f272b2b22800109d528fdadeff22541a66cdb485961e40c"
+      },
+      "resource_absence": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/resource-absence-001.json",
+        "sha256": "7c891143ee3839e5608b72de750737f7f3922b0c7bd71f706a9a829570db6584"
+      },
+      "valid_target_failures": 3,
+      "valid_target_passes": 0,
+      "regression_passes": 3,
+      "confirmations_started": 0
+    }
+  },
+  "history_policy": "All prior outcomes retained, including MAXSELF1infra-invalid0eval/causeUNKNOWN and actual closed MEDSELF parent. New HIGHSELF condition is distinct/nonretry. Original1337 unit proof explicitly REUSED through new HIGH attestation/original14d8/source55/e9a, not new test execution; own workflow proofs fresh. No oldcontrol promotion, unknownusage aszero or performanceinference.",
+  "interpretation": "Only this explicit SolHIGH+SELFv1 original-task local NONE variant may be accepted after own3/3 plus5further5/5 with actual policy/native/full4/eval/cleanup/source proof. Not RSI, vanillaHIGH/generalreliability, proofmodelperformedreview, heldout/generalization or globallyweakestagent.",
+  "activation_gate": [
+    "Current MEDIUM+SELF wholebatch must actually close strictnonaccepted with sealed report/native-audit/closure and exact worker+ownedresource absence. No final MED verdict/count assumed in this draft; all failed and invalid starts retained.",
+    "Existing registered SELFv1 already admits SolHIGH/clientcodex01591-high-none-v1/neutralHIGH. No actor/profile/source/test/admission change or new suite run. Bind NEW HIGH-specific validation-reuse attestation to original14d8/1337/source55/e9a and verify all current public source bytes unchanged. MED047 attestation is not HIGH proof.",
+    "Selected policy exact SELF body479SHA3b252/suffix560SHA0b503, never local-validation653/744. Same task-agnostic public text/descriptor/prefix placement; original problem/environment/NONE baseline prefix preserved, wholeprompt differs from vanilla.",
+    "Fresh own HIGH/image77/CLI01591 binding followed by immutable SELF wrapper in actual public DiagnosticAgent/start/run/finalize and original environment/outerNONE order. Exactly one560-byte suffix append at paired start+firstphase, oneCLI/onegrant/one formal attempt; no secondphase/feedback/rescue/retry.",
+    "Fresh own preexisting UPDATE native control: natural0/parserCOMPLETED/version01591/EMPTY versionstderr/allowed runtime notice/fullhigh4/modelgpt6.1sol/clientcodex01591-high-none-v1/image77/NONE/source55 and actual pairedSELF479/560 receipt compiled session/run/task/attempt/hashlen/prefix/addonce/onephase/finalized. Configured identity is not application proof.",
+    "Independent actual preexisting fileUPDATE/strictshlex command0/exactstdout+contentassert/matching structured custom output required. Replay own2 wrapped bodies unchanged through productionTLS: raw+fullJSONsame/fullhigh4/NONE0/cap429/TLScleanup. No standalone text/GREEN or oldcontrol promotion.",
+    "Freeze actual protocol/config/implementation/reuse/source55/image/client/SELF and fresh evidence only after proof and explicit rootGO. Per-cell actual full4/native/image/pairedSELFreceipt/originaleval/cleanup audit required. Missing/crossed/unknown evidence blocks acceptance; optional counters are observational.",
+    "Exactly3 fresh serial screens; only3/3 target+regression+NONE/native/full4/selectedSELFreceipt/source/eval/cleanup unlock5 further fresh serial confirms. All8 runs+sessions disjoint; hardmax8 starts includesinvalid/interrupted. No replacements/luckyretry/budgetextension. Preserve FAIL as FAIL and unknown as unknown."
+  ],
+  "registered_at_utc": "2026-11-09T21:26:23.274795+00:00"
+}

@@ -1,0 +1,42 @@
+{
+  "activation": "CurrentCodex668 actualwholeclosure path+SHA required in futurepreflight; pending now, no executable nullref.",
+  "audit_schema": "rsi-memory-v1.claude-lesson-stage-independent-audit/v1",
+  "cohort_id": "claude-low-none-stability-development-20261114-001",
+  "current_acceptance": "All own3 screen T/R/cleanup/native/pairedMessages/LOW3/currenteval/clock proofs then fresh5 allsafe, no sample pool.",
+  "foundation": "Exact protocol/preflight historic547 qualification refs; separate identity, path+wire proof not a currentphase or sample.",
+  "gate_schema": "rsi-memory-v1.claude-lesson-stage-qualification/v1",
+  "native_uuid_uniqueness": "Do not invent uniqueness; actual retained identity scope only.",
+  "new_own_logical_id_count": 8,
+  "none_target_passes_field": "Strict int actual own NONE targetTrue count; no positive/gain field required.",
+  "owner_ready_schema": "rsi-memory-v1.claude-lesson-audit-owner-ready/v1",
+  "phase_counts": {
+    "confirm": 5,
+    "screen": 3
+  },
+  "roles": {
+    "confirm": [
+      "protocol",
+      "source_pins",
+      "code_freeze",
+      "config",
+      "preflight",
+      "launch",
+      "absence",
+      "report",
+      "screen_gate",
+      "screen_audit"
+    ],
+    "screen": [
+      "protocol",
+      "source_pins",
+      "code_freeze",
+      "config",
+      "preflight",
+      "launch",
+      "absence",
+      "report"
+    ]
+  },
+  "schema": "rsi-memory-v1.claude-none-stability-audit-interface/v1",
+  "status": "PRIVATE_PROSPECTIVE_NO_AUDITOR_OR_FIRST_EXECUTED"
+}

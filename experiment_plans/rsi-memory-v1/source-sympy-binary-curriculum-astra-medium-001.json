@@ -1,0 +1,27 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sympy-binary-curriculum-source-astra-medium-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sympy-binary-curriculum-astra-medium-001",
+  "profile_id": "codex-astra-medium",
+  "source_trace": true,
+  "source_package": {
+    "root": "artifacts/rsi-memory-v1/curriculum/equality-binary-source-v2-002",
+    "seal_sha256": "b14cd2170b6de219cd0ddd1afbd2f35e0703c1cbb305533d5c6dad54549acc28"
+  },
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Target-aware authored DEVELOPMENT source curriculum only. Starts from the verified model-produced successful original equality source; no reference solution or target task/code/tests are given to the source agent or writer. Newly explicit binary equality/inequality premise reasoning must pass while all original source F2P/P2P plus new unknown/unary/default controls remain regressions. Original source scores remain immutable. This source capability calibration is not memory-transfer gain, formal benchmark evidence, or held-out confirmation. Only after a safe source completion may its frozen source-only experience be admitted to a separate unchanged original order reader comparison.",
+  "cells": [
+    {
+      "cell_id": "source-sympy-binary-curriculum-astra-medium-r1",
+      "scenario_id": "rsi-equality-curriculum-equality-binary-source-v2-002",
+      "task_id": "equality-binary-assumptions-v2",
+      "family": "sympy-authored-binary-equality-to-order-v2",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

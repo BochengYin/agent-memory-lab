@@ -1,0 +1,351 @@
+schema_version: 2
+scenario_id: swe-context-scikit-learn-online10-v1
+version: 1.0.0
+source_revision: membench-chain-sha256:55598d63c93faef551fdbae886ad9a6136427a9e7bdf44805a5419c4297dbed1
+repository_source_path: public/repository
+candidate_python_path: .
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: seq-25102
+  position: 1
+  specification_path: public/coding_tasks/seq-25102.md
+  reference_solution_path: private/reference_solutions/seq-25102
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 3f090d9f4fef7168acb125251b6a670df567ba34
+    upstream_revision: f9a1cf072da9d7375d6c2163f68a6038b13b310f
+- coding_task_id: seq-25500
+  position: 2
+  specification_path: public/coding_tasks/seq-25500.md
+  reference_solution_path: private/reference_solutions/seq-25500
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: b9e37223d4e9a8bddc53428e4880e240da2b240b
+    upstream_revision: 4db04923a754b6a2defa1b172f55d492b85d165e
+- coding_task_id: seq-25570
+  position: 3
+  specification_path: public/coding_tasks/seq-25570.md
+  reference_solution_path: private/reference_solutions/seq-25570
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 1cd7884ef3523bd8ebfe45f9777025370ca990c6
+    upstream_revision: cd25abee0ad0ac95225d4a9be8948eff69f49690
+- coding_task_id: seq-25578
+  position: 4
+  specification_path: public/coding_tasks/seq-25578.md
+  reference_solution_path: private/reference_solutions/seq-25578
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 54fb5ba8180e692db9339b7a5bdb97dcdc97b6e7
+    upstream_revision: 6adb209acd63825affc884abcd85381f148fb1b0
+- coding_task_id: seq-25747
+  position: 5
+  specification_path: public/coding_tasks/seq-25747.md
+  reference_solution_path: private/reference_solutions/seq-25747
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 536bad8c7720cd822c0242b2821c2fab0bc8e0f8
+    upstream_revision: 2c867b8f822eb7a684f0d5c4359e4426e1c9cfe0
+- coding_task_id: seq-25931
+  position: 6
+  specification_path: public/coding_tasks/seq-25931.md
+  reference_solution_path: private/reference_solutions/seq-25931
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: dfb6635ad97ce582c94bf2a3518a4f99603f5d79
+    upstream_revision: e3d1f9ac39e4bf0f31430e779acc50fb05fe1b64
+- coding_task_id: seq-25973
+  position: 7
+  specification_path: public/coding_tasks/seq-25973.md
+  reference_solution_path: private/reference_solutions/seq-25973
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 5b8da23accf9945a7e58b064c1f1a756316f347d
+    upstream_revision: 10dbc142bd17ccf7bd38eec2ac04b52ce0d1009e
+- coding_task_id: seq-26300
+  position: 8
+  specification_path: public/coding_tasks/seq-26300.md
+  reference_solution_path: private/reference_solutions/seq-26300
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: b93a84c590ce6bb43db835d350c14f306ea09eff
+    upstream_revision: 188267212cb5459bfba947c9ece083c0b5f63518
+- coding_task_id: seq-26323
+  position: 9
+  specification_path: public/coding_tasks/seq-26323.md
+  reference_solution_path: private/reference_solutions/seq-26323
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 5065094a77f738f85781b7743c51ccb7ddfe6268
+    upstream_revision: 586f4318ffcdfbd9a1093f35ad43e81983740b66
+- coding_task_id: seq-25365
+  position: 10
+  specification_path: public/coding_tasks/seq-25365.md
+  reference_solution_path: private/reference_solutions/seq-25365
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6e1e1fe8718b3ea67f3e2769d479cb98f7259c7e8b6a3ff5a0cbb678481f897a
+    revision: 5d919dba031aed492384c2744ec2cfd718ffb217
+    upstream_revision: f45a9071e1ff2bdc044c040959b5387c3d9559c8
+authoritative_guards:
+- guard_id: seq-25102-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25102.patch
+  content_sha256: a93bd2180f1eb477f05f20a085d824dae342864efd31db562498fdb07f8a92ec
+  evaluator_mount_path: /authoritative/hidden/seq-25102.patch
+  selector: seq-25102.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/feature_selection/tests/test_base.py::test_output_dataframe
+    - sklearn/feature_selection/tests/test_feature_select.py::test_dataframe_output_dtypes
+    pass_to_pass:
+    - sklearn/feature_selection/tests/test_base.py::test_get_support
+    - sklearn/feature_selection/tests/test_base.py::test_inverse_transform_dense
+    - sklearn/feature_selection/tests/test_base.py::test_inverse_transform_sparse
+    - sklearn/feature_selection/tests/test_base.py::test_transform_dense
+    - sklearn/feature_selection/tests/test_base.py::test_transform_sparse
+    - sklearn/feature_selection/tests/test_feature_select.py::test_boundary_case_ch2
+    - sklearn/feature_selection/tests/test_feature_select.py::test_f_classif
+    - sklearn/feature_selection/tests/test_feature_select.py::test_f_classif_constant_feature
+- guard_id: seq-25500-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25500.patch
+  content_sha256: 0da9b016b1476758699ae255031b90ad281651a08269f51dbd81072b87baeba4
+  evaluator_mount_path: /authoritative/hidden/seq-25500.patch
+  selector: seq-25500.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/tests/test_isotonic.py::test_isotonic_regression_output_predict
+    pass_to_pass:
+    - sklearn/tests/test_isotonic.py::test_assert_raises_exceptions
+    - sklearn/tests/test_isotonic.py::test_check_ci_warn
+    - sklearn/tests/test_isotonic.py::test_check_increasing_down
+    - sklearn/tests/test_isotonic.py::test_check_increasing_down_extreme
+    - sklearn/tests/test_isotonic.py::test_check_increasing_small_number_of_samples
+    - sklearn/tests/test_isotonic.py::test_check_increasing_up
+    - sklearn/tests/test_isotonic.py::test_check_increasing_up_extreme
+    - sklearn/tests/test_isotonic.py::test_fast_predict
+- guard_id: seq-25570-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25570.patch
+  content_sha256: ce7cb75392bb7dca7ef20938e2e48f9a03cc59ad3c63a62228dcc9e4923c419e
+  evaluator_mount_path: /authoritative/hidden/seq-25570.patch
+  selector: seq-25570.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/compose/tests/test_column_transformer.py::test_empty_selection_pandas_output[list]
+    - sklearn/compose/tests/test_column_transformer.py::test_empty_selection_pandas_output[bool]
+    - sklearn/compose/tests/test_column_transformer.py::test_empty_selection_pandas_output[bool_int]
+    pass_to_pass:
+    - sklearn/compose/tests/test_column_transformer.py::test_2D_transformer_output
+    - sklearn/compose/tests/test_column_transformer.py::test_2D_transformer_output_pandas
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_after_fitting[drop]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_after_fitting[passthrough]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[False-drop]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[False-passthrough]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[True-drop]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[True-passthrough]
+- guard_id: seq-25578-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25578.patch
+  content_sha256: e27acf2097bd51339262f74e4d45fb5761261b223c8ffdbcb1d9d4b48a410d82
+  evaluator_mount_path: /authoritative/hidden/seq-25578.patch
+  selector: seq-25578.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/metrics/tests/test_classification.py::test_confusion_matrix_pandas_nullable[Float64]
+    - sklearn/metrics/tests/test_classification.py::test_confusion_matrix_pandas_nullable[Int64]
+    - sklearn/metrics/tests/test_classification.py::test_confusion_matrix_pandas_nullable[boolean]
+    - sklearn/preprocessing/tests/test_label.py::test_label_binarizer_pandas_nullable[Float64]
+    - sklearn/preprocessing/tests/test_label.py::test_label_binarizer_pandas_nullable[Int64]
+    - sklearn/preprocessing/tests/test_label.py::test_label_binarizer_pandas_nullable[boolean]
+    - sklearn/utils/tests/test_multiclass.py::test_type_of_target_pandas_nullable
+    - sklearn/utils/tests/test_multiclass.py::test_unique_labels_pandas_nullable[Float64]
+    - sklearn/utils/tests/test_multiclass.py::test_unique_labels_pandas_nullable[Int64]
+    - sklearn/utils/tests/test_multiclass.py::test_unique_labels_pandas_nullable[boolean]
+    pass_to_pass:
+    - sklearn/metrics/tests/test_classification.py::test__check_targets
+    - sklearn/metrics/tests/test_classification.py::test__check_targets_multiclass_with_both_y_true_and_y_pred_binary
+    - sklearn/metrics/tests/test_classification.py::test_average_binary_jaccard_score
+    - sklearn/metrics/tests/test_classification.py::test_average_precision_score_duplicate_values
+    - sklearn/metrics/tests/test_classification.py::test_average_precision_score_score_non_binary_class
+    - sklearn/metrics/tests/test_classification.py::test_average_precision_score_tied_values
+    - sklearn/metrics/tests/test_classification.py::test_balanced_accuracy_score[y_true0-y_pred0]
+    - sklearn/metrics/tests/test_classification.py::test_balanced_accuracy_score[y_true1-y_pred1]
+- guard_id: seq-25747-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25747.patch
+  content_sha256: a3294d6c41c9d144ff8d52010455e6b624ec2b32a1e385f9e672cac30ce018b3
+  evaluator_mount_path: /authoritative/hidden/seq-25747.patch
+  selector: seq-25747.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/utils/tests/test_set_output.py::test_set_output_pandas_keep_index
+    pass_to_pass:
+    - sklearn/utils/tests/test_set_output.py::test__get_output_config
+    - sklearn/utils/tests/test_set_output.py::test__safe_set_output
+    - sklearn/utils/tests/test_set_output.py::test__safe_set_output_error
+    - sklearn/utils/tests/test_set_output.py::test__wrap_in_pandas_container_column_errors
+    - sklearn/utils/tests/test_set_output.py::test__wrap_in_pandas_container_dense
+    - sklearn/utils/tests/test_set_output.py::test__wrap_in_pandas_container_dense_update_columns_and_index
+    - sklearn/utils/tests/test_set_output.py::test__wrap_in_pandas_container_error_validation
+    - sklearn/utils/tests/test_set_output.py::test_auto_wrap_output_keys_errors_with_incorrect_input
+- guard_id: seq-25931-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25931.patch
+  content_sha256: 23c5db5d605b589a3b9703b208d3a875726b6d95f71c9b2dffd731ff431d010c
+  evaluator_mount_path: /authoritative/hidden/seq-25931.patch
+  selector: seq-25931.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_preserve_feature_names
+    pass_to_pass:
+    - sklearn/ensemble/tests/test_iforest.py::test_base_estimator_property_deprecated
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest[42]
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_average_path_length
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_chunks_works1[42-0.25-3]
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_chunks_works1[42-auto-2]
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_chunks_works2[42-0.25-3]
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_chunks_works2[42-auto-2]
+    - sklearn/ensemble/tests/test_iforest.py::test_iforest_error
+- guard_id: seq-25973-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25973.patch
+  content_sha256: 77bc9e147113413d7ab6d36a03cdd5d58f006b4a8505a7e6d32a9815963c7547
+  evaluator_mount_path: /authoritative/hidden/seq-25973.patch
+  selector: seq-25973.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/feature_selection/tests/test_sequential.py::test_cv_generator_support
+    pass_to_pass:
+    - sklearn/feature_selection/tests/test_sequential.py::test_backward_neg_tol
+    - sklearn/feature_selection/tests/test_sequential.py::test_bad_n_features_to_select
+    - sklearn/feature_selection/tests/test_sequential.py::test_forward_neg_tol_error
+    - sklearn/feature_selection/tests/test_sequential.py::test_n_features_to_select[1-backward]
+    - sklearn/feature_selection/tests/test_sequential.py::test_n_features_to_select[1-forward]
+    - sklearn/feature_selection/tests/test_sequential.py::test_n_features_to_select[5-backward]
+    - sklearn/feature_selection/tests/test_sequential.py::test_n_features_to_select[5-forward]
+    - sklearn/feature_selection/tests/test_sequential.py::test_n_features_to_select[9-backward]
+- guard_id: seq-26300-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-26300.patch
+  content_sha256: 573a0c3cf65a2e187171010a1e01fbaba1455d2d7577377cd542a8a6a48187d6
+  evaluator_mount_path: /authoritative/hidden/seq-26300.patch
+  selector: seq-26300.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/tests/test_base.py::test_validate_data_cast_to_ndarray
+    pass_to_pass:
+    - sklearn/tests/test_base.py::test_clone
+    - sklearn/tests/test_base.py::test_clone_2
+    - sklearn/tests/test_base.py::test_clone_buggy
+    - sklearn/tests/test_base.py::test_clone_class_rather_than_instance
+    - sklearn/tests/test_base.py::test_clone_empty_array
+    - sklearn/tests/test_base.py::test_clone_estimator_types
+    - sklearn/tests/test_base.py::test_clone_keeps_output_config
+    - sklearn/tests/test_base.py::test_clone_nan
+- guard_id: seq-26323-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-26323.patch
+  content_sha256: 1643461a13bc4cc3f6337533b3fc01d310ea1608f4348fec9e85c291a76cbd77
+  evaluator_mount_path: /authoritative/hidden/seq-26323.patch
+  selector: seq-26323.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/compose/tests/test_column_transformer.py::test_remainder_set_output
+    pass_to_pass:
+    - sklearn/compose/tests/test_column_transformer.py::test_2D_transformer_output
+    - sklearn/compose/tests/test_column_transformer.py::test_2D_transformer_output_pandas
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_after_fitting[drop]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_after_fitting[passthrough]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[False-drop]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[False-passthrough]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[True-drop]
+    - sklearn/compose/tests/test_column_transformer.py::test_column_transform_set_output_mixed[True-passthrough]
+- guard_id: seq-25365-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25365.patch
+  content_sha256: 8cbbcab9cb5563a0da733759318d7ca46eabd387b8bb730892e7c975101aa560
+  evaluator_mount_path: /authoritative/hidden/seq-25365.patch
+  selector: seq-25365.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - sklearn/manifold/tests/test_t_sne.py::test_tsne_works_with_pandas_output
+    pass_to_pass:
+    - sklearn/manifold/tests/test_t_sne.py::test_64bit[float32-barnes_hut]
+    - sklearn/manifold/tests/test_t_sne.py::test_64bit[float32-exact]
+    - sklearn/manifold/tests/test_t_sne.py::test_64bit[float64-barnes_hut]
+    - sklearn/manifold/tests/test_t_sne.py::test_64bit[float64-exact]
+    - sklearn/manifold/tests/test_t_sne.py::test_accessible_kl_divergence
+    - sklearn/manifold/tests/test_t_sne.py::test_answer_gradient_four_points
+    - sklearn/manifold/tests/test_t_sne.py::test_answer_gradient_two_points
+    - sklearn/manifold/tests/test_t_sne.py::test_bad_precomputed_distances[D0-.* square distance matrix-barnes_hut-asarray]

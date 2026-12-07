@@ -1,0 +1,21 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sphinx-typing-source-low-002",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sphinx-typing-low-002",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Instrumented development source calibration after stage001 startup failure. Transport observer records only fixed failure categories, exit/counts and code locations; original failure remains immutable. New source cannot see future target evidence.",
+  "cells": [
+    {
+      "cell_id": "source-sphinx-exp-8627-low-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "exp-8627",
+      "family": "sphinx-type-annotations",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

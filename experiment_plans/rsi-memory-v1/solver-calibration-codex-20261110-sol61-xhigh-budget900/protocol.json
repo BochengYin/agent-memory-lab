@@ -1,0 +1,76 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261110-sol61-xhigh-budget900",
+  "preparation_status": "private_only_conditional_not_dispatched",
+  "authorization": "Prospective bounded Sol6.1 XHIGH900 preparation under the still-active 2026-11-09 Codex-until-stable user goal and root private-preparation instruction on 2026-11-10. No live/root edits or test/native/provider execution is authorized by this private plan.",
+  "objective": "Only if the distinct Sol6.1 HIGH900 condition completes its own entire started screen/conditional-confirmation batch and strict final report is not accepted, consider this new same-budget gpt-6.1-sol/XHIGH condition. Preserve all MEDIUM/HIGH starts and never retry them until lucky.",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "profile_id": "codex-sol61-xhigh",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "initial_max_live_cells": 8,
+  "activation_gate": [
+    "If Sol6.1 HIGH900 or any earlier Codex condition achieves its full acceptance rule, leave this XHIGH plan unused.",
+    "HIGH must finish every started session: all3screen cells and, only if qualified and started, all5confirmation cells. Seal strict HIGH nonacceptance with full ordinary failures/timeouts/invalid starts retained. No MEDIUM or HIGH retry or success reuse. Infrastructure errors require diagnosis rather than relabeling.",
+    "All primary/observer/native-control processes must be closed and every owned resource cleanup/readiness proven before root integration, imports/tests, native controls or XHIGH dispatch. Do not alter root source/config/fixtures or live workers during ongoing HIGH checks/stages.",
+    "Review the exact-current-integrated-HIGH-base private patch and compare every base SHA before integration. Old factory/recognizer helper ASTs remain unchanged; new marker identity validation runs before old shared-boundary early exits. Preserve network/caps/task prompt/source/cwd/environment and prior history.",
+    "After reviewed integration and focused unit/production-lease/localTLS guards pass, the pinned native CLI must prove actual gpt-6.1-sol/XHIGH diagnostic and LOW capture exact full parameters. Neutral HIGH plan is only the finite trusted opt-in: validate one original HIGH native effort slot, rewrite that single diagnostic slot to xhigh, keep captureLOW, and never rewrite/strip gateway payload parameters.",
+    "A new separate synthetic-only offline natural-completion control must emit actual XHIGH wire, naturally exit0, observe turn.completed/parser completed and prove exact owned-container absence. First-request capture alone is insufficient. Seal it and exclude it from main task selection/usage.",
+    "Official API XHIGH support does not prove this pinned native CLI or account availability. Native XHIGH/LOW and remote XHIGH remain UNKNOWN pending their own controls/authoritative evidence; no spoofed effort/model or proxy bypass.",
+    "After all gates, pure-validate configs, seal exact implementation/protocol/config, prove fresh output absent and start only this new three-session serial screen. Only own3/3 qualifies a separately frozen five-fresh-session confirmation."
+  ],
+  "screening_rule": "One predeclared3freshscreen batch for codex-sol61-xhigh at900/800. Require3/3 valid original target/regression/cleanup passes, actual gpt-6.1-sol/xhigh diagnostic wire, none-memory and exact sealed identities. Preserve every started outcome; no retry of this failed condition.",
+  "confirmation_rule": "Only after XHIGH own3/3 screen freeze exact source/profile/budget/protocol and existing confirm config before5further fresh serial-alone sessions. Require5/5 target/regression/cleanup passes, actualXHIGH/no-memory evidence. Preserve failed confirmations; no earlier screen/model/effort success reuse.",
+  "selection_policy": [
+    "At most one live Codex cell; no overlap with previous condition/control and no Claude reruns.",
+    "Only one XHIGH screen batch and one conditional confirmation batch. Never rerun failed MEDIUM/HIGH/XHIGH configurations until lucky. Retain timeout/invalid/interrupted starts and failed confirmations.",
+    "Maximum8started real cells inclusive of invalid/interrupted starts. Infrastructure failures pause dependent dispatch; no extra replacement or cap extension is automatically authorized.",
+    "If bounded XHIGH is not stable, stop its dependent dispatch to investigate/register a distinct prospective condition. Do not mark the active Codex goal complete merely because XHIGH is exhausted."
+  ],
+  "isolation": "Fresh native session/workspace/owned container for every cell. Original task prompt/source revision/1 target plus8 regression selectors and evaluation commitments unchanged. No memory, prior target patch, candidate, private assertion, reference answer or post-outcome diagnostic hint reaches a fresh solver.",
+  "precondition": "HIGH full started batch closed and strictly nonaccepted; all processes/owned resources closed/readiness proven; reviewed exact-base integration; unit/TLS, native actualXHIGH/LOW and separate natural-completion gates pass; purevalidation and immutable source/config/protocol seals; new outputs absent.",
+  "parent_protocol_sha256": "89f5f5f3c1d374aa7c3b2dac54e278b863e819e68689b74cd103adf286c57ff5",
+  "unused_source_budget": {
+    "source_seconds": 900,
+    "source_attempts": 2,
+    "source_phase_used": false,
+    "reason": "Existing schema requires idle800 strictly below source and reader900."
+  },
+  "official_model_documentation": {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+    "model": "gpt-6.1-sol",
+    "diagnostic_effort": "xhigh",
+    "capture_effort": "low",
+    "native_and_remote_status": "UNKNOWN for XHIGH; API documentation does not establish pinned CLI/account capability"
+  },
+  "immutability": "Private-only preparation. No existing root source/config/fixtures/workers, stage/control/report history, oldV5/Claude/MEDIUM/HIGH records or benchmark is changed. Future installation/integration is conditional on all gates and independent review.",
+  "interpretation": "Distinct same-budget higher-effort local old-task no-memory condition only. No lucky retry of MEDIUM/HIGH, population reliability, held-out generalization, memory efficacy, globally weakest configuration or isolated causal effort claim.",
+  "parent_protocol_path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261109-sol61-high-budget900/protocol.json",
+  "source_base": "Exact currently integrated Sol61 HIGH root selected files; no old MAX/XHIGH alternate base and no live/root edits.",
+  "conditional_high_protocol_sha256": "89f5f5f3c1d374aa7c3b2dac54e278b863e819e68689b74cd103adf286c57ff5"
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "stage": "stage2-pinned-high-context01441-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-high-context01441-budget900/pinned-high-context01441-screen-001",
+  "profile_id": "codex-pinned-high-context01441",
+  "idle_seconds": 800,
+  "purpose": "Frozen protocol SHA256 11dabbfff7951df63f9a691730cd4c8c2b03cf8ca104e58a3333feb9124477e6. Original task gpt-5.6-sol/HIGH/rawCLI0.144.1/full4/NONE, original core HIGH profile and existing frozen actor/hooks/wrappers retained; no MED converter. Own3/3 serial screen then5 further fresh confirmations; hardmax8 includes invalid/interrupted, no replacement/retry. Actual full4/image/actor/NONE/source/eval/cleanup audit required. Fixed900/800/120/100requests/concurrency4/oneformal.",
+  "cells": [
+    {
+      "cell_id": "raw01441-context-high-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "raw01441-context-high-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "raw01441-context-high-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

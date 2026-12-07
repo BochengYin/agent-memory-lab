@@ -1,0 +1,34 @@
+{
+  "capture_format": "transferable-lesson-v2",
+  "capture_strategy": "transferable-derived-laws-bounded-v4",
+  "cells": [
+    {
+      "arm": "source",
+      "cell_id": "source-exp-19487",
+      "family": "writeback-v4-source-development",
+      "repetition": 1,
+      "role": "source",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "exp-19487"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v4-bounded-derived-laws-source-pool-20261114-001.json",
+    "sha256": "919919ad8ef7dbd14c7842f55649f05b62ac88c4d48d9879edfd77cb8d023612"
+  },
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-memory-v2",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/source-001",
+  "profile_id": "codex-sol61-medium-memory-v2",
+  "purpose": "DEVELOPMENT SOURCE ONLY. One MED900 solve/eval120 and existing separate read-only LOW90 capture; bounded derived-law protocol asks writer to programmatically validate every UTF8 field/list/JSON size before final output inside that same phase. No host trim, outer retry, added time or target/private content. Actual self-check execution is unobserved; strict card admission and transfer still required.",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 1,
+  "source_seconds": 900,
+  "stage": "stage1-v4-source-exp19487-001"
+}

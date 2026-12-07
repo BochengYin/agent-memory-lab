@@ -1,0 +1,82 @@
+{
+  "pair_map": {
+    "seq-14500": "seq-13977",
+    "seq-15082": "seq-14995"
+  },
+  "schema_version": 1,
+  "source": "SWE-ContextBench 5bec275a2095768a53ac804ae4fdf90b1723b8af (MIT)",
+  "source_chain_sha256": "614e5765d183d4a5f0be384d25faa9f4732049c9877229ff09902ee4cad455bd",
+  "source_world": "swe-context-astropy-online10-v1",
+  "steps": [
+    {
+      "coding_task_id": "seq-13453",
+      "instance_id": "astropy__astropy-13453",
+      "role": "experience",
+      "upstream_revision": "19cc80471739bcb67b7e8099246b391c355023ee",
+      "version": "5.0"
+    },
+    {
+      "coding_task_id": "seq-13977",
+      "instance_id": "astropy__astropy-13977",
+      "role": "experience",
+      "upstream_revision": "5250b2442501e6c671c6b380536f1edb352602d1",
+      "version": "5.1"
+    },
+    {
+      "coding_task_id": "seq-14182",
+      "instance_id": "astropy__astropy-14182",
+      "role": "experience",
+      "upstream_revision": "a5917978be39d13cd90b517e1de4e7a539ffaa48",
+      "version": "5.1"
+    },
+    {
+      "coding_task_id": "seq-14365",
+      "instance_id": "astropy__astropy-14365",
+      "role": "experience",
+      "upstream_revision": "7269fa3e33e8d02485a647da91a5a2a60a06af61",
+      "version": "5.1"
+    },
+    {
+      "coding_task_id": "seq-14369",
+      "instance_id": "astropy__astropy-14369",
+      "role": "experience",
+      "upstream_revision": "fa4e8d1cd279acf9b24560813c8652494ccd5922",
+      "version": "5.1"
+    },
+    {
+      "coding_task_id": "seq-14500",
+      "instance_id": "astropy__astropy-14500",
+      "role": "related",
+      "upstream_revision": "2869ba2e7d5194a844dac1ce0f853705071bead4",
+      "version": ""
+    },
+    {
+      "coding_task_id": "seq-14508",
+      "instance_id": "astropy__astropy-14508",
+      "role": "experience",
+      "upstream_revision": "a3f4ae6cd24d5ecdf49f213d77b3513dd509a06c",
+      "version": "5.1"
+    },
+    {
+      "coding_task_id": "seq-14598",
+      "instance_id": "astropy__astropy-14598",
+      "role": "experience",
+      "upstream_revision": "80c3854a5f4f4a6ab86c03d9db7854767fcd83c1",
+      "version": "5.2"
+    },
+    {
+      "coding_task_id": "seq-14995",
+      "instance_id": "astropy__astropy-14995",
+      "role": "experience",
+      "upstream_revision": "b16c7d12ccbc7b2d20364b89fb44285bcbfede54",
+      "version": "5.2"
+    },
+    {
+      "coding_task_id": "seq-15082",
+      "instance_id": "astropy__astropy-15082",
+      "role": "related",
+      "upstream_revision": "c5e2521db013d9641999be9c79d1d807741bc39a",
+      "version": "5.3.2"
+    }
+  ]
+}

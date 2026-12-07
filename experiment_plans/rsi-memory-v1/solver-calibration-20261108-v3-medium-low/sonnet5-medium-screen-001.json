@@ -1,0 +1,45 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-solver-calibration-ml-sonnet5-medium-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/sonnet5-medium-screen-001",
+  "profile_id": "claude-sonnet5-medium",
+  "idle_seconds": 400,
+  "purpose": "Prospective lower-effort capability calibration after high configurations failed or timed out; fixed exact previous benchmark1F2P+8P2P, no memory or prior target hints. 3 predeclared fresh screen sessions. ProtocolSHA256 23fc88caae38a66e2086e8fd006a399f3e168022da2153f509121439019f2081. Same450s solver,400s idle,120s evaluation,100requests,one formal submission. Real wire effort must be observed; provider-neutral plan tiers are not actualeffort. Local old-task repeatability only.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-medium-ml-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-medium-ml-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-sonnet5-medium-ml-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

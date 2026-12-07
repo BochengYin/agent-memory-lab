@@ -1,0 +1,21 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sphinx-typing-source-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sphinx-typing-low-001",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Development calibration of a real Sphinx source. Form memory only after authoritative target and unchanged regression pass; source cannot see the later alias task.",
+  "cells": [
+    {
+      "cell_id": "source-sphinx-exp-8627-low-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "exp-8627",
+      "family": "sphinx-type-annotations",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

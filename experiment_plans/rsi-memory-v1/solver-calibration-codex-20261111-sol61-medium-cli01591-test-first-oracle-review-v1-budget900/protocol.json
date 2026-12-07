@@ -1,0 +1,312 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "model": "gpt-6.1-sol",
+  "effort": "medium",
+  "neutral_plan_diagnostic_effort": "medium",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "expected_native_client_binding": {
+    "client_id": "codex01591-none-v1",
+    "profile_id": "codex-sol61-medium-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "campaign": "solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-review-v1-budget900",
+  "objective": "Independent finite E three-fresh-native observed workflow: exact Dauthor2834 and implementation2200 followed by a fresh generic reviewer1522. All three inputs are precommitted from the same originalP+F+F+G, same weak SolMED4/CLI01591/image77/NONE/oneouterA+grant/absolute900/100-inclusive/4, then exactly one final formal evaluation. SDK1/0/0 and source-owned baseline/author/final endpoints are observed mechanics only. No model text is explicitly forwarded by the controller; HOME log isolation and oracle/review semantics remain unproven. No stronger model, new grant, extra budget, interim formal evaluation, fourth child or replacement.",
+  "status": "FROZEN_READY",
+  "ready": true,
+  "template_status": "FROZEN_E_THREE_NATIVE_QUALIFIED_NORMAL_PATH_PENDING_ROOT_FINAL_MAIN_REVIEW",
+  "agent_workflow": {
+    "workflow_id": "codex-test-first-oracle-review-observed-v1",
+    "sha256": "87ad25ce376018f1696881cacacca9d88cc084522a3d7376a3a185ded9f6fde3"
+  },
+  "agent_variant_id": "codex-sol61-medium-cli01591+codex-test-first-oracle-review-observed-v1",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "workflow_budget_contract": {
+    "total_diagnostic_seconds": 900,
+    "idle_seconds": 800,
+    "evaluation_seconds": 120,
+    "total_requests": 100,
+    "max_concurrent_requests": 4,
+    "formal_submissions": 1,
+    "outer_attempts": 1,
+    "native_child_processes_for_a_completed_cell": 3,
+    "native_children_per_outer_attempt_maximum": 3,
+    "stage_roles": [
+      "test_author",
+      "implementation",
+      "independent_review"
+    ],
+    "phase_allocation": "Sequential remaining one absolute lease deadline/request ledger; no reserved reviewer capacity or per-child reset.",
+    "allocation_status": "E_PUBLIC_THREE_NATIVE_NORMAL_PATH_SAME_LEASE_OBSERVED; EACH_MAIN_REQUIRES_ACTUAL_HARD3_SHARED_PHASE_PROOF",
+    "any_child_no_formal_evaluation_feedback": true,
+    "controller_no_explicit_model_transcript_forwarding": true,
+    "native_HOME_session_log_isolation": "UNKNOWN_NOT_CLAIMED",
+    "final_evaluation_only_after_all_three_children_complete": true,
+    "automatic_retry_or_fourth_child": false,
+    "model_requests_inclusive_max": 100,
+    "output_capture_limit_scope": "Existing per-native cap unchanged; three processes have larger possible aggregatecapture ceiling than two, no all-resource aggregate-budget equality."
+  },
+  "source_freeze": {
+    "status": "FROZEN",
+    "source_pin_count": 100,
+    "source_pins_canonical_sha256": "dc52bd355d65a5b3294731444f11a79983690697be6648080a94988165be83f7",
+    "source_pins": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-009/source-pins-001.json",
+      "sha256": "61b4ba89e2ca64258121fb0bda9a21d066489827b6624446215fa4fe93db9bce"
+    },
+    "validation": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-009/focused-validation-001.json",
+      "sha256": "d6effcec844e91d4e51abc6526feebf4b5ce4559bf40d103bf8329ea8ac9de27",
+      "tests_passed": 951,
+      "tests_skipped": 0
+    },
+    "root_integration_acceptance": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-009/root-integration-acceptance-001.json",
+      "sha256": "4658b4121639a17f9b032da53c8b59d3a824d20f3d7d7d1c0d359e51f09e5902"
+    },
+    "independent_revision_review": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-009/independent-sealed-readback-002.json",
+      "sha256": "175d314ba3741d37db0933a4beeb2697eb8249331b05dbdc4b0683c3ba431319"
+    }
+  },
+  "agent_workflow_descriptor": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-009/agent-workflow-descriptor-001.json",
+    "sha256": "40cdbcb7817832eed8165e36c72ffc6af6f6e52319aee5cdca6826e66e89e7b8",
+    "status": "E_THREE_NATIVE_QUALIFIED_OBSERVED_MECHANICS_NORMAL_PATH; ORACLE_REVIEW_SEMANTICS_NOT_ATTESTED"
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-009/root-integration-acceptance-001.json",
+    "sha256": "4658b4121639a17f9b032da53c8b59d3a824d20f3d7d7d1c0d359e51f09e5902",
+    "status": "ROOT_SOURCE100_951_PASS_AND_CLOSED_E_PUBLIC_THREE_NATIVE_NORMAL_PATH_QUALIFIED"
+  },
+  "qualification_scope": {
+    "historical_reuse": "Unchanged client/image/ABI/TLS/grant/stream components only as history. D923/source96/two-native control and old B/C/D conditions are not fresh E qualification or pooled rates.",
+    "new_qualification_completed": true,
+    "public_synthetic_control": {
+      "campaign": "workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001",
+      "config": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/control.config.json",
+      "config_sha256": "cddb1d832fe6a69f99ea7aa9b4fe7b343fd9b88e8a742876e8184bc36ca068e1",
+      "manifest": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-manifest-001.json",
+        "sha256": "52e6ad254a759939c72737c324c4b88709be9deb4f1f53ddc2a6b397483fa81e"
+      },
+      "status": "CLOSED_PASS_THREE_NATIVE_OBSERVED_MECHANICS_ONLY",
+      "scenario_id": "memory-probe-synthetic-v2",
+      "task_id": "numeric-unrelated",
+      "max_started_outer_cells_including_invalid": 1,
+      "automatic_retries_or_replacements": 0,
+      "main_benchmark_starts": 0,
+      "native_processes_for_success": 3,
+      "SDK_checker_exits": [
+        1,
+        0,
+        0
+      ],
+      "summary": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-result-001.json",
+        "sha256": "9a137a431999f5842a0d7a657088833bf679d02b3ac860b7840d18ca96f7d6f8"
+      },
+      "root_audit": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-root-audit-001.json",
+        "sha256": "979a8b74265213282a3056bf3f68661312920b04dc3b436609b6a98cc79e9540"
+      },
+      "independent_audit": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/independent-audit-001.json",
+        "sha256": "b823e73a0e55c8b9baf89d3f7f0eac6bc82c9aa29360a56b2241b6b9a0f3e035"
+      },
+      "closure": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-closure-001.json",
+        "sha256": "a731e8b047ad7a08062e8cac1d3893f50630743c4ecce528ee5aba7d01720827"
+      },
+      "owned_absence": {
+        "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/control-resource-absence-001.json",
+        "sha256": "4eddff32f89f1583b45e3e0e5ad0ed1df611f6e12e67dbe20e9cb71f394463c2"
+      },
+      "interpretation": "Exactly one unrelated public E three-native control closed PASS with independent42/42 and rootclosure, main0. Actualnative3993/3359/2681@1159, strict3native roots/SDK1,0,0/hostfinalafter3/sharedgrant/oneeval/cleanup were observed. No oracle/review semantic, input-count, runtimeimmutability, original-task quality or HOME-isolation attestation.",
+      "outer_control_starts": 1,
+      "automatic_retries": 0,
+      "actual_native_input_bytes": [
+        3993,
+        3359,
+        2681
+      ],
+      "actual_shared_baseline_bytes": 1159
+    }
+  },
+  "screening_rule": "Exactly one serial batch of three fresh E original-main outer cells; require3/3 valid target+regressions, E-only hard3 typedclose/native/SDK1,0,0/hostfinalafter3/input/wire/oneeval/snapshot/NONE/cleanup proof before any confirmation. Two-native C/D/B proof cannot qualify E.",
+  "confirmation_rule": "Only after own E3/3 canonical safe screen report with exact E IDs/protocol/source and exact worker/observer/keeper/resources absence may root register five additional fresh E cells. Require5/5 safe, same condition, hard8 starts invalid-inclusive, serial1/noRetry/noReplacement/noFourthChild.",
+  "selection_policy": [
+    "One E3screen plus conditionally oneE5confirm batch, hard8 originalouterstarts includinginvalid/interrupted; serial1 and atmost3registerednativechildren perouter. No replacement/rescue/fourth child or repeated samecondition until lucky.",
+    "Any nonqualifying screen blocks confirmation. Keep all scheduled outcomes; infrastructure-invalid starts pause dependent dispatch without replacement.",
+    "Each formal candidate is evaluable only after all3strictstages plus Ehard3 normal typedphaseproof; no hidden evaluator feedback betweenroles, no secondformal or per-stage budget resets.",
+    "Freshoutercell/run/attempt/workspace and freshnativechildIDs/threads; no cross-run memory, previouscandidate, referenceanswer or failure-specific hint.",
+    "Keep B,C,D prior failures separate history and Epublicmain0 excluded; no pooling, history promotion or actor reruns disguised as metadata correction."
+  ],
+  "historical_framed_baseline_anchor": {
+    "sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+    "bytes": 954,
+    "scope": "Original-task oldframed host baseline80da/954 is a historical input commitment; every E main role must independently match. Epublic uses unrelated1159B baseline, never substitute that public baseline for originalmain."
+  },
+  "per_cell_extra_root_audit": [
+    "All3 main role baseline SHA/bytes equal oldframed80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461/954. Exact suffixes author2834/21544bf0..., implementation2200/476bc681..., review1522/e0d5c965... produce mainbytes3788/3154/2476. Actual composedSHA and publicnativeargdigests must be observed, not inferred from hash arithmetic.",
+    "Exactly3precommitted logical children and3different actualnative threadSHA, allnative0/typedCOMPLETE/rootthread1-turncomplete1-failed0-error0. SDK fixedcommand red1/green0/green0, each reportedcheckerSHA joins savedauthorendpoint; implSHAwrong must prevent reviewer, reviewSHA joins before finalhost.",
+    "Hostexactlybaselinebefore1/afterauthorbetween1and2/finalafter3. No hostfinal atimplementationreturn and no fourthhoststage; finalsamechecker SHA/bytes/mode, alltimes within same900 and allthree transcriptsseq1,2,3 nonoverlap.",
+    "Runtime E-onlyhard3 projection must beobserved before officialeval; apparentlyCOMPLETED+typed2/invalid3close yields workflow_shared_phase_unproven/zeroeval. Shared A/grant/absolute900/100-inclusive/4 with actualMED4/image77/CLI01591/NONE, authoritativezeroactive/drained/sealed/revoked close and wirehash+count joins.",
+    "One unique nonreused final eval and samefrozencandidate snapshot afterall3 only; alloriginalfive staticcommitments and1F8P preserved. evaluation_request_context_sha256 onlyjoins samecurrentattempt/provenance, never historical/publiccontext equality.",
+    "Controller doesnot explicitly forward modeltranscripts; freshthread isnotHOME/session-log isolation or statistical independence. SDK+endpoint proof isnot runtimechecker immutability/originalbaseline execution/cwd-env/semantic oracle or reviewquality. Outputquota perprocess3potentialcapture differsfrom2.",
+    "Across the three screen cells, require all9 logical childIDs and all9 actualnative thread digests fresh/distinct, in addition to eachcell exact3. These are future actual checks, not preclaimed successful observations."
+  ],
+  "limitations": [
+    "Private metadata preparation only; no actual task/tests/reference/candidate/checker/model-body access or native/provider/actor call.",
+    "E third reviewer is a separate fresh native process, but no guaranteed independence, oracle correctness, coverage, casecount or successful review reasoning is attested.",
+    "Old B/C/D exact2 descriptor/report histories stay separate; their arity is not weakened. Prior source94/913 and source96/923 are not current E validation or qualification.",
+    "All3 share900/100inclusive4/oneformal; earlierstages may exhaustcap before review. Laststage finishingexact100 allowed;101 invalid. No reserved reviewer slice or new all-resource budget claim."
+  ],
+  "precondition": "Actual951 offline checks and exact source100 root/independent review passed. One max1 excluded public E three-native control closed PASS with productionformatter3, actual SDK1,0,0/hostfinalafter3/sharedphase/oneeval/cleanup and independent42/42; rootclosure GO is original screen only. Root must independently review/copy finalexactbytes, validate allsource/config/originalbenchmark commitments and explicitly invoke screen. Confirmation stays blocked until own E3/3 canonical safe screen report and exactworker/observer/keeper/resources absence. No automaticlaunch/retry/replacement.",
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-manifest-001.json",
+      "sha256": "52e6ad254a759939c72737c324c4b88709be9deb4f1f53ddc2a6b397483fa81e"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-result-001.json",
+      "sha256": "9a137a431999f5842a0d7a657088833bf679d02b3ac860b7840d18ca96f7d6f8"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-root-audit-001.json",
+      "sha256": "979a8b74265213282a3056bf3f68661312920b04dc3b436609b6a98cc79e9540"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/independent-audit-001.json",
+      "sha256": "b823e73a0e55c8b9baf89d3f7f0eac6bc82c9aa29360a56b2241b6b9a0f3e035"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/qualification-closure-001.json",
+      "sha256": "a731e8b047ad7a08062e8cac1d3893f50630743c4ecce528ee5aba7d01720827"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-oracle-review-qualification-20261111-001/control-resource-absence-001.json",
+      "sha256": "4eddff32f89f1583b45e3e0e5ad0ed1df611f6e12e67dbe20e9cb71f394463c2"
+    }
+  ],
+  "historical_C_condition": {
+    "scope": "Closed C0/3target and3/3regressions/cleanup are a separate prior condition, not an E result or E qualification; no failure-cause claim.",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/protocol.json",
+      "sha256": "4d645f5c2e32d3389f0dc275cd980d04a332e968cca9a1dc23fc2d7ac83d3bc5"
+    },
+    "source_pin_count": 94,
+    "source_pins_canonical_sha256": "9eddf0c7dd80afdd57cf4fdc32eb94548653f2cf3d28c03ac8437781365be5b3",
+    "root_closed_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/root-closed-screen-audit-001.json",
+      "sha256": "808948d9d6522310b43b39d200052f517ed69790816370a3db998cf86cb17288"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/reports/final-001/report.json",
+      "sha256": "c8192dc11beed2b4dfa1a72e9b1024c5f09a846f11ff42363e0a26349f5c74aa"
+    },
+    "owned_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-test-first-observed-v1-budget900/screen-resource-absence-001.json",
+      "sha256": "08791c79618523d1b608d0eb5b76df2de2a72180c1f130d15d2ac8ebcde0daa5"
+    }
+  },
+  "historical_B_condition": {
+    "scope": "Closed B0/3target and3/3regressions/cleanup remain separate history, not E qualification or pooled control evidence.",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/protocol.json",
+      "sha256": "26f9f22e8d099a14ea4de126a2bc302ffba28db269d2da9d20c70706911ad00e"
+    },
+    "root_closed_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/root-closed-screen-audit-001.json",
+      "sha256": "5e66a32e875e7aa2bdeeadff001afdff129ea1632d5e6313b9a2592d63a643bf"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/reports/final-001/report.json",
+      "sha256": "940891db0b4223c873f71922512023283369d9469720860bc11b091220d1d463"
+    }
+  },
+  "historical_C_public_readback_correction": {
+    "failed_result001": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-observed-qualification-20261110-001/qualification-result-001.json",
+      "sha256": "40792d3586580eeb1190781f19d7f3653c47671e16ecb45c415119a2ca4475bc"
+    },
+    "failed_root_audit001": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-codex-test-first-observed-qualification-20261110-001/qualification-root-audit-001.json",
+      "sha256": "9cf2a73fc0c447abe3ee2650bab5ec9d3b21d760d531fad1483dab328997059c"
+    },
+    "correction": "Failed historical-context equality in root readback001 is retained;002 uses the five static commitments plus same-current-run context join. No actor/source/config/budget change and no native/control rerun."
+  },
+  "historical_D_condition": {
+    "scope": "Root-reported closedD0/3target,3/3regressions/cleanup,infra0,confirm0; separate history, no Equalification or cause claim.",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-v1-budget900/protocol.json",
+      "sha256": "505afbd78963bd5269b205890b6e4242ae66bc2e59b7ddac8a93a8a67327ae5d"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-v1-budget900/reports/final-001/report.json",
+      "sha256": "ecc6549f5ed3f9b9eefa426ed2894d6e1915ff19c91d09ef1b9792b1ebb94573"
+    },
+    "root_closed_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-v1-budget900/root-closed-screen-audit-001.json",
+      "sha256": "b52505fec7186a6b9387ae2cfc499eb255e38456ef232f323eba3f9a07042d08"
+    },
+    "owned_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-v1-budget900/screen-resource-absence-001.json",
+      "sha256": "f3b9aa2396f4ef872a09cffda3382bfb7b885c402fa0979f94b0baba56953d35"
+    },
+    "source_pin_count": 96,
+    "source_pins_canonical_sha256": "87cd7631e1fc3b068027628a9e967fd52ded3bc90d72494d083c38a1ed7fc78a"
+  },
+  "frozen_at_utc": "2026-11-10T14:10:41.417170+00:00"
+}

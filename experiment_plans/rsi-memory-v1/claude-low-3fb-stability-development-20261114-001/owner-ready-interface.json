@@ -1,0 +1,50 @@
+{
+  "cohort_id": "claude-low-3fb-stability-development-20261114-001",
+  "owner_ready_schema": "rsi-memory-v1.claude-lesson-audit-owner-ready/v1",
+  "phase_counts": {
+    "confirm": 5,
+    "qualification": 3,
+    "screen": 6
+  },
+  "result_schema": "rsi-memory-v1.claude-lesson-stage-independent-audit/v1",
+  "roles": {
+    "confirm": [
+      "protocol",
+      "source_pins",
+      "code_freeze",
+      "config",
+      "preflight",
+      "launch",
+      "absence",
+      "report",
+      "qualification_gate",
+      "qualification_audit",
+      "screen_gate",
+      "screen_audit"
+    ],
+    "qualification": [
+      "protocol",
+      "source_pins",
+      "code_freeze",
+      "config",
+      "preflight",
+      "launch",
+      "absence",
+      "report"
+    ],
+    "screen": [
+      "protocol",
+      "source_pins",
+      "code_freeze",
+      "config",
+      "preflight",
+      "launch",
+      "absence",
+      "report",
+      "qualification_gate",
+      "qualification_audit"
+    ]
+  },
+  "schema": "rsi-memory-v1.claude-lesson-audit-owner-interface/v1",
+  "stable_reader_qualification_requires": "Ownfreshpositive3+5 alltarget/regression/cleanup+actualnative/paired/Messages/LOW3proof; relativegainnotrequired; neverpoolhistory"
+}

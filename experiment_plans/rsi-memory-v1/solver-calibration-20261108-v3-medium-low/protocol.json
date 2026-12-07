@@ -1,0 +1,50 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-20261108-v3-medium-low",
+  "authorization": "2026-11-08 user goal authorizes agent/effort and runtime-budget capability calibration on unchanged prior failed tests.",
+  "objective": "Find a repeatably safe-completing no-memory solver configuration on the exact previous failed rel-19484 task.",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 450,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 400,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "screening_rule": "Every scheduled valid screen repetition must safely complete (3/3). All ordinary failures retained; no lucky-pass early stop.",
+  "confirmation_rule": "Freeze selected profile before five further fresh sessions; require 5/5 valid target and regression passes with verified cleanup and wire model/effort. Report this as local task-specific repeatability, not a population reliability guarantee.",
+  "selection_policy": [
+    "Run codex-astra-medium and claude-sonnet5-medium three preregistered fresh screens each; global max2 and max1 per provider, isolated resources.",
+    "After all dispatched screens close, if a medium profile is3/3, freeze it and confirm five fresh sessions alone. If both qualify, prefer codex-astra-medium as the existing selected model family, retaining both full results; this is not a global cost ranking.",
+    "If no medium is3/3, screen codex-astra-low and claude-sonnet5-low, three fresh sessions each under the same exact budget; lower effort is not assumed monotonic. Prefer Astra if both qualify.",
+    "A confirmation failure remains a failure; never retry the same configuration until a lucky5/5. An independently screened alternate may receive one five-session confirmation; record all confirmations.",
+    "At most22live cells in this follow-up. Do not launch unneeded screens once a stable candidate is confirmed; no model or evaluator hints are supplied."
+  ],
+  "initial_max_live_cells": 22,
+  "isolation": "One fresh session/workspace/container per cell. No prior target patches, hidden tests, evaluator answers, memory, or diagnostic hints supplied to solver.",
+  "infrastructure_rule": "Infrastructure-invalid evidence is not a model failure; stop dependent dispatch until diagnosed. Replacement uses new identity and retained original record.",
+  "immutability": "Old requests, results and benchmark assets are preserved. Any budget or harness change is explicitly separately labeled.",
+  "interpretation": "Same old task and exact tests, fixed450s absolute/400s idle/120s evaluator/100requests/one submission. Screening can overlap across independent providers; final confirmation is serial. No memory, formal score, held-out/general reliability or global weakest claim.",
+  "precondition": "Dispatch only once the active v2 high screen is terminal. v2 first valid run hit absolute450 despite idle400 and no sampledOOM; compare lower efforts before assuming more reasoning helps.",
+  "parent_protocol_sha256": "7bd6aff867b4548dda61851f667f1c425cf4cb4353b8e89f0ca10aec162b833c"
+}

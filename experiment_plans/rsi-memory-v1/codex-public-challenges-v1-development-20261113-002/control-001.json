@@ -1,0 +1,54 @@
+{
+  "agent_policy": {
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+  },
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-control-r1",
+      "family": "public-challenge-original-development",
+      "repetition": 1,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-control-r2",
+      "family": "public-challenge-original-development",
+      "repetition": 2,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "public-challenges2-control-r3",
+      "family": "public-challenge-original-development",
+      "repetition": 3,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    }
+  ],
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "none_prompt_rendering": {
+    "rendering_id": "clean-none-context-v1",
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+  },
+  "output": "artifacts/rsi-memory-v1/codex-public-challenges-v1-development-20261113-002/control-001",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "purpose": "New002 changed implementation: correct runpy script context + directassert author; prior001 closedmechanism0 preserved. Prospective new public-checker challenge workflow; one900s grant per attempt including host checks; source fields unused; no hidden feedback, retry, pooled samples, source/capture/heldout. control",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 900,
+  "stage": "stage2-public-challenges-control-002"
+}

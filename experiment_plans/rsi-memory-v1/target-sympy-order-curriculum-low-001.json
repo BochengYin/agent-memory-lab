@@ -1,0 +1,78 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sympy-order-curriculum-target-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sympy-order-curriculum-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-curriculum-v2-001.json",
+    "sha256": "648933ead3f8b1df05ced7a3abe0c2b463dd62d681b5cc5f6fe8bc81d5b64d20"
+  },
+  "purpose": "One prespecified development block on the unchanged original order target: none, new-source complete successful diff, original-source native card, new-source native card. Order follows frozen preregistration001. All readers use fresh sessions, one attempt, the same actual model/effort requirement, fixed original task/evaluator and phase budgets. The authored source is target-aware development, not held-out confirmation. New-vs-old native identifies memory-content-package differences, not pure binary-knowledge causality; new diff-vs-native identifies representation-package differences. Compare safe target completion with regression protection; failed speedups and source completion are not gains. Source/capture formation cost is reported separately and must be included in end-to-end claims. No reader writes back memory. Existing scores and hidden tests are not changed.",
+  "cells": [
+    {
+      "cell_id": "sympy-order-curriculum-low-none-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21309",
+      "family": "sympy-order-authored-source-diagnostic",
+      "role": "target",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-order-curriculum-low-new-diff-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21309",
+      "family": "sympy-order-authored-source-diagnostic",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-binary-curriculum-astra-medium-001",
+        "relative_path": "stage1-sympy-binary-curriculum-source-astra-medium-001/memories/source-sympy-binary-curriculum-astra-medium-r1.json",
+        "sha256": "8c42079acf5e61da33cc7eb164079a947689514e3f7df8b421df5d3fd41a36a0",
+        "render": {
+          "variant_id": "successful-diff-v1",
+          "production_allowlist": [
+            "sympy/assumptions/relation/binrel.py",
+            "sympy/core/relational.py"
+          ],
+          "max_bytes": 6000,
+          "max_tokens": 1024,
+          "source_evidence_sha256": "6b81f71d4fa7d7882b64c6555d2f3c3db825759ba835426116e561e470024c1c"
+        }
+      }
+    },
+    {
+      "cell_id": "sympy-order-curriculum-low-old-native-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21309",
+      "family": "sympy-order-authored-source-diagnostic",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-equality-astra-medium-001",
+        "relative_path": "stage1-sympy-equality-source-astra-medium-001/memories/source-sympy-rel-21203-astra-medium-r1.json",
+        "sha256": "dadad8049371bf511e89b7802be83aefb87c5d71b5d28ea50ffd5801c2e852f9"
+      }
+    },
+    {
+      "cell_id": "sympy-order-curriculum-low-new-native-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21309",
+      "family": "sympy-order-authored-source-diagnostic",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-binary-curriculum-astra-medium-001",
+        "relative_path": "stage1-sympy-binary-curriculum-source-astra-medium-001/memories/source-sympy-binary-curriculum-astra-medium-r1.json",
+        "sha256": "8c42079acf5e61da33cc7eb164079a947689514e3f7df8b421df5d3fd41a36a0"
+      }
+    }
+  ]
+}

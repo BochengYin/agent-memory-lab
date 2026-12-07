@@ -1,0 +1,45 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-codex-sol61-high-budget900-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261109-sol61-high-budget900/sol61-high-screen-001",
+  "profile_id": "codex-sol61-high",
+  "idle_seconds": 800,
+  "purpose": "PRIVATE ONLY conditional same-budget HIGH effort condition, not a MEDIUM retry. Wait for entire Sol61 MEDIUM batch terminal and strict nonacceptance, all live cleanup/PID absence, reviewed exact-current-base integration and offline guards/TLS plus pinned actual HIGH diagnostic/LOW capture native wire and separate natural completion. gpt-6.1-sol account/native HIGH UNKNOWN until verified. 3 fresh screen sessions; same900solver/800idle/source900unused/eval120/100requests/one submission; unchanged original rel-19484 prompt and fixed1F2P+8P2P, none memory. ProtocolSHA256 89f5f5f3c1d374aa7c3b2dac54e278b863e819e68689b74cd103adf286c57ff5. Own3/3screen then conditional5fresh confirmation; max8started, retain all failed starts/confirmations, no lucky repeats. Preserve all oldV5/Claude/Astra/MEDIUM evidence. No target patch/answer/diagnostic hint supplied.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-sol61-high900-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-high900-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-high900-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

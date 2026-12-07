@@ -1,0 +1,36 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sympy-order-target-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sympy-order-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "First paired development transfer test from independently validated equality assumptions experience to ordered relations. Source was produced by Astra medium with a recorded failing then passing submission, capturelow; reader stays fixed pinned-low in both arms. Only actual source capture is admitted; target audit never enters source memory. Full target and original regression required. Order none then matched for repetition1; future repetitions must reverse/counterbalance.",
+  "cells": [
+    {
+      "cell_id": "target-sympy-rel-21309-none-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21309",
+      "family": "sympy-assumptions-order",
+      "role": "target",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "target-sympy-rel-21309-matched-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-21309",
+      "family": "sympy-assumptions-order",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-equality-astra-medium-001",
+        "relative_path": "stage1-sympy-equality-source-astra-medium-001/memories/source-sympy-rel-21203-astra-medium-r1.json",
+        "sha256": "dadad8049371bf511e89b7802be83aefb87c5d71b5d28ea50ffd5801c2e852f9"
+      }
+    }
+  ]
+}

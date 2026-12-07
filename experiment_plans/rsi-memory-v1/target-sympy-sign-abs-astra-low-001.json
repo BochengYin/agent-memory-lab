@@ -1,0 +1,63 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sympy-sign-abs-target-astra-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sympy-sign-abs-astra-low-001",
+  "profile_id": "codex-astra-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "purpose": "User-requested GPT-6 Astra / low reader configuration. Reuse the earlier three-arm development comparison with the same task, source evidence, memory bodies, order and budgets; use fresh sessions and a fresh within-stage none control. A model change alone is not evidence of learning. Prerecorded development comparison after a valid no-memory capability failure and a safe real source experience. Fixed original sign/Abs target and native evaluator, fresh sessions, one LOW reader attempt per arm, order complete-success-diff then native source card then a fresh none control. Both memory arms share the same original source capture and verified history. The successful source repair already exists in target baseline, so this tests whether source zero/substitution experience helps further simplification, not missing-code replay. Native versus diff is a representation/content bundle with different lengths. Earlier capability none is not the paired control. Preserve all outcomes; one target contract and one block do not demonstrate stable transfer, accumulation or general non-regression. No target candidate, audit, private tests or evaluator answer is supplied as memory.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-astra-low-diff-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-simplify",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-sign-low-001",
+        "relative_path": "stage1-sympy-sign-source-low-001/memories/source-sympy-exp-19487-low-r1.json",
+        "sha256": "8a5e0352f8a951635e1e65c81bfc1dcde80cadc4665d6c8633edec8ef24ef30d",
+        "render": {
+          "variant_id": "successful-diff-v1",
+          "production_allowlist": [
+            "sympy/functions/elementary/complexes.py"
+          ],
+          "max_bytes": 6000,
+          "max_tokens": 1024,
+          "source_evidence_sha256": "4e2f9be179e1a0808eb7b5f11e6fdbb6b268ad046f6213c59b6099f53eab74eb"
+        }
+      }
+    },
+    {
+      "cell_id": "sympy-sign-abs-astra-low-native-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-simplify",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-sign-low-001",
+        "relative_path": "stage1-sympy-sign-source-low-001/memories/source-sympy-exp-19487-low-r1.json",
+        "sha256": "8a5e0352f8a951635e1e65c81bfc1dcde80cadc4665d6c8633edec8ef24ef30d"
+      }
+    },
+    {
+      "cell_id": "sympy-sign-abs-astra-low-none-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-simplify",
+      "role": "target",
+      "arm": "none",
+      "repetition": 1
+    }
+  ]
+}

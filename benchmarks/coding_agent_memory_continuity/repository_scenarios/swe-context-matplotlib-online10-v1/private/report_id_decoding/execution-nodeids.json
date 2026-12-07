@@ -1,0 +1,15 @@
+{
+  "regression": [
+    "lib/matplotlib/tests/test_cbook.py::test_array_patch_perimeters",
+    "lib/matplotlib/tests/test_cbook.py::Test_boxplot_stats::test_bad_dims",
+    "lib/matplotlib/tests/test_cbook.py::Test_delete_masked_points::test_bad_first_arg",
+    "lib/matplotlib/tests/test_cbook.py::Test_boxplot_stats::test_boxplot_stats_autorange_false",
+    "lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_complete[False]",
+    "lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_complete[True]",
+    "lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_disconnect[False]",
+    "lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_disconnect[True]"
+  ],
+  "target": [
+    "lib/matplotlib/tests/test_cbook.py::test_grouper_private"
+  ]
+}

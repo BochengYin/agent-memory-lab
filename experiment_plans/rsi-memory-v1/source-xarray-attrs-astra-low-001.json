@@ -1,0 +1,31 @@
+{
+  "cells": [
+    {
+      "arm": "source",
+      "cell_id": "xarray-attrs-source-astra-low-r1",
+      "family": "xarray-where-attrs",
+      "repetition": 1,
+      "role": "source",
+      "scenario_id": "swe-context-xarray-attrs-2",
+      "task_id": "exp-6461"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-xarray-attrs-development-001.json",
+    "sha256": "60242f9bcdf0ac46b3d1a1bd6edf8da25ed111bc60b448dc5ddd182803bf00e7"
+  },
+  "evaluation_seconds": 120,
+  "output": "artifacts/rsi-memory-v1/calibration/source-xarray-attrs-astra-low-001",
+  "profile_id": "codex-astra-low",
+  "purpose": "One real historical xarray development source episode under the approved transfer-diagnostic-v2 protocol. Fresh session, at most two submissions, full original native target and regression selectors, actual Astra LOW, source public-tool tracing opted in before execution. The source and capture see only their own public issue and working repository. Capture only after safe success. No target diagnosis, code, private tests, reference solution, or selection audit enters the source. If source formation/capture/admission fails, stop this round before reader comparisons. This source success is not evidence of memory transfer or accumulation.",
+  "reader_seconds": 450,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 600,
+  "source_trace": true,
+  "stage": "stage1-xarray-attrs-source-astra-low-001",
+  "task_environment": {
+    "path": "artifacts/rsi-memory-v1/environments/xarray-attrs-v2-001/qualification-002/environment-manifest.json",
+    "sha256": "9f6bdfa899da49ae7d4cd7550575d16e717916049f916dec9a4a183389a06df4"
+  }
+}

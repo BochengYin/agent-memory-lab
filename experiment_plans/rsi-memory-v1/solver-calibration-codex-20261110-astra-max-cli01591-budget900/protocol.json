@@ -1,0 +1,229 @@
+{
+  "campaign": "solver-calibration-codex-20261110-astra-max-cli01591-budget900",
+  "prepared_at_utc": "2026-11-09T17:10:05.121781+00:00",
+  "objective": "Distinct Codex CLI0.159.1 Astra/MAX original-task NONE baseline at900 seconds after fresh own native text/edit-tool/public-parser/TLS controls passed. No generic self-review policy. Prior33 valid failures and1policy invalid retained.",
+  "parent_protocol_path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-budget900/protocol.json",
+  "parent_protocol_sha256": "3232a658a115aca5663917fd013f71f4cde82099e5a2f2b8adcb93f0f64d4e37",
+  "parent_result": {
+    "report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-budget900/reports/max-final-001/report.json",
+    "sha256_reported_by_root": "0508ddfa568fad7ed46c35b8a61efb7cc0664f68218da574050e505d0a7b9d00",
+    "status": "terminal_three_valid_target_fail_regression_pass_cleanup_true_strict_no_acceptance",
+    "accepted_profile": null
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "profile_id": "codex-astra-max-cli01591",
+  "native_client": "codex01591-astra-max-none-v1",
+  "agent": "codex",
+  "model": "gpt-6-astra",
+  "effort": "max",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "supported_scope": "Calibration cell role; internal reader profile; task-start memoryNone counter with no added instruction. Hook/source/writer/capture/memory/trace unqualified and rejected before actor activation.",
+  "activation_gate": [
+    "All previous main sessions and exact owned resources must remain closed. Retain all33 vanilla valid target failures and one generic-self-review policy infrastructure-invalid start without replacement, reclassification or relabeling.",
+    "Root separately reviews the finite AstraMAX profile/client patch and exact current source bases. Any observability patch is separately reviewed and reconciled by exact source/hash receipt, never overwritten. Original task/prompt/evaluator/catalog and fixed900800120100one remain unchanged. No generic agent policy is selected.",
+    "Raw Astra text discovery is UNQUALIFIED and only establishes observed parameter/tool-schema/route shape. Same admitted image77/ARM64/CLI0.159.1 lock and unchanged OAuth bootstrap/credential/tool/network authority are required; neither native remote account availability nor task success is inferred.",
+    "Neutral HIGH and the validated original gpt5.6 model slot must be transformed only through the existing trusted finite AstraMAX process policy to actual max and gpt6astra. Preserve prompt/cwd/env/sandbox/tool authority. Derived captureLOW is static only; source/writer/capture/memory/hooks are rejected before actor activation.",
+    "After integration and old/new tests pass, qualify fresh AstraMAX exactimage/version/strictEMPTYversionstderr/natural text and harmless actual functions.exec tool roundtrip, independently audited typedcommandexit0 and exact output. Use observed schema, never guessed names. Native/runtime notices require reviewed exact evidence, never blanket ignoring.",
+    "Replay exact fresh Astra native text and both tool request bytes unchanged through the actual derived production TLS gateway. Require full four parameters, NONE zero injection and extra-request cap429. Preserve any unsuccessful controls separately; old Sol controls and raw discovery do not qualify Astra.",
+    "Freeze concrete protocol/configs/source/client/image/qualified evidence and original900/800/120/100/one/1F2P+8P2P scope. Pending hashes stay null in this PRIVATE template and block dispatch until actual evidence is reviewed.",
+    "Run one serial own3 fresh screen. Only3/3 target+regression+cleanup+NONE plus actualfull4/nativeclient/image audit unlocks5 further fresh confirmations. Require5/5; max8 starts includes invalid/interrupted. No rescue, replacement, budget extension or lucky retry.",
+    "Before confirmation and acceptance independently verify every main cell actualgpt6astra/MAX/full4 plus exact nativeclient/image provenance. Model-only or declaration-only checks are insufficient."
+  ],
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001",
+  "accounting": "Prepared templates and synthetic controls start zero main cells; controls exclude main success/provider usage. Real failures/timeouts/invalid starts retained; no replacement or repeated failed same configuration.",
+  "interpretation": "A local original-task no-memory baseline only if3/3+5/5; not RSI success, general reliability, held-out performance or globally weakest configuration.",
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "registered_at_utc": "2026-11-09T17:10:05.121781+00:00",
+  "initial_max_live_cells": 8,
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "approved_route_methods": [
+    "POST /backend-api/codex/responses"
+  ],
+  "reviewed_version_stderr_policy": {
+    "kind": "must_be_empty"
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-astra-max-cli01591-budget900/implementation-seal-001.json",
+    "sha256": "af808a8e534c3e260c81e2e20fded86128d65541676eeea4f46e1003169addcd",
+    "status": "frozen_integrated951PASS_plus_shared159PASS_own_native_edit_tool_parser_TLS_PASS"
+  },
+  "opaque_validation_scope": "Original evaluator/catalog/assets/source commitments and original baseline/reference controls remain authoritative. Exact parent layers/dependencies and client inventory qualify unchanged solver materials; native/text/tool/TLS validate the changed client separately. Original reference pair is not relabeled new-solver qualification; no evaluator/catalog swap or new reference run.",
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/build-receipt.json",
+      "sha256": "d53b1d1384c0b9da3278569e19ab12aeb6f1ce3f10496aa26e4f59b790c814f7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+      "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/image-admission-receipt-001.json",
+      "sha256": "1cd5bd58fc858d7f836ca8dfd033d09f0e0aa2b3a4b0784eaaa7ffed3a463356"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/image-inventory-audit-001/audit-manifest.json",
+      "sha256": "5be688855f130e07c5355b31a5af1145c91f2f63748efbc63177687f26ffd547"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/opaque-qualification-scope-001.json",
+      "sha256": "364ca0bd4fb24ada1b05b153683f6fa791d47ae0d20bf867b32e1c4398da3bb7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/qualified-text-001/summary.json",
+      "sha256": "437690acb8b7fb0f97f967f7c660a7b856a22a02a7e0e9ed382014840673fc42"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/qualified-text-001/qualification-manifest.json",
+      "sha256": "b617087bca055dc4f1146341af3affd01303f710dd63bc839c4392911e07812f"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "79d87bb5469651d68c99df726b86925083b53a549bac74ddfac70dec80da372f"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "cd82ea9ab04862bdee42626083929366b57d2e69b1019aae1a254cfdca97a1c2"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/qualified-tool-001-independent-audit.json",
+      "sha256": "c8182c5b8e998ba9d358a4886e8a0212d9d9193c99e025be35cdbf6c74132bc6"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/independent-native-audit-001.json",
+      "sha256": "da62176688a387f43e46ee2373d687bbaad8de20272a990d2362269d24cc0513"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/tls-text-replay-001/summary.json",
+      "sha256": "6c62af11888cb2f571a6d249aa3168388b8619267dbb7285694295ee22d4d249"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/tls-tool-replay-001/summary.json",
+      "sha256": "b74de28d056060cfde54ab913a5383ec7cf9c91cc23809b8388083c5ceb61ab0"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/integration-001/root-validation-001.json",
+      "sha256": "c41464343bb90e6c8b9d87ca10b3e2dcc749dd9f92c72de3badeaba00a918bfd"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/integration-001/shared-profile-stage-validation-001.json",
+      "sha256": "d6c27fd76d5f1fce6913b1f49458e400a33811b1e350d21110b136748c98d077"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/integration-001/independent-static-review-001.json",
+      "sha256": "ef20d030831f4ed75f8d14e4b3296be48bac68319d8ab26c2d1c7dad00e7f744"
+    }
+  ],
+  "expected_native_client_binding": {
+    "client_id": "codex01591-astra-max-none-v1",
+    "profile_id": "codex-astra-max-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_astra_before_spawn"
+  },
+  "discovery_history": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-discovery-20261110-001/discovery-text-001/qualification-manifest.json",
+      "sha256": "b8f8d63e9480cc3bd6cb22652a21ccbecd67e85855440adf5ab2e4e1075fcb82",
+      "status": "UNQUALIFIED_DISCOVERY_ONLY",
+      "qualification_passed": false
+    }
+  ],
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "qualification_history_policy": "All previous main failures/invalid starts, controls, failed setups and original source seals remain immutable. Only fresh separately pinned Astra client controls may qualify this profile; raw discovery is never promoted to main or qualified success.",
+  "neutral_plan_diagnostic_effort": "high",
+  "source_budget_note": "source_seconds=900 remains schema-required and unused for these calibration NONE diagnostic-only cells; reader900/idle800/eval120/100requests/one formal submission unchanged.",
+  "additional_preserved_history": {
+    "vanilla_codex_valid_target_failures": 33,
+    "generic_self_review_policy_infrastructure_invalid_starts": 1,
+    "policy_batch_has_no_evaluation": true,
+    "policy_campaign": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900",
+    "no_replacements": true,
+    "policy_condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900/condition-closure-001.json",
+      "sha256": "90cf9b6a48ec64cbeb8a738a0b11d65acd5dc85d73cf67e759f7df9ce2e10723"
+    },
+    "policy_resource_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900/recovery-001/resource-absence.json",
+      "sha256": "251c2bb39015185b2a6d455a37c337ab9b7e9e87e4baddc4e9498ff44a78db3e"
+    },
+    "latest_checkpoint": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-summary/checkpoint-002.json",
+      "sha256": "cdc302d1ace1ced615db8d7801a9d6c76ead4c55256a9579fbfe51041819c1ba"
+    }
+  },
+  "discovery_observed_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "discovery_observed_routes": {
+    "POST /backend-api/codex/responses": 1
+  },
+  "reviewed_runtime_stderr_policy": {
+    "kind": "EMPTY_or_exact39_byte_stdin_notice_only",
+    "bytes": 39,
+    "sha256": "1aa26269eb1cc57f86b235a03cda53c004edb5b1e9fc99d4da4f00843293d721",
+    "version_stderr": "EMPTY_required_separately"
+  },
+  "qualification_history_retained": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/tool-launch-preflight-stop-001.json",
+      "sha256": "c237fa3d10e87ecda268bfdca8ea6d778be5da285e784f5466d32b55c7eba1b2"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-client-qualification-20261110-001/tls-tool-preflight-stop-001.json",
+      "sha256": "ae1420ff035b77e13118c2d9438c3dbd1f2cf1bcccea638f9527130a1d71d85f"
+    }
+  ]
+}

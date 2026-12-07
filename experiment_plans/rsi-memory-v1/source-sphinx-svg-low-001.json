@@ -1,0 +1,23 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage1-sphinx-svg-source-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/source-sphinx-svg-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_trace": true,
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Development source formation for the predeclared SVG path transfer and later retention probes. The source and related target both have unchanged task-entry targetFAIL/regressionPASS, and historical target executions supply a capability-positive selection rationale, not new success evidence. Capture actual public source tools only, with run/session identity; no target details or hidden tests enter the source session.",
+  "cells": [
+    {
+      "cell_id": "source-sphinx-exp-10614-low-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "exp-10614",
+      "family": "sphinx-svg-path",
+      "role": "source",
+      "arm": "source",
+      "repetition": 1
+    }
+  ]
+}

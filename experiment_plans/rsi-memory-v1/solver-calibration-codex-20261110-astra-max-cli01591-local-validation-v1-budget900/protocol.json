@@ -1,0 +1,256 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261110-astra-max-cli01591-local-validation-v1-budget900",
+  "template_status": "FROZEN_CONCRETE_NEW_MODEL_POLICY_CONDITION",
+  "objective": "Distinct Astra/MAX/CLI0.159.1 plus unchanged generic-local-validation-v1 model-and-policy condition on original task/NONE900. Whole prompt policy differs from vanilla; original problem/environment/NONE suffix preserved as prefix. Policy presence does not prove actual local validation or performance.",
+  "parent_protocol": {
+    "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/protocol.json",
+    "sha256": "d48371c390fa8fb86ca335f5c35943d7dc0d642f7d083cd2760d7f4f13ac1339"
+  },
+  "parent_result": {
+    "status": "CLOSED_STRICT_NONACCEPTED",
+    "condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/condition-closure-001.json",
+      "sha256": "240870563c5d5420ced1cafe1d0fa581d837cf4971244ad0b575f6040bd39bae"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/reports/pinned-xhigh-final-001/report.json",
+      "sha256": "248c50a97deaa3691623294f0908e8938afb47b6b84e963d45585d2d00dad30d"
+    },
+    "native_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/final-native-client-audit-001.json",
+      "sha256": "0dc5e1b6456024e654344f40b04b56c205a2b24f316d51dcf2ea012a60807aa6"
+    },
+    "resource_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/resource-absence-001.json",
+      "sha256": "f716041e1c0a885b5e60ea5a730176423e6bc8c5cec519e841bfc9e28bf2ff78"
+    },
+    "valid_target_failures": 3,
+    "valid_target_passes": 0,
+    "regression_passes": 3,
+    "confirmations_started": 0
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-astra-max-cli01591",
+  "native_client": "codex01591-astra-max-none-v1",
+  "model": "gpt-6-astra",
+  "effort": "max",
+  "neutral_plan_diagnostic_effort": "high",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "expected_native_client_binding": {
+    "client_id": "codex01591-astra-max-none-v1",
+    "profile_id": "codex-astra-max-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_astra_before_spawn"
+  },
+  "agent_policy": {
+    "policy_id": "generic-local-validation-v1",
+    "sha256": "371b7a0c3edfef9d59a7647a322da33174e4a2eda4e1e3595ab1448cea5c46b7"
+  },
+  "agent_variant_id": "codex-astra-max-cli01591+generic-local-validation-v1",
+  "agent_policy_contract": {
+    "text_sha256": "371b7a0c3edfef9d59a7647a322da33174e4a2eda4e1e3595ab1448cea5c46b7",
+    "text_bytes": 653,
+    "suffix_sha256": "9c8f41e4dd90dd56d78189687b01ece8c3554bc8878bc8c6a8acca265d7b91ae",
+    "placement": "append_once_to_paired_initial_input",
+    "original_task_problem_preserved": true,
+    "existing_composed_baseline_suffix_prefix_preserved": true,
+    "same_prompt_policy": false,
+    "forced_second_model_turn": false,
+    "native_processes_per_formal_attempt": 1,
+    "new_attempt_or_grant": false,
+    "new_evaluation_or_retry": false,
+    "configured_identity_is_not_application_proof": true,
+    "actual_paired_receipt_required": true,
+    "safe_receipt_scope": "Trustedhostoutsidecandidate; boundrun/task/session/attempt, prefix/inputhash/bytecounts/addonce/start-vs-firstrequestmatch; no rawprompt/providerthoughts.",
+    "suffix_bytes": 744,
+    "model_performance_of_local_validation": "not_inferred_from_instruction_presence"
+  },
+  "agent_policy_text_artifact": {
+    "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/policy/generic-local-validation-v1.txt",
+    "sha256": "371b7a0c3edfef9d59a7647a322da33174e4a2eda4e1e3595ab1448cea5c46b7",
+    "bytes": 653,
+    "status": "FROZEN_EXACT_UNCHANGED_PUBLIC_POLICY_BYTES_NOT_APPLICATION_PROOF"
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "supported_scope": "Future finite AstraMAX/client01591/HIGH-plan/NONE calibration only with exact selected unchanged generic policy. No source/writer/capture/memory/trace, other model/effort/client, feedback/rescue/retry, extra formal grant or budget change.",
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001",
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-astra-max-cli01591-local-validation-v1-budget900/implementation-seal-001.json",
+    "sha256": "a93e1b14b4eaea68efdec57800c8dabf959c131c031ac6a50e082df06652ffca",
+    "status": "frozen_AstraMAX_unchanged_local_validation_v1_1337PASS_own_wrapped_UPDATE_native_receipt_TLS_PASS"
+  },
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "14d8633201ef606b4d98e49cd0e24c02611d667f3bb26d18b32c25bacfa63d38"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/qualified-tool-002/summary.json",
+      "sha256": "1a4fdfa7d496c8fcf7c02374d9f66be789148a4068cbd0c7676a4ea85a7237b4"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/qualified-tool-002/qualification-manifest.json",
+      "sha256": "6ea050b232ea6874238d8e1d6e2f6d6a095b0cda46e44b4507b9f92081734b49"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/qualified-tool-002/policy-application.json",
+      "sha256": "68f597fd2d1afa2644abb1a1c69ee4c112983000dd8551d3361ab2610cdd0025"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/qualified-tool-002/diagnostics.json",
+      "sha256": "e7e8e2f1f15bf40de3625e3a7cd05edbcd8b309bacdeafeaf886f4ac2774a940"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/independent-native-update-audit-001.json",
+      "sha256": "fa5e0dc2746621c612f398786f02c78079eb55ba2d4b2bbfbade356103bc9e91"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/independent-native-update-full-audit-001.json",
+      "sha256": "b2e398ec6907513ce92d4a83c13d6251419e408235e4b6fdcf56364c86f16b9d"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/tls-tool-001/summary.json",
+      "sha256": "270e33268558f121aa1dd874e0320684fa413f783e8df3ecda46760967ae30b0"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/harness-source-001/tls/input-tool-ready-001.json",
+      "sha256": "0f6b564097519cbc9f7c8e1be21df59ccb975e0084e83b6ce8561d73ed4be57c"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-astra-max-local-validation-v1-qualification-20261110-001/policy/generic-local-validation-v1.txt",
+      "sha256": "371b7a0c3edfef9d59a7647a322da33174e4a2eda4e1e3595ab1448cea5c46b7"
+    }
+  ],
+  "candidate_implementation_status": "frozen_AstraMAX_unchanged_local_validation_v1_1337PASS_own_wrapped_UPDATE_native_receipt_TLS_PASS",
+  "observed_agent_policy_application": {
+    "scope": "Fresh ownAstraMAX wrapped publicUPDATE/start/run/finalize/pairedreceipt and2bodyTLS verified; actualmainreceipt/native/full4 required separately percell.",
+    "paired_public_api": true,
+    "actual_policy_wire_once_and_existing_baseline_prefix": true,
+    "one_task_native_process": true,
+    "standalone_text_control_executed": false,
+    "model_local_validation_performed": "not_inferred"
+  },
+  "base_preparation_pins": {
+    "prior_same_policy_SolMAX_protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/protocol.json",
+      "sha256": "6a80cb0dc8075e0279e3f63df3873cc542aa103f4c1e7ead1105f4e051dcc098"
+    },
+    "prior_vanilla_Astra_protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-astra-max-cli01591-budget900/protocol.json",
+      "sha256": "b9b3b746f059b1afbc0416d821984822546326be2ff1debc8ae14fa2bb315bb3"
+    },
+    "current_frozen_source_validation": {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-xhigh-context-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "68bed226dd52d3de09296adba3b8cdf526308cc627ef30772c3bf228480a62bf"
+    },
+    "current_source_path_count": 55,
+    "current_source_set_sha256": "a1aff309b85816efcb5b84da6b34862597648616eec774e6bbc98e19a03e7df4"
+  },
+  "additional_preserved_history": {
+    "prior_same_policy_SolMAX_report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/reports/local-validation-final-001/report.json",
+      "sha256": "f4aeccefa3e2d11dd9c6c5a2a3aa7414fab801b97ef05e9c542730cc035dab33"
+    },
+    "prior_same_policy_SolMAX_valid_target_failures": 3,
+    "prior_same_policy_SolMAX_confirmations_started": 0,
+    "prior_vanilla_Astra_report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-astra-max-cli01591-budget900/reports/astra-max-final-001/report.json",
+      "sha256": "e4941c437ebdeb3b1a002ce95ab5c6cab0d59a97436c9f9278aa6683c3a8cfe4"
+    },
+    "prior_vanilla_Astra_valid_target_failures": 3,
+    "prior_self_review_infrastructure_invalid_no_evaluation_retained": true,
+    "current_XHIGH_final_outcome": {
+      "status": "CLOSED_STRICT_NONACCEPTED",
+      "condition_closure": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/condition-closure-001.json",
+        "sha256": "240870563c5d5420ced1cafe1d0fa581d837cf4971244ad0b575f6040bd39bae"
+      },
+      "report": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/reports/pinned-xhigh-final-001/report.json",
+        "sha256": "248c50a97deaa3691623294f0908e8938afb47b6b84e963d45585d2d00dad30d"
+      },
+      "native_audit": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/final-native-client-audit-001.json",
+        "sha256": "0dc5e1b6456024e654344f40b04b56c205a2b24f316d51dcf2ea012a60807aa6"
+      },
+      "resource_absence": {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-xhigh-context01441-budget900/resource-absence-001.json",
+        "sha256": "f716041e1c0a885b5e60ea5a730176423e6bc8c5cec519e841bfc9e28bf2ff78"
+      },
+      "valid_target_failures": 3,
+      "valid_target_passes": 0,
+      "regression_passes": 3,
+      "confirmations_started": 0
+    },
+    "historical_outcomes_and_controls_preserved": true
+  },
+  "history_policy": "Retain all historical failures/invalid starts and prior raw/vanilla/model-policy conditions. Current XHIGH parent final result remains unknown at draft. No failed-condition replacement/lucky retry or old native/policy/TLS proof promotion. Unknown usage is not zero; synthetic controls excluded main success/usage.",
+  "interpretation": "If own3/3 and further5/5 meet all frozen gates, only this explicit AstraMAX+generic-local-validation-v1 old-task local NONE variant is accepted. No vanilla model reliability, instruction-following performance, RSI, heldout generalization or globally weakest-agent claim.",
+  "activation_gate": [
+    "Explicit root GO only after current XHIGH fullbatch terminal strict nonaccepted with exact report/closure/native audit/PID+ownedresource absence. Parent unresolved/null draft fields must be replaced by actual pinned data; do not seal assumed final failures.",
+    "Current selected localvalidation spec admits only SolMAX. Future finite reviewed AstraMAX/native-client pair scope must be added before activation, preserving exact policy body371b653/suffix744/registereddescriptor and old Sol behavior/negative guards. No arbitrary model/client/effort/policy override or new instruction content.",
+    "Freeze actual reviewed new source/test set based on current55 paths plus required reviewed changes; mandatory exact actual validation/hash/count/source-set pins and0skip regressions. Old39/55/control evidence cannot qualify new actor policy. Original benchmark/evaluator/1F8P/900800120100/concurrency4/one unchanged.",
+    "Fresh own AstraMAX/client01591/image77 unhookedNONE binding first, then immutable selected policy through same actual public DiagnosticAgent/start+run+finalize and original environment/outerNONE wrappers. Exactlyone suffix append at paired start and firstphase, no extra modelturn/process/grant/formal attempt/feedback/rescue/retry.",
+    "Fresh own wrapped native preexisting-file UPDATE control must prove actual CLI0.159.1/EMPTYversionstderr/naturalexit0/COMPLETED, fullMAX4/gpt6astra/image77/client/provenance/NONE, exact original composed baseline prefix+selectedsuffix once on both native request bodies, atomic trusted host receipt bound run/compiledscenario/task/session/attempt/addonce/onephase/finalization.",
+    "Independent actual UPDATE/native command/output/content assertion proof required: preexisting harmlessfile permissions/ownership beforeafter, nativefilechange update, exactfixedshlexcommand typedexit0/exactstdout andmatchingstructuredcustomoutput. Own paired selectedpolicy receipt/descriptor/text653/suffix744/hash and prefix preserved; policy presence is not proof of taskperformance.",
+    "Replay exact own new wrapped beforeaftertool2bodies through actual derived productionTLS: raw+fullJSON equality, actualAstraMAX4/NONE0/cap429/TLScleanup. Only own wrappedUPDATE+pairedTLS qualifies; no standalone text control claim, prior Astra vanilla/Sol policy controls historical only.",
+    "Freeze concrete protocol/config/implementation/source/image/client/policy/evidence before any main. Additional actual percell fullMAX4/nativeclient/image and selectedpairedpolicyreceipt audit required for everymain cell. Canonicalreporter retains exact compiledscenario and registeredselectedsuffix binding, missing/crossed/unknown evidence blocksacceptance.",
+    "Run exactly3freshserialscreen, only3/3target+regression+NONE+full4+native/policy/source+cleanup proof unlocks5furtherfreshserialconfirm. Require5/5and8disjointruns/sessions. Hardmax8starts includesinvalid/interrupted, no replacements/lucky retries/budgetextension. PreserveFAILasFAIL andunknownasunknown."
+  ],
+  "registered_at_utc": "2026-11-09T20:36:35.196443+00:00"
+}

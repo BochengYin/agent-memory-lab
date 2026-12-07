@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+# The exact trusted keepalive must exec before spawning any task-selection child.
+if [ "$#" -eq 2 ] && [ "$1" = "-c" ] && [ "$2" = "import time; time.sleep(86400)" ]; then
+  exec /usr/bin/python3 "$@"
+fi
+# Runtime control-plane scripts keep the independently pinned Python 3.11.
+# Isolated inline controls are identified by their complete production bytes.
+# Unknown inline code keeps the ordinary candidate interpreter selection.
+if [ "${1-}" = "-I" ] && [ "${2-}" = "-c" ]; then
+  inline_sha256=$(printf '%s' "${3-}" | sha256sum)
+  inline_sha256=${inline_sha256%% *}
+  case "$inline_sha256" in
+    5ef9d824d56c89b514486b40e9b7fdbabcaef19503946a81b659b6d00eff121a|072a6d657c00ad8a283846f9cea8f728534be3c1995777de24f7c0722a571e94|62fa9d9cf15832dd59a434e5f64ddd28abc21adf4377140fc0ffc7a60d99d585|60b79f7fbdb05cf382cd58c4bfc8ea29c100516609c316f4d29134c1e4095715|d25dc29eebf0e9118892fbd2691df3350444714c6f590c141d29131358a09d1f)
+      exec /usr/bin/python3 "$@" ;;
+  esac
+fi
+case "${1-}" in
+  /opt/agent-memory-lab/*) exec /usr/bin/python3 "$@" ;;
+esac
+if [ -d /workspace/sklearn ] || [ -d /workspace/astropy ] || [ -d /workspace/lib/matplotlib ] || [ -d /workspace/pylint ] || [ -d /workspace/src/_pytest ]; then
+  export HYPOTHESIS_STORAGE_DIRECTORY="${HYPOTHESIS_STORAGE_DIRECTORY-/tmp/hypothesis}"
+  task_python=/usr/local/bin/python3.9
+  if [ -d /workspace/src/_pytest ] && [ -x /usr/local/bin/python3.8 ]; then
+    task_python=$(/usr/bin/python3 -I /opt/new-five-runtime/select_task_python.py)
+  fi
+  if [ -d /workspace/astropy ] && [ "${1-}" = "-m" ] && [ "${2-}" = "pytest" ]; then
+    exec "$task_python" /opt/new-five-runtime/astropy_pytest_plugins.py "$@"
+  fi
+  exec "$task_python" "$@"
+fi
+exec /usr/bin/python3 "$@"

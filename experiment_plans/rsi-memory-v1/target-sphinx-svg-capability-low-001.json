@@ -1,0 +1,22 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sphinx-svg-capability-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sphinx-svg-capability-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Unconditioned reader capability calibration on a preselected original target whose task-entry baseline was already qualified FAIL/PASS. Historical target completions under older conditions motivate this choice but do not establish the current actual model/effort. A current safe completion would supply a baseline-safe opportunity for a later separately sealed memory-interference probe. This single unconditioned execution is not memory benefit, long-term retention, official benchmark scoring, or held-out confirmation. No source memory or prior target patch/result is given to the solver.",
+  "cells": [
+    {
+      "cell_id": "sphinx-svg-capability-low-none-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "rel-11634",
+      "family": "sphinx-svg-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    }
+  ]
+}

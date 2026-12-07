@@ -1,0 +1,60 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-20261108-v4-claude-medium-budget900",
+  "created_at_utc": "2026-11-08T11:04:37Z",
+  "authorization": "Root-directed adaptive prospective budget calibration under the existing user goal. This tier is designed after observing V3 outcomes; it is not an original V3 preregistration.",
+  "objective": "Test whether the same no-memory Claude/medium configuration can safely complete the unchanged old rel-19484 task repeatedly under a separately frozen 900-second absolute / 800-second inactivity budget.",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "profile_id": "claude-sonnet5-medium",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "initial_max_live_cells": 8,
+  "screening_rule": "Run the three predeclared fresh screen sessions once and retain every ordinary outcome. Require 3/3 valid target and regression passes with exact task identity, actual medium wire, no-memory evidence and verified cleanup before confirmation. A CandidateCompleted event alone is insufficient.",
+  "confirmation_rule": "Only after the screen is 3/3, retain the frozen same profile and budget and run five further fresh sessions serially. Require 5/5 valid target and regression passes with actual wire and cleanup. The V3 pass and all V4 screen sessions are excluded from these five confirmations.",
+  "selection_policy": [
+    "Do not dispatch until every already-dispatched V3 stage is terminal and owned-resource cleanup/readiness is proven. Do not interrupt or alter the already-running V3 third screen session.",
+    "This tier contains only claude-sonnet5-medium: three screen cells, then at most five confirmation cells. Maximum eight started live cells in total, including any invalid or interrupted cell.",
+    "If the screen is not 3/3, retain all three results, do not dispatch confirmation and do not repeat this 900/800 configuration until a lucky 3/3.",
+    "A confirmation failure remains a failure; retain the scheduled confirmation outcomes and do not repeat the same configuration until a lucky 5/5.",
+    "No V3 low configuration is dispatched under this amendment. Any later Astra/xhigh or Claude/max tier requires its own prospective bounded protocol and identity."
+  ],
+  "isolation": "Fresh workspace, agent session and owned container per cell. No memory, prior candidate, target patch, hidden tests, reference answer or diagnostic hints are supplied to the solver. Existing prompt, code revision, 1 target plus 8 regression selectors and evaluator commitments remain unchanged.",
+  "infrastructure_rule": "Infrastructure-invalid evidence is retained and pauses dependent dispatch. No automatic replacement or extra live cell is authorized. Any recovery dispatch needs a separately recorded prospective decision and must not silently exceed this eight-cell cap. Ordinary valid timeouts and target/regression failures are never reclassified as infrastructure failures.",
+  "immutability": "Existing V3 protocol, configurations, requests, results and live source remain unchanged. The V3 campaign-root amendment changes only unstarted future dispatch. New V4 configuration and implementation are sealed independently before provider admission.",
+  "interpretation": "Adaptive local old-task budget experiment, not formal benchmark scoring, held-out confirmation, memory efficacy or a population reliability guarantee. Profile/model/provider effort stay unchanged. Absolute and inactivity limits both change as a budget pair; any difference cannot be attributed to effort or uniquely to either budget component. V3 and V4 success rates and costs remain separate.",
+  "precondition": "All already-dispatched V3 stages terminal, cleanup/readiness proven, new artifact output absent, exact profile and task commitments verified. Confirmation additionally requires the completed V4 screen to satisfy 3/3.",
+  "parent_protocol_sha256": "23fc88caae38a66e2086e8fd006a399f3e168022da2153f509121439019f2081",
+  "adaptive_trigger": {
+    "v3_r1": "Valid target/regression/cleanup pass; diagnostic 424.84998383396305 seconds near the 450-second limit.",
+    "v3_r2": "Ordinary absolute-450 timeout, no formal candidate, cleanup proven; preserve the failure. The screen cannot be 3/3. The third already-dispatched V3 screen remains scheduled."
+  },
+  "unused_source_budget": {
+    "source_seconds": 900,
+    "reason": "No source phase runs. Existing validate_config nevertheless requires idle < min(source_seconds, reader_seconds), so the unused source field must also be 900."
+  }
+}

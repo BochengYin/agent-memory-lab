@@ -1,0 +1,63 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-codex-sol61-budget900-confirm-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261109-sol61-medium-budget900/sol61-medium-confirm-001",
+  "profile_id": "codex-sol61-medium",
+  "idle_seconds": 800,
+  "purpose": "PRIVATE conditional distinct-model diversification only. Do not dispatch before all current live work closes, owned cleanup/readiness, documented Astra/MAX nonacceptance or pinned-native MAX unsupported, reviewed matching-base integration and actual pinned Sol6.1 medium/low wire controls. New finite codex-sol61-medium profile, true gpt-6.1-sol diagnosticmedium/capturelow; API documentation does not prove account or native capability. 5 new fresh confirm sessions at same900solver/800idle/source900unused/eval120/100requests/one submission, original rel-19484 prompt and fixed1F2P+8P2P, none memory. ProtocolSHA256 54c8f8351e06a48aeb4a7fe3814827af22027a9c4d0969636034fa02c9e7e7c9. Max8 started; ownscreen3/3 required before five further confirmations, no lucky retries or prior-model success reuse. Do not change source/task prompt, oldV5 or Claude records. No target patch, answer or diagnostic hint supplied.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-sol61-medium900-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-medium900-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-medium900-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-medium900-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-medium900-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ]
+}

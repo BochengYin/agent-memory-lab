@@ -1,0 +1,346 @@
+schema_version: 2
+scenario_id: swe-context-matplotlib-online10-v1
+version: 1.0.0
+source_revision: membench-chain-sha256:694de572c76932067c4dea4ec96241f2e73f29d67eb41539db66bd40a0b750cf
+repository_source_path: public/repository
+candidate_python_path: lib
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: seq-22835
+  position: 1
+  specification_path: public/coding_tasks/seq-22835.md
+  reference_solution_path: private/reference_solutions/seq-22835
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 5e9990b91475045fb45dd80b8e7030eeddeae90a
+    upstream_revision: c33557d120eefe3148ebfcf2e758ff2357966000
+- coding_task_id: seq-22865
+  position: 2
+  specification_path: public/coding_tasks/seq-22865.md
+  reference_solution_path: private/reference_solutions/seq-22865
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: aca8606b719123837064850dda052f21b1f799f4
+    upstream_revision: c6c7ec1978c22ae2c704555a873d0ec6e1e2eaa8
+- coding_task_id: seq-23687
+  position: 3
+  specification_path: public/coding_tasks/seq-23687.md
+  reference_solution_path: private/reference_solutions/seq-23687
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 992ef3001f46c56555e22ee9d723f63cc89e4005
+    upstream_revision: de98877e3dc45de8dd441d008f23d88738dc015d
+- coding_task_id: seq-23913
+  position: 4
+  specification_path: public/coding_tasks/seq-23913.md
+  reference_solution_path: private/reference_solutions/seq-23913
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 09f5c1ac4ebf78d4fda2c28b89b6491235b93abc
+    upstream_revision: 5c4595267ccd3daf78f5fd05693b7ecbcd575c1e
+- coding_task_id: seq-24627
+  position: 5
+  specification_path: public/coding_tasks/seq-24627.md
+  reference_solution_path: private/reference_solutions/seq-24627
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 44747d8206cf229a6706dda59b0224953eebcef1
+    upstream_revision: 9d22ab09d52d279b125d8770967569de070913b2
+- coding_task_id: seq-24870
+  position: 6
+  specification_path: public/coding_tasks/seq-24870.md
+  reference_solution_path: private/reference_solutions/seq-24870
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 77aab38a9817579b172356c5940ddc3bb2110a27
+    upstream_revision: 6091437be9776139d3672cde28a19cbe6c09dcd5
+- coding_task_id: seq-25079
+  position: 7
+  specification_path: public/coding_tasks/seq-25079.md
+  reference_solution_path: private/reference_solutions/seq-25079
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: e2802af8bb7b3d09b9fecf4adb9642993bcac0e4
+    upstream_revision: 66f7956984cbfc3647e867c6e5fde889a89c64ef
+- coding_task_id: seq-25352
+  position: 8
+  specification_path: public/coding_tasks/seq-25352.md
+  reference_solution_path: private/reference_solutions/seq-25352
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: c024a76d4b4788ed47120945f53cf697a9d64d47
+    upstream_revision: 3742e7e8385e70072fb2521a411a25dd69d22dbf
+- coding_task_id: seq-25498
+  position: 9
+  specification_path: public/coding_tasks/seq-25498.md
+  reference_solution_path: private/reference_solutions/seq-25498
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 01f2f042373ef6aad7ec2f3307e777c0e141b534
+    upstream_revision: 78bf53caacbb5ce0dc7aa73f07a74c99f1ed919b
+- coding_task_id: seq-26208
+  position: 10
+  specification_path: public/coding_tasks/seq-26208.md
+  reference_solution_path: private/reference_solutions/seq-26208
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 743bcd36b7f36f2ff7c074c8f667d08fdda4ed70132ea2d5874a2c05d8406916
+    revision: 9a62d37236b52fae060d35d30317601914ed8394
+    upstream_revision: f0f133943d3e4f1e2e665291fe1c8f658a84cc09
+authoritative_guards:
+- guard_id: seq-22835-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-22835.patch
+  content_sha256: 7f86d56e7313ae837b89dd063b13ace306f1a7c0a439de899d785d663fc0f635
+  evaluator_mount_path: /authoritative/hidden/seq-22835.patch
+  selector: seq-22835.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_artist.py::test_format_cursor_data_BoundaryNorm
+    pass_to_pass:
+    - lib/matplotlib/tests/test_artist.py::test_None_zorder
+    - lib/matplotlib/tests/test_artist.py::test_artist_inspector_get_aliases
+    - lib/matplotlib/tests/test_artist.py::test_artist_inspector_get_valid_values[*arg
+    - lib/matplotlib/tests/test_artist.py::test_artist_inspector_get_valid_values[-unknown]
+    - lib/matplotlib/tests/test_artist.py::test_artist_inspector_get_valid_values[..
+    - 'lib/matplotlib/tests/test_artist.py::test_artist_inspector_get_valid_values[ACCEPTS:'
+    - lib/matplotlib/tests/test_artist.py::test_artist_inspector_get_valid_values[arg
+    - lib/matplotlib/tests/test_artist.py::test_callbacks
+- guard_id: seq-22865-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-22865.patch
+  content_sha256: 5348211f1621f4572bccacc05fb38191e9e705d379167d0687e55ace954c9b14
+  evaluator_mount_path: /authoritative/hidden/seq-22865.patch
+  selector: seq-22865.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_extend_drawedges[both-1-res0]
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_extend_drawedges[min-0-res1]
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_extend_drawedges[max-0-res2]
+    pass_to_pass:
+    - lib/matplotlib/tests/test_colorbar.py::test_anchored_cbar_position_using_specgrid
+    - lib/matplotlib/tests/test_colorbar.py::test_aspects
+    - lib/matplotlib/tests/test_colorbar.py::test_axes_handles_same_functions[png]
+    - lib/matplotlib/tests/test_colorbar.py::test_boundaries[png]
+    - lib/matplotlib/tests/test_colorbar.py::test_cbar_minorticks_for_rc_xyminortickvisible
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_autoticks
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_autotickslog
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_axes_kw
+- guard_id: seq-23687-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-23687.patch
+  content_sha256: fe759e9df54bfc7fba7e72d5be308e1d8840d15946dee8f86cbe9ef198be90bc
+  evaluator_mount_path: /authoritative/hidden/seq-23687.patch
+  selector: seq-23687.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_axes.py::test_bar_leading_nan
+    - lib/matplotlib/tests/test_cbook.py::test_flatiter
+    - lib/matplotlib/tests/test_cbook.py::test_safe_first_element_pandas_series
+    - lib/matplotlib/tests/test_cbook.py::test_safe_first_element_with_none
+    pass_to_pass:
+    - lib/matplotlib/tests/test_axes.py::test_2dcolor_plot[pdf]
+    - lib/matplotlib/tests/test_axes.py::test_acorr[png]
+    - lib/matplotlib/tests/test_axes.py::test_adjust_numtick_aspect
+    - lib/matplotlib/tests/test_axes.py::test_aitoff_proj[png]
+    - lib/matplotlib/tests/test_axes.py::test_alpha[pdf]
+    - lib/matplotlib/tests/test_axes.py::test_alpha[png]
+    - lib/matplotlib/tests/test_axes.py::test_annotate_across_transforms[png]
+    - lib/matplotlib/tests/test_axes.py::test_annotate_default_arrow
+- guard_id: seq-23913-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-23913.patch
+  content_sha256: 1be9bae7a73992a9fea70dc9d6052edd8619f231268e37ae7010996ec74c6d14
+  evaluator_mount_path: /authoritative/hidden/seq-23913.patch
+  selector: seq-23913.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_legend.py::test_legend_draggable[True]
+    - lib/matplotlib/tests/test_legend.py::test_legend_draggable[False]
+    pass_to_pass:
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_legend_handle_label
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_legend_kw_args
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_legend_label_arg
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_legend_label_three_args
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_legend_label_three_args_pluskw
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_legend_no_args
+    - lib/matplotlib/tests/test_legend.py::TestLegendFigureFunction::test_warn_args_kwargs
+    - lib/matplotlib/tests/test_legend.py::TestLegendFunction::test_legend_handler_map
+- guard_id: seq-24627-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-24627.patch
+  content_sha256: df8a423b6b2a7977f5b951cfc7e8bfe74afd2c749a09b2e5c288b388264bb23b
+  evaluator_mount_path: /authoritative/hidden/seq-24627.patch
+  selector: seq-24627.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_axes.py::test_cla_clears_children_axes_and_fig
+    pass_to_pass:
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_2D[png]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[0.5-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[None-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case1-conversion]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case10-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case11-shape]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case12-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case13-None]
+- guard_id: seq-24870-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-24870.patch
+  content_sha256: bb48ddf0fa6ea5cf61bb3100dd09b142dd478ec66f12a3181da7e7c4fb4dc7a4
+  evaluator_mount_path: /authoritative/hidden/seq-24870.patch
+  selector: seq-24870.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_contour.py::test_bool_autolevel
+    pass_to_pass:
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_name[invalid-None]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_name[mpl2005-Mpl2005ContourGenerator]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_name[mpl2014-Mpl2014ContourGenerator]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_name[serial-SerialContourGenerator]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_name[threaded-ThreadedContourGenerator]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_supports_corner_mask[mpl2005]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_supports_corner_mask[mpl2014]
+    - lib/matplotlib/tests/test_contour.py::test_algorithm_supports_corner_mask[serial]
+- guard_id: seq-25079-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25079.patch
+  content_sha256: 422e2b04ebb4e215f63dfaba48809b2844b92e009ef05fc2749ba42687388514
+  evaluator_mount_path: /authoritative/hidden/seq-25079.patch
+  selector: seq-25079.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_colors.py::test_norm_callback
+    pass_to_pass:
+    - lib/matplotlib/tests/test_colors.py::TestAsinhNorm::test_init
+    - lib/matplotlib/tests/test_colors.py::TestAsinhNorm::test_norm
+    - lib/matplotlib/tests/test_colors.py::test_2d_to_rgba
+    - lib/matplotlib/tests/test_colors.py::test_BoundaryNorm
+    - lib/matplotlib/tests/test_colors.py::test_CenteredNorm
+    - lib/matplotlib/tests/test_colors.py::test_FuncNorm
+    - lib/matplotlib/tests/test_colors.py::test_LogNorm
+    - lib/matplotlib/tests/test_colors.py::test_LogNorm_inverse
+- guard_id: seq-25352-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25352.patch
+  content_sha256: 4d338d4ad2b7331ddb459459324b7775cfc26e78830a47003db0011ce81ac031
+  evaluator_mount_path: /authoritative/hidden/seq-25352.patch
+  selector: seq-25352.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_cbook.py::test_grouper_private
+    pass_to_pass:
+    - lib/matplotlib/tests/test_cbook.py::test_array_patch_perimeters
+    - lib/matplotlib/tests/test_cbook.py::Test_boxplot_stats::test_bad_dims
+    - lib/matplotlib/tests/test_cbook.py::Test_delete_masked_points::test_bad_first_arg
+    - lib/matplotlib/tests/test_cbook.py::Test_boxplot_stats::test_boxplot_stats_autorange_false
+    - lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_complete[False]
+    - lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_complete[True]
+    - lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_disconnect[False]
+    - lib/matplotlib/tests/test_cbook.py::Test_callback_registry::test_callback_disconnect[True]
+- guard_id: seq-25498-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-25498.patch
+  content_sha256: 9a8149912d43e297566b7550e9b137e510ea0beda08be1c40250295b03947ddc
+  evaluator_mount_path: /authoritative/hidden/seq-25498.patch
+  selector: seq-25498.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_scale_reset
+    pass_to_pass:
+    - lib/matplotlib/tests/test_colorbar.py::test_anchored_cbar_position_using_specgrid
+    - lib/matplotlib/tests/test_colorbar.py::test_aspects
+    - lib/matplotlib/tests/test_colorbar.py::test_axes_handles_same_functions[png]
+    - lib/matplotlib/tests/test_colorbar.py::test_boundaries[png]
+    - lib/matplotlib/tests/test_colorbar.py::test_cbar_minorticks_for_rc_xyminortickvisible
+    - lib/matplotlib/tests/test_colorbar.py::test_centerednorm
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_autoticks
+    - lib/matplotlib/tests/test_colorbar.py::test_colorbar_autotickslog
+- guard_id: seq-26208-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-26208.patch
+  content_sha256: 3b100bfc47eed3e387d6e4c00e79bd8295695f81072bdadd3c96042dad625dc5
+  evaluator_mount_path: /authoritative/hidden/seq-26208.patch
+  selector: seq-26208.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - lib/matplotlib/tests/test_axes.py::test_twin_units[x]
+    - lib/matplotlib/tests/test_axes.py::test_twin_units[y]
+    pass_to_pass:
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_2D[png]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[0.5-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[None-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case1-conversion]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case10-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case11-shape]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case12-None]
+    - lib/matplotlib/tests/test_axes.py::TestScatter::test_scatter_c[c_case13-None]

@@ -1,0 +1,73 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261109-sol61-medium-budget900",
+  "preparation_status": "private_only_conditional_not_dispatched",
+  "authorization": "Conditional diversification preparation under the active2026-11-09 Codex-until-stable goal. This new model condition is not a retry of a failed Astra effort and is not permission to mutate live source or to dispatch before the gates are met.",
+  "objective": "Only if the separately registered Astra/MAX condition is not stable or the pinned native MAX effort is demonstrably unsupported, evaluate the distinct finite Codex gpt-6.1-sol/medium condition on the unchanged old task.",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "profile_id": "codex-sol61-medium",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "initial_max_live_cells": 8,
+  "activation_gate": [
+    "If any earlier Codex condition including Astra/MAX achieves its full acceptance rule, leave this plan unused.",
+    "Retain the completed current xhigh batch. For Astra/MAX, wait for all started sessions to close and a strict final report of nonacceptance, or retain a specific pinned-native offline wire result establishing MAX unsupported. Unknown/unattempted native availability alone is not the unsupported branch; infrastructure-invalid or remote-account errors require diagnosis rather than relabeling as task failure.",
+    "Every live stage must be terminal; exact owned cleanup/readiness must be proven before code integration, tests, native control or solver dispatch. No source changes while any stage is live.",
+    "Root reviews the private patch, selects the variant matching the actual integrated base and verifies its complete base hashes. The current-xhigh variant does not require integrating MAX. Preserve all prior results/configs/reports, the closed oldV5 gate and accepted Claude history.",
+    "After safe integration and focused offline checks, the real pinned native CLI must emit actual gpt-6.1-sol with medium diagnostic and low capture to a credential-free local capture endpoint. Account/remote capability remains unknown until separately admitted provider evidence. Never proxy-rewrite a lower effort, spoof the model or weaken native/wire validation.",
+    "Only after those gates may the new three-session screen be admitted. Confirmation requires that same new profile/budget to pass its own3/3 screen."
+  ],
+  "screening_rule": "One predeclared three-fresh-session screen batch, sequential oneCodexonly. Retain every ordinary outcome. Require3/3 valid target and regression passes with exact benchmark identity, actual gpt-6.1-sol/medium wire, no memory and verified cleanup; a completed CLI event alone is insufficient.",
+  "confirmation_rule": "Freeze the selected new profile and budget before five further fresh serial-alone sessions. Require5/5 valid target/regression passes with actual wire, no-memory evidence and cleanup. Never reuse an earlier model or screen success as confirmation.",
+  "selection_policy": [
+    "At most one live Codex cell; no Claude reruns and no overlapping earlier condition.",
+    "At most one screen batch and one conditional confirmation batch. Preserve all failures; do not repeat this same configuration until lucky.",
+    "Maximum eight started live cells inclusive of invalid/interrupted starts. Infrastructure issues pause dependent dispatch; no automatic extra replacement or cap extension is authorized.",
+    "If this condition is not stable, stop dependent dispatch to investigate or register a distinct prospective condition. Do not declare the active Codex goal complete merely because this bounded condition is exhausted."
+  ],
+  "isolation": "Fresh native session/workspace/owned container for every cell. Original task prompt/source revision/1 target plus8 regression selectors and evaluation commitments unchanged. No memory, prior target patch, candidate, private assertion, reference answer or post-outcome diagnostic hint reaches a fresh solver.",
+  "precondition": "All activation gates and independent root integration review complete, native actual wire controls pass, exact implementation/config sealed, and future stage output absent. Profiles and account readiness are not inferred from public API documentation.",
+  "parent_protocol_sha256": "7f38be55b192d58c06c31414a4cc17afda40147a9a0a9ce2f756cd607f83b2b8",
+  "conditional_max_protocol_path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261109-astra-max-budget900/protocol.json",
+  "conditional_max_protocol_sha256": "5fa0837f99006119eefe15d6fea7f393acbe2c8dcb3a4dd9c0bc18aeebe67549",
+  "unused_source_budget": {
+    "source_seconds": 900,
+    "source_attempts": 2,
+    "source_phase_used": false,
+    "reason": "Existing schema requires idle800 strictly below source and reader900."
+  },
+  "official_model_documentation": {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+    "model": "gpt-6.1-sol",
+    "diagnostic_effort": "medium",
+    "capture_effort": "low",
+    "native_and_remote_status": "UNKNOWN"
+  },
+  "immutability": "Private preparation only; no root implementation, benchmark, existing plan/report or live stage changes. Future root plan installation and integration require the activation gates; no current-stage artifact directory is created.",
+  "interpretation": "Distinct-model local old-task no-memory configuration evidence only. Not population reliability, held-out generalization, memory efficacy, formal benchmark scoring, globally weakest configuration or an isolated causal effort/model comparison."
+}

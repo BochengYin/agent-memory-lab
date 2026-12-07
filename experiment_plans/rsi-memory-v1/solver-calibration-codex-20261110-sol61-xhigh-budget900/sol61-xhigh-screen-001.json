@@ -1,0 +1,45 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-codex-sol61-xhigh-budget900-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-xhigh-budget900/sol61-xhigh-screen-001",
+  "profile_id": "codex-sol61-xhigh",
+  "idle_seconds": 800,
+  "purpose": "PRIVATE prospective XHIGH condition only; not a MEDIUM/HIGH retry. Dispatch only after HIGH entire started batch terminal and strict nonacceptance, all processes/owned cleanup/readiness proven, exact-current-HIGH-base review/integration and focused guards/TLS plus actual pinned nativeXHIGH diagnostic/LOW capture and separate synthetic natural completion. NeutralHIGH is finite trusted adapter to actualxhigh, no proxy parameter bypass. Native/accountXHIGH UNKNOWN until proven. 3 fresh screen sessions; same900solver/800idle/source900unused/eval120/100requests/one submission; unchanged rel-19484 public prompt and fixed1F2P+8P2P, none memory. ProtocolSHA256 55f7918afb26da487fd371755a1fea73c0f836e1d4bdc1fc1429a93e46847625. Own3/3screen then conditional5freshconfirm/max8starts; preserve all failures, no lucky retries/successreuse or diagnostic hints. OldV5/Claude/Astra/MEDIUM/HIGH history immutable.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-sol61-xhigh900-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-xhigh900-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-sol61-xhigh900-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

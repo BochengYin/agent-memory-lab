@@ -1,0 +1,15 @@
+{
+  "schema": "rsi-memory-v1.current-model-selection/v1",
+  "profile_id": "codex-astra-low",
+  "model_id": "gpt-6-astra",
+  "reasoning_effort": "low",
+  "scope": "Use explicit profile_id for all newly prepared RSI source/reader configurations and the corresponding explicit writer/proposer profile setting. Historical stages, recorded model identities and frozen source memories stay unchanged.",
+  "application": "Planning selection; not implicitly loaded by legacy runners. New stage configs must explicitly name this profile. Missing profile_id retains the historical runner fallback.",
+  "prepared_stage_config": "experiment_plans/rsi-memory-v1/source-xarray-attrs-astra-low-001.json",
+  "execution_status": "finished_source_target_not_admitted",
+  "validation_scope": "Live source first submission PASS/PASS; all 10 diagnostic/capture requests observed gpt-6-astra / low. Information-increment admission failed before eight planned readers; no new target efficacy result.",
+  "official_model_documentation": "https://developers.openai.com/api/docs/models/gpt-6-astra",
+  "current_stage": "stage1-xarray-attrs-source-astra-low-001",
+  "current_stage_output": "artifacts/rsi-memory-v1/calibration/source-xarray-attrs-astra-low-001",
+  "result_record": "artifacts/rsi-memory-v1/diagnostics/xarray-transfer-round-001/result.json"
+}

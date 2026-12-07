@@ -1,0 +1,36 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage3-sphinx-svg-unrelated-retention-low-002",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sphinx-svg-unrelated-retention-low-002",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Separately preregistered second development interference block after the first observed discordant pair (fresh none PASS, unrelated memory FAIL). Repeat the exact source card, solver profile, task, evaluator and budgets with fresh sessions and counterbalance order to none then mismatched. No candidate patch, public posthoc audit, prior outcome or private evaluator content is provided to either solver. Each block remains separately reported; the earlier capability calibration is not pooled into paired denominators. These two blocks do not establish a stable population effect or cumulative retention. Keep all outcomes, including a failed control or a reversal.",
+  "cells": [
+    {
+      "cell_id": "sphinx-svg-retention-low-none-r2",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "rel-11634",
+      "family": "sphinx-svg-unrelated-retention",
+      "role": "retention",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sphinx-svg-retention-low-mismatched-r2",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "rel-11634",
+      "family": "sphinx-svg-unrelated-retention",
+      "role": "retention",
+      "arm": "mismatched",
+      "repetition": 2,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sphinx-typing-low-002",
+        "relative_path": "stage1-sphinx-typing-source-low-002/memories/source-sphinx-exp-8627-low-r1.json",
+        "sha256": "ba16ca513a85bdb90deee81fa1f5adb11342d9415d9c15464daa092580ce3027"
+      }
+    }
+  ]
+}

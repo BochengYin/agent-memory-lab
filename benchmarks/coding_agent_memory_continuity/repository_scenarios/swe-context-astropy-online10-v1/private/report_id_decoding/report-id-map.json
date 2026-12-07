@@ -1,0 +1,114 @@
+[
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity0-add]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[None-duck_quantity2-quantity0-add]",
+    "ordinal": 0,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity0-less]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[None-duck_quantity2-quantity0-less]",
+    "ordinal": 1,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity1-add]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[None-duck_quantity2-quantity1-add]",
+    "ordinal": 2,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[None-duck_quantity2-quantity1-less]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[None-duck_quantity2-quantity1-less]",
+    "ordinal": 3,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity0-add]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[empty-duck_quantity2-quantity0-add]",
+    "ordinal": 4,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity0-less]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[empty-duck_quantity2-quantity0-less]",
+    "ordinal": 5,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity1-add]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[empty-duck_quantity2-quantity1-add]",
+    "ordinal": 6,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_full[empty-duck_quantity2-quantity1-less]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_full[empty-duck_quantity2-quantity1-less]",
+    "ordinal": 7,
+    "partition": "target"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestUnaryUfuncs::test_basic[duck_quantity0-absolute]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-absolute]",
+    "ordinal": 0,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestUnaryUfuncs::test_basic[duck_quantity0-negative]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-negative]",
+    "ordinal": 1,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity0-add]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-quantity0-add]",
+    "ordinal": 2,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity0-less]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-quantity0-less]",
+    "ordinal": 3,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity0-multiply]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-quantity0-multiply]",
+    "ordinal": 4,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity1-add]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-quantity1-add]",
+    "ordinal": 5,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity1-less]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-quantity1-less]",
+    "ordinal": 6,
+    "partition": "regression"
+  },
+  {
+    "execution_nodeid": "astropy/units/tests/test_quantity_ufuncs.py::TestUfuncReturnsNotImplemented::TestBinaryUfuncs::test_basic[duck_quantity0-quantity1-multiply]",
+    "mode": "CLASSLESS_EXACT_UNIQUE",
+    "official_report_id": "astropy/units/tests/test_quantity_ufuncs.py::test_basic[duck_quantity0-quantity1-multiply]",
+    "ordinal": 7,
+    "partition": "regression"
+  }
+]

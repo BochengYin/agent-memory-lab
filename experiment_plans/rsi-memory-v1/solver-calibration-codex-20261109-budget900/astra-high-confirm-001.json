@@ -1,0 +1,63 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-codex-budget900-astra-high-confirm-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261109-budget900/astra-high-confirm-001",
+  "profile_id": "codex-astra-high",
+  "idle_seconds": 800,
+  "purpose": "New2026-11-09 user-authorized Codex-only local capability campaign, independent of immutable prior Claude results and the closed unused oldV5. Astra/high, 5 predeclared fresh confirm sessions. Exact original rel-19484 prompt and fixed1F2P+8P2P, none memory,900solver/800idle/source900unused/eval120/100requests/one submission. ProtocolSHA256 7f38be55b192d58c06c31414a4cc17afda40147a9a0a9ce2f756cd607f83b2b8. Sequential oneCodexonly: medium, then high, then xhigh only if prior conditions are not stable. Ownscreen3/3 required before five further fresh confirmations; stop after first stable5/5. One screen and one confirmation batch maximum per condition, preserve all failures and never retry until lucky. Initial maximum24 started cells. xhigh configuration validation and integration remain pending if needed. No source memory, prior candidate, answer or target diagnostic hints supplied. No globalweakest, memoryefficacy or formalbenchmark claim.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-codex900-high-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-codex900-high-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-codex900-high-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "sympy-sign-abs-codex900-high-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "sympy-sign-abs-codex900-high-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ]
+}

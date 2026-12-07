@@ -1,0 +1,357 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "model": "gpt-6.1-sol",
+  "effort": "medium",
+  "neutral_plan_diagnostic_effort": "medium",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "expected_native_client_binding": {
+    "client_id": "codex01591-none-v1",
+    "profile_id": "codex-sol61-medium-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "campaign": "solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900",
+  "objective": "Test only structural clean-NONE prompt rendering P+twoLF+G against the closed same-model framed contract condition, at fixed Sol6.1/MEDIUM/CLI01591/image77/NONE900. Preserve exact contract body1068/suffix1163 and original task/evaluator. No task/reference/candidate/provider contents used.",
+  "template_status": "FROZEN_ROOT_REVIEWED",
+  "agent_policy": {
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+  },
+  "agent_variant_id": "codex-sol61-medium-cli01591+generic-contract-contrasts-v1+clean-none-context-v1",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "original_baseline_input_sha256": null,
+  "agent_policy_contract": {
+    "text_bytes": 1068,
+    "suffix_bytes": 1163,
+    "suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+    "placement": "append_once_to_paired_initial_input",
+    "original_task_and_composed_baseline_prefix_preserved": false,
+    "prompt_policy_changed": true,
+    "native_processes_per_formal_attempt": 1,
+    "additional_feedback_or_attempts": false,
+    "candidate_following_every_step": "NOT_INFERRED_FROM_INSTRUCTION_PRESENCE",
+    "original_task_and_guidance_segments_preserved": true,
+    "clean_append_baseline_prefix_preserved": true,
+    "old_framed_baseline_is_clean_prompt_prefix": false,
+    "note": "The old framed baseline is intentionally not a prefix of the new prompt. Preserve original P and G as exact segments; use separate rendering receipt and append receipt."
+  },
+  "historical_controls": {
+    "positive_control_audit": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/history-audit/history-audit-001.json",
+    "same_reader_vanilla_report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-budget900/reports/medium-final-001/report.json",
+    "same_reader_self_review_report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/reports/medium-self-review-final-001/report.json"
+  },
+  "qualification_scope": {
+    "unchanged_components": "SameCodexprofile/client/image77/CLI01591/modelMED4/gateway/evaluator. Existingcomponent qualification may be referenced explicitly as history only; no new native/ABI/TLS run claimed here.",
+    "new_required": "Code-specific clean rendering admission, identity-bound rendering+append receipts, public Codex start/run/finalize and actual native argument digest proof under same boundclient; new root-reviewed source and affected validation.",
+    "new_code_admission_proof": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/code-admission-001.json",
+      "sha256": "d11f674bf47240e65230c4b58ae43460b49492689f62dd2f671fb7710bb52c8d"
+    },
+    "final_native_argument_proof": {
+      "path": null,
+      "sha256": null,
+      "status": "REQUIRED_FRESH_PER_MAIN_CELL_NOT_OBSERVED_BEFORE_DISPATCH",
+      "scope": "Public native argument before trusted gateway/model rewrite; not provider-wire prompt."
+    },
+    "claude_proofs_reused_as_codex_qualification": false,
+    "new_native_or_tls_execution_claimed": false
+  },
+  "iteration_decision": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-005-decision.json",
+    "sha256": "dc4d0675b7acb6fc782ebbcc1c8b700cfcb594a1d8ca1f01fbc3079cf9360b85",
+    "status": "ROOT_ASSESSED_NEW_CONDITION"
+  },
+  "limitations": [
+    "Developmentbenchmark; no heldoutgeneralization or globallyweakest claim.",
+    "Only structuralrendering changes vs same-model framedcontract; exactpolicybody/suffix unchanged.",
+    "Historicalconditions not randomized concurrently;66validfailures are heterogeneous distinctconditions.",
+    "ActualoldbaselineSHA/954bytes comes from3storedhostreceipts, not assumption; future reconstructedframedcounterfactual mustbecomparedto that anchor.",
+    "No model compliance or failure cause inferred. Claude clean8/8 is a separate local milestone, not Codex qualification or causal proof."
+  ],
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900/implementation-seal-001.json",
+    "sha256": "948eb9990bd94a34ccc3f5de3cc32cf05de217c40d2d829f134100fbc9c31175",
+    "status": "FROZEN_SOURCE66_FRESH535PASS"
+  },
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/focused-validation-002.json",
+      "sha256": "c88039fbd2480216be4a59cbfb9baf56810f50a927b2ea279c8b6dd120cb1e2b"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/code-admission-001.json",
+      "sha256": "d11f674bf47240e65230c4b58ae43460b49492689f62dd2f671fb7710bb52c8d"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/private-handoff.json",
+      "sha256": "87b1681457d1d403ec1853daa1b2224f687bb4b555dfea78af666718989d0234"
+    }
+  ],
+  "parent_feedback": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-002-feedback.json",
+    "sha256": "6b90da20db14c69842d9d5982434390cb8d8a34a05edb4977cd49949ccd04409",
+    "target_passes": 0,
+    "regression_passes": 3,
+    "valid_evaluations": 3,
+    "failure_cause": "UNKNOWN"
+  },
+  "created_at_utc": "2026-11-10T11:00:18.901668+00:00",
+  "status": "FROZEN_READY",
+  "ready": true,
+  "none_prompt_rendering": {
+    "rendering_id": "clean-none-context-v1",
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+  },
+  "none_prompt_rendering_descriptor": {
+    "schema": "rsi-memory-v1.none-prompt-rendering/v1",
+    "rendering_id": "clean-none-context-v1",
+    "composition": "P+S+G",
+    "separator": "two_newlines",
+    "separator_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+    "separator_bytes": 2,
+    "suppressed_frame_count": 2,
+    "frame_sha256": "99a067580e67b96a8fad4231a7b208504a18f08e0937e54482263591c9560d2a",
+    "frame_bytes": 115,
+    "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+    "guidance_bytes": 235,
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+  },
+  "none_prompt_rendering_requirement": {
+    "selector": {
+      "rendering_id": "clean-none-context-v1",
+      "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+    },
+    "descriptor": {
+      "schema": "rsi-memory-v1.none-prompt-rendering/v1",
+      "rendering_id": "clean-none-context-v1",
+      "composition": "P+S+G",
+      "separator": "two_newlines",
+      "separator_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "separator_bytes": 2,
+      "suppressed_frame_count": 2,
+      "frame_sha256": "99a067580e67b96a8fad4231a7b208504a18f08e0937e54482263591c9560d2a",
+      "frame_bytes": 115,
+      "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+      "guidance_bytes": 235,
+      "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+    },
+    "composition_before_policy": "P+S+G",
+    "separator": "\n\n",
+    "P": "Original problem bytes, exact and unaltered including any literal F text.",
+    "G": "Exact trusted Python3.9 guidance bytes bound by descriptor.",
+    "suppressed": "Only2constructor-owned F frames; no generic string replace or original-task rewriting.",
+    "receipt_chain": "Observed structural rendering receipt -> clean append baseline -> paired exact contract policy suffix -> actual Codex public native argument digest.",
+    "counterfactual_scope": "Future framed P+F+F+G is reconstructed; compare it to the separately stored actually observed historical host receipt anchor, never assume an anchor from Claude or from a literal80da constant.",
+    "counterfactual_anchor": {
+      "sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+      "bytes": 954,
+      "scope": "Historical host paired-policy baseline receipt observed in all3oldCodexframedcells, not historical native/provider-wire digest."
+    },
+    "old_separator_none_draft_reused": false
+  },
+  "historical_observed_framed_baseline": {
+    "sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+    "bytes": 954,
+    "all_three_receipts_agree": true,
+    "receipts": [
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001/stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001/agent-policy-receipts/cli01591-sol61-medium-cc-v1-screen-r1.json",
+        "sha256": "124289f83a08854bc4192edd4f7d93db71fd75d73899fb375aa428b151b9d5f2",
+        "cell_id": "cli01591-sol61-medium-cc-v1-screen-r1",
+        "run_id": "mp2-d7ea7104c8-80daa5a36d79",
+        "agent_session_id": "91d1be6d-9723-44ed-80ec-4538fdc306b7",
+        "attempt_id": "mp2-d7ea7104c8-80daa5a36d79-attempt-1",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954,
+        "session_start_input_sha256": "36a13984eb41b944a91330a2ebacd34cbc69590b33139700a3d2c96d8ff8b934",
+        "session_start_input_bytes": 2117,
+        "scope": "Observed trusted-host public policy paired-input receipt; not a historical provider-wire/native-argument digest."
+      },
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001/stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001/agent-policy-receipts/cli01591-sol61-medium-cc-v1-screen-r2.json",
+        "sha256": "d864caed9b457038db946d6f238df880c677428ae3e77fc1d0f4319f2f90a487",
+        "cell_id": "cli01591-sol61-medium-cc-v1-screen-r2",
+        "run_id": "mp2-d7ea7104c8-31a035d0041f",
+        "agent_session_id": "164d4b1c-7bc3-435c-a741-b5f8f7a68763",
+        "attempt_id": "mp2-d7ea7104c8-31a035d0041f-attempt-1",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954,
+        "session_start_input_sha256": "36a13984eb41b944a91330a2ebacd34cbc69590b33139700a3d2c96d8ff8b934",
+        "session_start_input_bytes": 2117,
+        "scope": "Observed trusted-host public policy paired-input receipt; not a historical provider-wire/native-argument digest."
+      },
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001/stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001/agent-policy-receipts/cli01591-sol61-medium-cc-v1-screen-r3.json",
+        "sha256": "5957a1650bfc829242b1131b5fcf60aa517c569ac2fccf6f83e94f941903e4d1",
+        "cell_id": "cli01591-sol61-medium-cc-v1-screen-r3",
+        "run_id": "mp2-d7ea7104c8-cf9e4f0e40a2",
+        "agent_session_id": "8d7bd9d0-f406-4ae7-94f6-7a7af85941ea",
+        "attempt_id": "mp2-d7ea7104c8-cf9e4f0e40a2-attempt-1",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954,
+        "session_start_input_sha256": "36a13984eb41b944a91330a2ebacd34cbc69590b33139700a3d2c96d8ff8b934",
+        "session_start_input_bytes": 2117,
+        "scope": "Observed trusted-host public policy paired-input receipt; not a historical provider-wire/native-argument digest."
+      }
+    ],
+    "observed_not_assumed": true,
+    "new_clean_baseline_sha256": null,
+    "new_clean_native_argument_sha256": null
+  },
+  "parent_same_model_framed_contract": {
+    "status": "CLOSED_3_VALID_TARGET_FAILURES_REGRESSION_AND_CLEANUP_PASS",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/protocol.json",
+      "sha256": "2d72fa85c6bf23e03bf0261fadc44271fcf3ce323776b4e2254ccb9f8913ca82"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/reports/final-001/report.json",
+      "sha256": "0673ac0484e8630c52391664a70186915ccc14739722681c37f508514feac9cd"
+    },
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/condition-closure-001.json",
+      "sha256": "c041fecc87b204567f61a11f11b4333ec579e3207a9441d591a781b40a37485d"
+    },
+    "feedback": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-002-feedback.json",
+      "sha256": "6b90da20db14c69842d9d5982434390cb8d8a34a05edb4977cd49949ccd04409"
+    },
+    "valid_evaluations": 3,
+    "target_passes": 0,
+    "target_failures": 3,
+    "regression_passes": 3,
+    "cleanup_passes": 3,
+    "confirmations_started": 0,
+    "cause_and_compliance": "UNKNOWN",
+    "comparison_scope": "This same-model3-cell framed condition is the direct historical comparator;66heterogeneousCodexfailures are not pooled into a homogeneous control."
+  },
+  "screening_rule": "Run the3freshpredeclaredscreen cells serially once. Only3/3 valid target+regression/cleanup with actualSolMED4/nativeclient/image77, exact originalbenchmark/evaluation, NONEzero, newobservedrendering+append+nativeargument proof and frozennewsource/budgets unlock confirmation.",
+  "confirmation_rule": "Only after own3/3 accepted screens and owned closure, freeze identical condition and run5additionalfreshconfirmations serially. Require5/5 safe target+regression passes. No history or screen cell is counted in the five.",
+  "selection_policy": [
+    "Hard8totalstarts includinginvalid/interrupted: one3screenbatch andconditionalone5confirmbatch, serial1. No replacements/retries/rescue/evaluationreuse/budgetextension.",
+    "Any nonqualifying screen blocks confirmation. Ordinary scheduled results are retained; infrastructure-invalid starts pause dependent dispatch without replacing the cell.",
+    "Confirmation quality failure staysfailure; preserve all ordinary scheduled outcomes. Infrastructure-invalid or interrupted cells remaincounted/unaccepted and pause dispatch. Never restart the same condition until lucky.",
+    "All new cell/run/session/workspace identities are disjoint from priorconditions. No priorcandidate, hiddenassertion, referenceanswer or failure-specifichint reaches solver."
+  ],
+  "precondition": "All previous mains terminal and exact owned absence verified; root full review plus independent static review, fresh535 affected offline checks and real public CodexAgent+fake transport code admission pass; exact new source/config pins frozen. Fresh actual native CLI/argument/wire/evaluation proofs are mandatory in every main cell, fail closed if absent; no new prelaunch ABI/TLS/provider qualification is claimed.",
+  "historical_framed_implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/implementation-seal-001.json",
+    "sha256": "c9ee1db7b0d832b1379914727cbf8a204b298208f4108dc72e5f4973dadeff6f",
+    "status": "FROZEN_CURRENT_SOURCE58_NEW_FOCUSED317_HISTORICAL_BROAD1358_NOT_RERUN"
+  },
+  "historical_component_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-002/focused-validation.json",
+      "sha256": "e917e7779ddf202112963d9148357ce45c17621338eceb2884f2ce40da11b97b"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-medium-self-review-v1-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "b84fc816f3bf5aed0f5314450869b71557210394e408372990c219597a318ef4"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-medium-self-review-v1-qualification-20261110-001/tls-tool-001/summary.json",
+      "sha256": "433aba1997fdacbfa99479b0ad5bc568b298c1949374f1c529cb7b5d7c5ede90"
+    }
+  ],
+  "source_freeze": {
+    "status": "FROZEN",
+    "source_pin_count": 66,
+    "source_pins_canonical_sha256": "24cacd15dd3c82e8cfd07788706fd08fa2094bab518505de0e8fb3d2c55a6f8c",
+    "root_integration": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/integration-receipt.json",
+      "sha256": "fa1edd155890abd92b440891fedba928558d875ca5ce35867d3c537ae19f7d62"
+    },
+    "root_revision": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/revision-001.json",
+      "sha256": "f680fe4653ee9825a5420c1ab283685f8b7783d1e569fd4841903b3d1fe98535"
+    },
+    "source_pins": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/source-pins.json",
+      "sha256": "fff91350420c7f9a39b31a5cc270147e415e31f442ae39af9ab269e65b2c98db"
+    },
+    "validation": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-005/focused-validation-002.json",
+      "sha256": "c88039fbd2480216be4a59cbfb9baf56810f50a927b2ea279c8b6dd120cb1e2b",
+      "tests_passed": 535,
+      "tests_skipped": 0
+    },
+    "final_codex_native_argument_proof": {
+      "path": null,
+      "sha256": null,
+      "status": "REQUIRED_FRESH_PER_MAIN_CELL_NOT_OBSERVED_BEFORE_DISPATCH",
+      "scope": "Public native argument before trusted gateway/model rewrite; not provider-wire prompt."
+    }
+  },
+  "current_claude_clean_context": {
+    "status": "CLOSED_ACCEPTED_LOCAL_3_PLUS_5",
+    "condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-clean-none-v1-budget900/condition-closure-002.json",
+      "sha256": "b59584299e770fea3148e46cc472d6dd25fa533b02e1f1dd5ac60b37b1ee1f70"
+    },
+    "screen_target_and_regression": "3/3",
+    "fresh_confirmation_target_and_regression": "5/5",
+    "causal_gain_proven": false,
+    "qualification_transferred_to_codex": false
+  },
+  "frozen_at_utc": "2026-11-10T11:17:33.053743+00:00",
+  "per_cell_required_proof": [
+    "Exact original1F2P+8P2P benchmark and all5evaluation commitments.",
+    "Fresh run/session/attempt/workspace, oneCLI nativeexit0 CandidateCompleted, oneformal nonreused eval with matching frozen/evaluated snapshot.",
+    "Actual requested/resolved gpt-6.1-sol and all4 MEDIUM parameters, image77, CLI01591 native binding,900800120/100/4.",
+    "NONE zero delivery and no source/writer/capture feedback.",
+    "Structural descriptor5c5244, P/G preserved, rendering once+paired finalized -> policy baseline -> exact unchanged suffix once+paired finalized -> strict actual public native argument digest.",
+    "ROOT EXTRA AUDIT: reconstructed framed input SHA/bytes must equal separately pinned three actual historical Codex host receipt baseline80da/954.",
+    "Owned process, observer, temporary keeper and exact Docker labels absent at phase close; root source pins unchanged."
+  ]
+}

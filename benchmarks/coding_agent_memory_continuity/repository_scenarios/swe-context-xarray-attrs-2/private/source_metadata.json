@@ -1,0 +1,25 @@
+{
+  "pair_map": {
+    "rel-7220": "exp-6461"
+  },
+  "schema_version": 1,
+  "source": "SWE-ContextBench 5bec275a2095768a53ac804ae4fdf90b1723b8af (MIT)",
+  "source_chain_sha256": "b4eb624b6d37b8f12367a876e3ea31ee4e725983d97f0a61b162d994634d91a5",
+  "source_world": "swe-context-xarray-attrs-2",
+  "steps": [
+    {
+      "coding_task_id": "exp-6461",
+      "instance_id": "pydata__xarray-6461",
+      "role": "experience",
+      "upstream_revision": "851dadeb0338403e5021c3fbe80cbc9127ee672d",
+      "version": "2022.03"
+    },
+    {
+      "coding_task_id": "rel-7220",
+      "instance_id": "pydata__xarray-7220",
+      "role": "related",
+      "upstream_revision": "3aa75c8d00a4a2d4acf10d80f76b937cadb666b7",
+      "version": "None"
+    }
+  ]
+}

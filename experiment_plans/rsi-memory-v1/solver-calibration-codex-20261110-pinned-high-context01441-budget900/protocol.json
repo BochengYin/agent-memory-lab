@@ -1,0 +1,162 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261110-pinned-high-context01441-budget900",
+  "template_status": "FROZEN_CONCRETE_NEW_CONDITION",
+  "objective": "Distinct original-core HIGH raw01441 gpt-5.6-sol/HIGH900 NONE condition, original fixed task/prompt/actor/image/hooks/evaluator/budgets. Explicit full-four-parameter declaration, no request-body or solver hint change. Derive from original core HIGH declaration after existing offline policy, never MED converter. No retry or replacement of failed MED.",
+  "parent_protocol": {
+    "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-pinned-medium-context01441-budget900/protocol.json",
+    "sha256": "61c3b369e20453b16e968c2e55ed807274908fbd2d61b09ea33563272cc05cc1"
+  },
+  "parent_result": {
+    "condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-medium-context01441-budget900/condition-closure-001.json",
+      "sha256": "79d88508a55c361038b1001d325525d330c3a4d0f227d8699a71267db0a2e34d"
+    },
+    "status": "CLOSED_STRICT_NONACCEPTED",
+    "valid_target_failures": 3,
+    "regression_passes": 3,
+    "confirmations_started": 0,
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-medium-context01441-budget900/reports/pinned-medium-final-001/report.json",
+      "sha256": "960e854c8ec9b3eef2c13375550ce3dc062f7e1c14811f031d35b28b61e1fc94"
+    },
+    "resource_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-medium-context01441-budget900/resource-absence-001.json",
+      "sha256": "2b2916cb886dcb4319189e4c0e68b84965f2974f68f776d78ecaa94c98f47b11"
+    },
+    "native_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-medium-context01441-budget900/final-native-client-audit-001.json",
+      "sha256": "05903f93c0bf486ac2fb3fb7b03ef48e8b616de90342babc9e409884140c4204"
+    }
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-pinned-high-context01441",
+  "model": "gpt-5.6-sol",
+  "effort": "high",
+  "neutral_plan_diagnostic_effort": "high",
+  "solver_image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+  "solver_lock": {
+    "path": "tools/memory_probe_solver_image/solver-image.lock.json",
+    "sha256": "0ce39e8ceec2df547f63894791c096221d73a793f9e7b4bdb59fb8b757977f0e"
+  },
+  "cli_version": "codex-cli 0.144.1",
+  "platform": "linux/arm64",
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "high",
+    "verbosity": "low"
+  },
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "high",
+    "verbosity": "low"
+  },
+  "frozen_actor_hook_evidence": {
+    "evidence_id": "codex-live-hooks-v1",
+    "provider_id": "codex",
+    "native_hook_contract_version": "codex-cli-0.144.1-hooks",
+    "content_sha256": "dd23c130a743ecc4baf7f4c9879cd66369c009078bc9ffa32a72d75cb408cbba",
+    "scope": "Exact existing actor identity retained; this condition still supports NONE diagnostic only, not source/capture/memory use."
+  },
+  "default_declared_edges_descriptor": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates.json",
+    "sha256": "3e94dc32b574940c2c11c2f4b2c00263c810911ee45e966961ac8bb0d11c7806"
+  },
+  "default_descriptor_policy": "No config declared_edges override; original default descriptor read by unchanged runner. Its content never enters the prompt.",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "supported_scope": "Original fixed task calibration NONE diagnostic HIGH only, no source/writer/capture/memory/trace, no native_client replacement/agent_policy/task_environment/source_package/declared_edges overrides. Static capture LOW derivation is not capture execution qualification.",
+  "activation_gate": [
+    "Parent rawMED condition CLOSED_STRICT_NONACCEPTED with own3valid targetFAIL/regPASS,0confirm,2PIDs+9ownedresources absent; exact closure/report/native audit/resource pins preserved. No failure relabeling or replacement.",
+    "Review and integrate finite HIGH adapter against exact current bases. HIGH factory derives only from original core HIGH three-parameter profile after existing offline policy; reject MED-marked input and identity crossing. Keep MED code/history and original raw native subset evidence unchanged.",
+    "Freeze actual HIGH source/test hashes and run old+new regressions with0skip. Future validation/source pins/counts mandatory, pending proof is not PASS. Original image782/CLI0.144.1/corehook actor and prompt/NONE/environment wrapper order unchanged.",
+    "Fresh own HIGH native preexisting-file UPDATE qualification must use actual public seed with original typed hooks + empty NONE setup and original paired start/run/finalize/parser through trusted gateway globals/process policy, planHIGH, actual efforthigh/modelgpt5.6sol/full4. Do not apply MED converter, new01591 binder, policy or environment hint.",
+    "Require natural nativeexit0/COMPLETED/EMPTYversionstderr and exact allowed runtime notice only; verify2request full4/body/inputprefix and original profile/image/hooks/NONE, actual preexisting UID/GID10001 mode0644 UPDATE under workspace0755, before/after content hashes/native file_change update/strictshlexcommand typedexit0/exactmarker+content assertion/matchingcustomoutput and independent ownedcleanup audit.",
+    "Fresh own HIGH2body TLS from qualified HIGH opaque inputs must pass unchanged captured bytes/fullJSON/raw equality, actual full4/NONE0/requestcap429/TLScleanup. No standalone GREEN/text control required; MED and old discovery remain historical, not HIGH qualification.",
+    "Freeze concrete HIGH protocol/config/exact final source/test set/image/core/qualification evidence before main. Mandatory independent native and paired TLS pins must exist/match; no null/default/fallback admission. No main cells before root review/GO.",
+    "Exactly3fresh serial screen cells, only3/3 target+regression+cleanup plus actualfull4/original image/actor/NONE/typedcompletion/formalevaluation/source audit unlocks5furtherfreshserial confirms. Require5/5 and all8disjoint runs/sessions. Hardmax8 starts includes invalid/interrupted; no replacements/rescue/budget extension/retry."
+  ],
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001",
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-high-context01441-budget900/implementation-seal-001.json",
+    "sha256": "fcd3a4836bd34d3884c52a6796d282e8521938461fcd2eb11b29d23c691ea918",
+    "status": "frozen_own_HIGH_regressions_raw01441_UPDATE_native_paired_TLS_PASS"
+  },
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "5ddfe3917424cb3c9a72b5bb9a3836ab5852d39dfe3f7b4228f6ab793921206a"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "29bd0f2c974bdbe17adc75e67945e260c12e390403fb675f13cfe35a31897268"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "48f426778bd90ad0ad6b3359dc8bf23bbbc2feb14e4800ee518a5cfd7b851901"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001/independent-native-update-audit-001.json",
+      "sha256": "cd02d0aed9566d3296353a559ec2c545f370ca13149c5e5aa10e7b6760c6d0e7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001/tls-tool-001/summary.json",
+      "sha256": "a6ef9f1efe28ccf96f5d4d5eb1cfce785f6036ee650082a2939102b008b0ec8e"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-high-context-qualification-20261110-001/harness-source-002/tls/input-tool-ready-001.json",
+      "sha256": "7b8c3b399b8cf1c6300bd7f9cd92959da89e3a09a463c23011096398a4275208"
+    }
+  ],
+  "history_policy": "All MED and earlier outcomes retained. Parent own3 targetFAIL/regPASS and0confirm are immutable; MED qualification is historical only and not HIGH qualification. Unknown usage is not zero; no replacement or same-condition lucky retry. Synthetic HIGH controls excluded main success/provider usage.",
+  "interpretation": "Only an original-task local NONE HIGH baseline if own3/3 plus five further5/5 meet frozen full4/original actor/image/evaluator/completion/cleanup gates. Not RSI, globally weakest agent, general reliability or a cause claim.",
+  "source_budget_note": "source_seconds900/source_attempts2 remain schema-required but unused; reader900/idle800/eval120/100requests/concurrency4/oneformal unchanged.",
+  "candidate_implementation_status": "frozen_own_HIGH_regressions_raw01441_UPDATE_native_paired_TLS_PASS",
+  "profile_derivation": {
+    "factory": "mark_high_context01441_profile",
+    "source": "original core HIGH3 declaration after existing offline policy",
+    "MED_converter_used": false,
+    "unique_marker": "// rsi-explicit-pinned-codex-high-context01441-v1\n"
+  },
+  "registered_at_utc": "2026-11-09T19:16:46.343282+00:00",
+  "qualification_observation": {
+    "native_update_actual_public_API": true,
+    "full_four_parameters_and_unchanged_body": true,
+    "independent_preexisting_UPDATE": true,
+    "MED_qualification_not_promoted": true,
+    "standalone_text_GREEN_control_required": false,
+    "generic_policy_used": false,
+    "main_cells_started_at_freeze": 0
+  }
+}

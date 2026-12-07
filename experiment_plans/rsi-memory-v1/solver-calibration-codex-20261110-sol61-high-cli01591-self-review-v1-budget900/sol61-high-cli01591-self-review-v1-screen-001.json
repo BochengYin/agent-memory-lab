@@ -1,0 +1,54 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "idle_seconds": 800,
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "agent_policy": {
+    "policy_id": "generic-self-review-v1",
+    "sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4"
+  },
+  "stage": "stage2-sol61-high-cli01591-self-review-v1-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-high-cli01591-self-review-v1-budget900/sol61-high-cli01591-self-review-v1-screen-001",
+  "profile_id": "codex-sol61-high-cli01591",
+  "native_client": "codex01591-high-none-v1",
+  "purpose": "Frozen protocol SHA256 476a162266e62893657b505be78470a1245767046ceaf01531fca66f6f2ed2e4. Distinct codex-sol61-high-cli01591+generic-self-review-v1, unchangedSELF479/suffix560, explicitreused1337/source55/no newtestrun. Originaltask/NONE/HIGH4/image77/client01591; originalbaselineprefix preserved, wholeprompt changed. Own3/3screen plus5furtherfreshconfirm, hardmax8invalidinclusive/no replacement/retry. Fixed900800120100/concurrency4/oneformal. Actualpairedreceipt+native/full4/eval/cleanup audit percell required.",
+  "cells": [
+    {
+      "cell_id": "cli01591-sol61-high-sr-v1-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "cli01591-sol61-high-sr-v1-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "cli01591-sol61-high-sr-v1-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

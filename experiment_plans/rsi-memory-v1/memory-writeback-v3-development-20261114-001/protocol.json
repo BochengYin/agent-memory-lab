@@ -1,0 +1,112 @@
+{
+  "benchmarks": {
+    "qualification": {
+      "projection_sha256": "eea2998d754eb90b2911e76d778add5de2815a47b794a22baa257fae006d1534",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/public/coding_tasks/numeric-source-v1.md",
+        "sha256": "79a33538b587859c52a85262b952097954848aea80c187f0e1f7df027e1c25a9"
+      },
+      "runtime_scenario_id": "memory-probe-v1-memory-probe-synthetic-v2-numeric-source-v1",
+      "scenario_id": "memory-probe-synthetic-v2",
+      "source_revision": "memory-probe-v1:sha256:e31a464a0d7060b6a577cfad4323b1bce081a47ee0e1e3b2f47407e05442abf2",
+      "task_id": "numeric-source-v1"
+    },
+    "source": {
+      "projection_sha256": "4e87d7ad89c68c133e4154a00f6a2b31a674d846928a2319d96f7ebe5b8b6671",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10/public/coding_tasks/exp-19487.md",
+        "sha256": "952916114c86699067118d754821defba5fcf4a05261c08528721d0f90508e4d"
+      },
+      "runtime_scenario_id": "memory-probe-v1-swe-context-sympy-10-exp-19487",
+      "scenario_id": "swe-context-sympy-10",
+      "source_revision": "memory-probe-v1:sha256:157334ca2e7094007fb8b7b745bca447c367e89327fc6bf01989549115c95a45",
+      "task_id": "exp-19487"
+    }
+  },
+  "capture_budget_scope": "Existing separate source-only read-only writeback phase after successful one900 solve/eval. No capture phase or extra90 is added to the original target reader900 budget.",
+  "capture_format": "transferable-lesson-v2",
+  "capture_seconds": 90,
+  "capture_strategy": {
+    "base_prompt_builder": "build_transferable_capture_prompt",
+    "capture_format": "transferable-lesson-v2",
+    "capture_schema": "memory-probe/transferable-capture/v2",
+    "card_schema": "memory-probe/transferable-lesson/v2",
+    "observation_scope": "source_public_request_successful_code_recorded_public_checks_and_pass_flags_only",
+    "prompt_composition": "unchanged_default_v2_prompt+fixed_strategy_protocol",
+    "protocol": "\n\nSource writeback strategy: transferable-derived-laws-v3\nUse only the current source's public request, successful code, recorded public checks, and the released fact that both source check groups passed. Do not inspect or anticipate a target task, private evaluation material, reference answers, or future failure reports.\nWithin the existing invariant field, separate 'Observed:' from 'Inferred (domain/conditions):'. Observed records what this source actually demonstrated, including its limited input domain. For Inferred, state at most one or two useful consequences justified by the public contract or successful code. Consider composition, an inverse only where defined, roundtrip, or cancellation laws when applicable; do not force every category. State each consequence's domain, assumptions, order constraints and failure conditions. A derived law is a hypothesis under those conditions: it is not an observed test result and does not establish that all consumers currently implement it. If a useful law cannot be justified, explicitly say it is not established rather than guessing a rule or inventing reversibility.\nUse affected_surfaces to identify consumers or calling layers supported by the public source, with a brief reason the invariant could matter there. Distinguish an effect already observed from a consequence a consumer might need to support; do not invent consumer names or prescribe a repair for an unseen task. In verification_contexts, describe concrete ways to check or falsify the proposed consequences: meaningful composed, nested, caller, default-argument or boundary contexts. Give a concise public-contract reason for the expected behavior, and label each context observed or not yet verified. Never mark an unexecuted check as observed.\nKeep all content in the existing fields and their unchanged byte and item limits; add no schema keys. Put exclusions and preservation obligations in do_not_apply_when and preserve. Prefer a short, bounded, conditional lesson to a list of patch steps. This capture is for recording source evidence, not running new experiments: obey the original read-only and output-file-only restrictions. Source success alone does not prove transfer or consumer correctness.",
+    "protocol_bytes": 2232,
+    "protocol_sha256": "1001888a628beec4bc2eeaa6934e92361138ee3093102efd5183c6fc033d6ff3",
+    "reader_schema_changed": false,
+    "schema": "rsi-memory-v1.capture-strategy/v1",
+    "sha256": "6209153cf56bafa4ca76cfdadb6ecbd4a3a86b31ed7b5a4901d908bdabf477c3",
+    "strategy_id": "transferable-derived-laws-v3"
+  },
+  "card_schema": "memory-probe/transferable-lesson/v2",
+  "cohort_id": "writeback-v3-derived-laws-source-development-20261114-001",
+  "configs": {
+    "qualification": {
+      "path": "experiment_plans/rsi-memory-v1/memory-writeback-v3-development-20261114-001/qualification-001.json",
+      "sha256": "64d5ae96717a9efff496d80b68079680b58d5b8600c5411db833bd2ef8e9febf"
+    },
+    "source": {
+      "path": "experiment_plans/rsi-memory-v1/memory-writeback-v3-development-20261114-001/source-001.json",
+      "sha256": "b609b8a2b44e4c0c72c2b0849841a7a04488441dae967ee38604c3b179e9719a"
+    }
+  },
+  "evaluation_seconds": 120,
+  "formal_evaluations_per_source": 1,
+  "held_out_admitted": false,
+  "historical_results_pooled": false,
+  "idle_seconds": 800,
+  "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "interpretation": "Card remains v2. New finite strategy distinguishes Observed facts and domain-qualified Inferred composition/inverse/roundtrip laws and public consumers. Inference is not a claim consumers already implement it. Source success is not transfer or stable-reader evidence. Fresh source solution plus writer is a bundle versus historical3fb unless snapshots match.",
+  "later_reader_plan": "Register a separate source-admitted new/old/NONE experiment only after real new card exists and is audited; retain original rel19484 target+fixed8 regression, reader Sol61 MED one900, newauthor3060 and no extra target capture. Three fresh candidate then five only if all3 pass; original goal weaker stable agent/effort remains unfinished.",
+  "max_source_quality_starts_including_invalid": 2,
+  "model": "gpt-6.1-sol",
+  "native_cli_version": "codex-cli 0.159.1",
+  "native_client": "codex01591-memory-v2",
+  "phase_counts": {
+    "qualification": 1,
+    "source": 1
+  },
+  "phase_order": [
+    "qualification",
+    "source_if_qualified"
+  ],
+  "preceding_closed_implementation": {
+    "path": "artifacts/rsi-memory-v1/codex-lessons-public-challenges-v1-development-20261113-001/cohort-closure-001.json",
+    "sha256": "aeef7094ef30560edc75bea884b97c317bf0abd13c215508059e643172054a5c"
+  },
+  "profile_id": "codex-sol61-medium-memory-v2",
+  "provider_concurrency": 4,
+  "provider_requests_per_phase": 100,
+  "recorded_at_utc": "2026-11-13T13:58:07.203539+00:00",
+  "retention_admitted": false,
+  "retries_or_replacements": 0,
+  "schema": "rsi-memory-v1.source-writeback-strategy-protocol/v1",
+  "solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "solver_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "solver_seconds": 900,
+  "source_attempts": 1,
+  "source_pool": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v3-derived-laws-source-pool-20261114-001.json",
+    "sha256": "ed89ea3b48e8442e121a08a2633c4b4eebeb3b089464727c3cfaa95e33eb11a3"
+  },
+  "source_qualification_rule": "One public source must complete actual MED solve, unchanged authoritative T/R, separate LOW90 capture, exact strategy/prompt and18 typed read-only evidence, card parse/persist/strict admission/cleanup/sourcefreeze/FIRST PASS before the real source starts. No rescue, retry, replacement, hand-authored card or target supplied to writer.",
+  "status": "PROSPECTIVELY_REGISTERED_AWAITING_FINAL_FREEZE",
+  "writer_knowledge_scope": "Only selected source public request, successful code, recorded public checks and passed flags; harness descriptor/target spec/private guards/reference answers/future failures never enter capture prompt.",
+  "writer_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "low",
+    "verbosity": "low"
+  }
+}

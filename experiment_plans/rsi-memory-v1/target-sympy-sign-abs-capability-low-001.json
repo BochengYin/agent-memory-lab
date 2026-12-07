@@ -1,0 +1,26 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sympy-sign-abs-capability-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sympy-sign-abs-capability-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "purpose": "One development-only unconditioned capability calibration on the publicly screened original sign/Abs target rel-19484, conditional on its provider-free baseline qualification. Its original chronological source exp-19487 concerns zero-safe sign rewriting; the target already contains that production implementation, so a transfer benefit is not assumed. This read-only target probe receives no source memory, prior target patch, diagnostic answer or private evaluator body. If this low-effort none control passes, do not use this task as evidence of repair-completion memory gain. It is not held-out confirmation or official benchmark scoring. Preserve every assigned outcome.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-capability-low-none-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    }
+  ]
+}

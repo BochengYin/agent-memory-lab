@@ -1,0 +1,341 @@
+schema_version: 2
+scenario_id: swe-context-pylint-online10-v1
+version: 1.0.0
+source_revision: membench-chain-sha256:85fd032a93ffbac96c679f2493b83c7c07137d9b14dea2c64fab634ae3680b88
+repository_source_path: public/repository
+candidate_python_path: .
+code_state_policy: reset
+coding_tasks:
+- coding_task_id: seq-5859
+  position: 1
+  specification_path: public/coding_tasks/seq-5859.md
+  reference_solution_path: private/reference_solutions/seq-5859
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 68b299e46b737071b976e8d8e881cb117616fa77
+    upstream_revision: 182cc539b8154c0710fcea7e522267e42eba8899
+- coding_task_id: seq-6386
+  position: 2
+  specification_path: public/coding_tasks/seq-6386.md
+  reference_solution_path: private/reference_solutions/seq-6386
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: f3dc20bf05167e5b0b040e104e909edd7dd5b5c2
+    upstream_revision: 754b487f4d892e3d4872b6fc7468a71db4e31c13
+- coding_task_id: seq-6506
+  position: 3
+  specification_path: public/coding_tasks/seq-6506.md
+  reference_solution_path: private/reference_solutions/seq-6506
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 92e4b5bde22d509f13ac490846dc1e0a8624eddc
+    upstream_revision: 0a4204fd7555cfedd43f43017c94d24ef48244a5
+- coding_task_id: seq-6528
+  position: 4
+  specification_path: public/coding_tasks/seq-6528.md
+  reference_solution_path: private/reference_solutions/seq-6528
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: b097e33d61e2f392954e29dce557939d2b2b1574
+    upstream_revision: 273a8b25620467c1e5686aa8d2a1dbb8c02c78d0
+- coding_task_id: seq-6903
+  position: 5
+  specification_path: public/coding_tasks/seq-6903.md
+  reference_solution_path: private/reference_solutions/seq-6903
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 8b0c7467dbc19c8e2f81e495e135e0e1a1669c16
+    upstream_revision: ca80f03a43bc39e4cc2c67dc99817b3c9f13b8a6
+- coding_task_id: seq-7080
+  position: 6
+  specification_path: public/coding_tasks/seq-7080.md
+  reference_solution_path: private/reference_solutions/seq-7080
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 322a1580f5d283b8d803f64c8a66b31d63debd5e
+    upstream_revision: 3c5eca2ded3dd2b59ebaf23eb289453b5d2930f0
+- coding_task_id: seq-7114
+  position: 7
+  specification_path: public/coding_tasks/seq-7114.md
+  reference_solution_path: private/reference_solutions/seq-7114
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 54e194133aa40c43e496374b5dc08930c54e4ed3
+    upstream_revision: 397c1703e8ae6349d33f7b99f45b2ccaf581e666
+- coding_task_id: seq-7228
+  position: 8
+  specification_path: public/coding_tasks/seq-7228.md
+  reference_solution_path: private/reference_solutions/seq-7228
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 5af03020dce461e78ac7d90c098ee135d89d0334
+    upstream_revision: d597f252915ddcaaa15ccdfcb35670152cb83587
+- coding_task_id: seq-7277
+  position: 9
+  specification_path: public/coding_tasks/seq-7277.md
+  reference_solution_path: private/reference_solutions/seq-7277
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: e70817b2fe1a6397b6976122e2e13de002b5882e
+    upstream_revision: 684a1d6aa0a6791e20078bc524f97c8906332390
+- coding_task_id: seq-8898
+  position: 10
+  specification_path: public/coding_tasks/seq-8898.md
+  reference_solution_path: private/reference_solutions/seq-8898
+  repository_source:
+    bundle_path: private/repository_bundles/repository.bundle
+    content_sha256: 6447c23dd3cba6c886d44e0542894dee684b891834c556747cc684b01a400e38
+    revision: 65af43c1f5723e8df05acdd5a710b23dadcc2857
+    upstream_revision: 1f8c4d9eb185c16a2c1d881c054f015e1c2eb334
+authoritative_guards:
+- guard_id: seq-5859-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-5859.patch
+  content_sha256: fe4a17f367335844b29ea0b9b4a7cea04bd17435c5ff0911a22ceb550dc9ecb6
+  evaluator_mount_path: /authoritative/hidden/seq-5859.patch
+  selector: seq-5859.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 1
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/checkers/unittest_misc.py::TestFixme::test_non_alphanumeric_codetag
+    pass_to_pass:
+    - tests/checkers/unittest_misc.py::TestFixme::test_absent_codetag
+    - tests/checkers/unittest_misc.py::TestFixme::test_dont_trigger_on_todoist
+    - tests/checkers/unittest_misc.py::TestFixme::test_fixme_with_message
+    - tests/checkers/unittest_misc.py::TestFixme::test_issue_2321_should_not_trigger
+    - tests/checkers/unittest_misc.py::TestFixme::test_issue_2321_should_trigger
+    - tests/checkers/unittest_misc.py::TestFixme::test_other_present_codetag
+    - tests/checkers/unittest_misc.py::TestFixme::test_todo_without_message
+    - tests/checkers/unittest_misc.py::TestFixme::test_without_space_fixme
+- guard_id: seq-6386-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-6386.patch
+  content_sha256: 3759937a5549ed383ea878200baaced050baded89ce76ae9687b3f5e6604111c
+  evaluator_mount_path: /authoritative/hidden/seq-6386.patch
+  selector: seq-6386.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 2
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/config/test_config.py::test_short_verbose
+    pass_to_pass:
+    - tests/config/test_config.py::test_can_read_toml_env_variable
+    - tests/config/test_config.py::test_unknown_confidence
+    - tests/config/test_config.py::test_unknown_message_id
+    - tests/config/test_config.py::test_unknown_option_name
+    - tests/config/test_config.py::test_unknown_py_version
+    - tests/config/test_config.py::test_unknown_short_option_name
+    - tests/config/test_config.py::test_unknown_yes_no
+- guard_id: seq-6506-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-6506.patch
+  content_sha256: 08e5ea1feacdc2887a803130160708ac71a3ac0479b4a95254ae65d7012d8404
+  evaluator_mount_path: /authoritative/hidden/seq-6506.patch
+  selector: seq-6506.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 3
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/config/test_config.py::test_unknown_option_name
+    - tests/config/test_config.py::test_unknown_short_option_name
+    pass_to_pass:
+    - tests/config/test_config.py::test_can_read_toml_env_variable
+    - tests/config/test_config.py::test_short_verbose
+    - tests/config/test_config.py::test_unknown_confidence
+    - tests/config/test_config.py::test_unknown_message_id
+    - tests/config/test_config.py::test_unknown_py_version
+    - tests/config/test_config.py::test_unknown_yes_no
+- guard_id: seq-6528-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-6528.patch
+  content_sha256: ad226b44584268da8913bf72e2e537e45fd6b0aa2f94c6d57855727b28dc4290
+  evaluator_mount_path: /authoritative/hidden/seq-6528.patch
+  selector: seq-6528.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 4
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/lint/unittest_lint.py::test_recursive_ignore[--ignore-ignored_subdirectory]
+    - tests/lint/unittest_lint.py::test_recursive_ignore[--ignore-patterns-ignored_*]
+    - tests/test_self.py::TestRunTC::test_ignore_recursive
+    - tests/test_self.py::TestRunTC::test_ignore_pattern_recursive
+    pass_to_pass:
+    - tests/lint/unittest_lint.py::test_addmessage
+    - tests/lint/unittest_lint.py::test_addmessage_invalid
+    - tests/lint/unittest_lint.py::test_analyze_explicit_script
+    - tests/lint/unittest_lint.py::test_by_module_statement_value
+    - tests/lint/unittest_lint.py::test_custom_should_analyze_file
+    - tests/lint/unittest_lint.py::test_disable_alot
+    - tests/lint/unittest_lint.py::test_disable_similar
+    - tests/lint/unittest_lint.py::test_enable_by_symbol
+- guard_id: seq-6903-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-6903.patch
+  content_sha256: e69b5e44c833af7f8d83cc91d97fe7bf7ac47ac1c24bfa8ab2a3ee47cd60121a
+  evaluator_mount_path: /authoritative/hidden/seq-6903.patch
+  selector: seq-6903.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 5
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_pylint_runners.py::test_pylint_run_jobs_equal_zero_dont_crash_with_cpu_fraction
+    pass_to_pass:
+    - tests/test_pylint_runners.py::test_runner[run_epylint]
+    - tests/test_pylint_runners.py::test_runner[run_pylint]
+    - tests/test_pylint_runners.py::test_runner[run_pyreverse]
+    - tests/test_pylint_runners.py::test_runner[run_symilar]
+    - tests/test_pylint_runners.py::test_runner_with_arguments[run_epylint]
+    - tests/test_pylint_runners.py::test_runner_with_arguments[run_pylint]
+    - tests/test_pylint_runners.py::test_runner_with_arguments[run_pyreverse]
+    - tests/test_pylint_runners.py::test_runner_with_arguments[run_symilar]
+- guard_id: seq-7080-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7080.patch
+  content_sha256: 7d42b9582d23667623d84307132d46e63588cbcfe63c35bccb7a52940bf5ca08
+  evaluator_mount_path: /authoritative/hidden/seq-7080.patch
+  selector: seq-7080.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 6
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_self.py::TestRunTC::test_ignore_path_recursive_current_dir
+    pass_to_pass:
+    - tests/test_self.py::TestCallbackOptions::test_enable_all_extensions
+    - tests/test_self.py::TestCallbackOptions::test_errors_only
+    - tests/test_self.py::TestCallbackOptions::test_errors_only_functions_as_disable
+    - tests/test_self.py::TestCallbackOptions::test_generate_config_disable_symbolic_names
+    - tests/test_self.py::TestCallbackOptions::test_generate_rcfile
+    - tests/test_self.py::TestCallbackOptions::test_help_msg[args0-:unreachable
+    - tests/test_self.py::TestCallbackOptions::test_help_msg[args1-No
+    - 'tests/test_self.py::TestCallbackOptions::test_help_msg[args2---help-msg:'
+- guard_id: seq-7114-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7114.patch
+  content_sha256: 5888a025fcb1f6a30b86645b104a2ae93d75bada2575af10357bb548af5c3deb
+  evaluator_mount_path: /authoritative/hidden/seq-7114.patch
+  selector: seq-7114.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 7
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/lint/unittest_lint.py::test_identically_named_nested_module
+    pass_to_pass:
+    - tests/checkers/unittest_imports.py::TestImportsChecker::test_relative_beyond_top_level
+    - tests/checkers/unittest_imports.py::TestImportsChecker::test_relative_beyond_top_level_four
+    - tests/checkers/unittest_imports.py::TestImportsChecker::test_relative_beyond_top_level_three
+    - tests/lint/unittest_lint.py::test_addmessage
+    - tests/lint/unittest_lint.py::test_addmessage_invalid
+    - tests/lint/unittest_lint.py::test_analyze_explicit_script
+    - tests/lint/unittest_lint.py::test_by_module_statement_value
+    - tests/lint/unittest_lint.py::test_disable_alot
+- guard_id: seq-7228-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7228.patch
+  content_sha256: da6f88243695cdc4b089df886b2cd1ed73b1541ca257addf42533f3e01a83939
+  evaluator_mount_path: /authoritative/hidden/seq-7228.patch
+  selector: seq-7228.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 8
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/config/test_config.py::test_regex_error
+    - tests/config/test_config.py::test_csv_regex_error
+    pass_to_pass:
+    - tests/config/test_config.py::test_argument_separator
+    - tests/config/test_config.py::test_can_read_toml_env_variable
+    - tests/config/test_config.py::test_empty_confidence
+    - tests/config/test_config.py::test_short_verbose
+    - tests/config/test_config.py::test_unknown_confidence
+    - tests/config/test_config.py::test_unknown_message_id
+    - tests/config/test_config.py::test_unknown_option_name
+    - tests/config/test_config.py::test_unknown_py_version
+- guard_id: seq-7277-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-7277.patch
+  content_sha256: 32c91de7c3e0e1db80bb20d55d12607843b499e67cd33f5589ebc53b0d7c370c
+  evaluator_mount_path: /authoritative/hidden/seq-7277.patch
+  selector: seq-7277.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 9
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/test_self.py::TestRunTC::test_modify_sys_path
+    pass_to_pass:
+    - tests/test_self.py::TestCallbackOptions::test_enable_all_extensions
+    - tests/test_self.py::TestCallbackOptions::test_errors_only
+    - tests/test_self.py::TestCallbackOptions::test_errors_only_functions_as_disable
+    - tests/test_self.py::TestCallbackOptions::test_generate_config_disable_symbolic_names
+    - tests/test_self.py::TestCallbackOptions::test_generate_rcfile
+    - tests/test_self.py::TestCallbackOptions::test_help_msg[args0-:unreachable
+    - tests/test_self.py::TestCallbackOptions::test_help_msg[args1-No
+    - 'tests/test_self.py::TestCallbackOptions::test_help_msg[args2---help-msg:'
+- guard_id: seq-8898-repository-tests
+  visibility: hidden
+  source_path: private/hidden_tests/seq-8898.patch
+  content_sha256: 0fa5d0f2e19d994ed7a5b0450f502b986cb3dc862f83ee7cbc96676210012b10
+  evaluator_mount_path: /authoritative/hidden/seq-8898.patch
+  selector: seq-8898.patch
+  role: both
+  flaky_policy: stable
+  expected_phase: all_snapshots
+  active_task_positions:
+  - 10
+  repository_test:
+    runner: swebench_pytest
+    fail_to_pass:
+    - tests/config/test_config.py::test_csv_regex_error
+    pass_to_pass:
+    - tests/config/test_config.py::test_argument_separator
+    - tests/config/test_config.py::test_can_read_toml_env_variable
+    - tests/config/test_config.py::test_clear_cache_post_run
+    - tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo,
+    - tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo,bar-expected1]
+    - tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo-expected0]
+    - tests/config/test_config.py::test_disable_before_enable_all_takes_effect
+    - tests/config/test_config.py::test_empty_confidence

@@ -1,0 +1,79 @@
+{
+  "pair_map": {},
+  "schema_version": 1,
+  "source": "SWE-ContextBench 5bec275a2095768a53ac804ae4fdf90b1723b8af (MIT)",
+  "source_chain_sha256": "f9565d400357d11c9e95bfcd567f12abe8fb31fc01f93473b623ee177f3c25c7",
+  "source_world": "swe-context-pytest-online10-v1",
+  "steps": [
+    {
+      "coding_task_id": "seq-7236",
+      "instance_id": "pytest-dev__pytest-7236",
+      "role": "experience",
+      "upstream_revision": "c98bc4cd3d687fe9b392d8eecd905627191d4f06",
+      "version": "5.4"
+    },
+    {
+      "coding_task_id": "seq-7373",
+      "instance_id": "pytest-dev__pytest-7373",
+      "role": "experience",
+      "upstream_revision": "7b77fc086aab8b3a8ebc890200371884555eea1e",
+      "version": "5.4"
+    },
+    {
+      "coding_task_id": "seq-7432",
+      "instance_id": "pytest-dev__pytest-7432",
+      "role": "experience",
+      "upstream_revision": "e6e300e729dd33956e5448d8be9a0b1540b4e53a",
+      "version": "5.4"
+    },
+    {
+      "coding_task_id": "seq-7490",
+      "instance_id": "pytest-dev__pytest-7490",
+      "role": "experience",
+      "upstream_revision": "7f7a36478abe7dd1fa993b115d22606aa0e35e88",
+      "version": "6.0"
+    },
+    {
+      "coding_task_id": "seq-7571",
+      "instance_id": "pytest-dev__pytest-7571",
+      "role": "experience",
+      "upstream_revision": "422685d0bdc110547535036c1ff398b5e1c44145",
+      "version": "6.0"
+    },
+    {
+      "coding_task_id": "seq-8399",
+      "instance_id": "pytest-dev__pytest-8399",
+      "role": "experience",
+      "upstream_revision": "6e7dc8bac831cd8cf7a53b08efa366bd84f0c0fe",
+      "version": "6.3"
+    },
+    {
+      "coding_task_id": "seq-8906",
+      "instance_id": "pytest-dev__pytest-8906",
+      "role": "experience",
+      "upstream_revision": "69356d20cfee9a81972dcbf93d8caf9eabe113e8",
+      "version": "7.0"
+    },
+    {
+      "coding_task_id": "seq-10051",
+      "instance_id": "pytest-dev__pytest-10051",
+      "role": "experience",
+      "upstream_revision": "aa55975c7d3f6c9f6d7f68accc41bb7cadf0eb9a",
+      "version": "7.2"
+    },
+    {
+      "coding_task_id": "seq-10081",
+      "instance_id": "pytest-dev__pytest-10081",
+      "role": "experience",
+      "upstream_revision": "da9a2b584eb7a6c7e924b2621ed0ddaeca0a7bea",
+      "version": "7.2"
+    },
+    {
+      "coding_task_id": "seq-10356",
+      "instance_id": "pytest-dev__pytest-10356",
+      "role": "experience",
+      "upstream_revision": "3c1534944cbd34e8a41bc9e76818018fadefc9a1",
+      "version": "7.2"
+    }
+  ]
+}

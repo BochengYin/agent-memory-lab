@@ -1,0 +1,57 @@
+{
+  "agent_workflow": {
+    "sha256": "31f8e48d1c6527b1d5653672c96658030b509e25b4a8302b614f58ec00157efd",
+    "workflow_id": "codex-lessons-public-challenges-v1"
+  },
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "lessons-challenges-control-r1",
+      "family": "lessons-public-challenges-development",
+      "repetition": 1,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "lessons-challenges-control-r2",
+      "family": "lessons-public-challenges-development",
+      "repetition": 2,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "lessons-challenges-control-r3",
+      "family": "lessons-public-challenges-development",
+      "repetition": 3,
+      "role": "calibration",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/codex-lessons-public-challenges-v1-development-20261113-001/control-001",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "purpose": "DEVELOPMENT ONLY: prospectively registered admitted source lessons plus executed public composition checks; same original task/fixed regressions and one900 lease. No held-out or global-weakest claim.",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 900,
+  "stage": "stage2-lessons-challenges-control-001",
+  "workflow_context": {
+    "mode": "none"
+  }
+}

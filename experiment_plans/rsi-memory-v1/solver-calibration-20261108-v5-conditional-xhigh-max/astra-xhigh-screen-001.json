@@ -1,0 +1,45 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "stage": "stage2-solver-calibration-conditional-astra-xhigh-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-20261108-v5-conditional-xhigh-max/astra-xhigh-screen-001",
+  "profile_id": "codex-astra-xhigh",
+  "idle_seconds": 800,
+  "purpose": "CONDITIONAL fallback preparation only: do not dispatch if V4 confirms5/5. Consider only after all five V4 confirmations close, strict nonacceptance is retained, every live stage is terminal and cleanup/readiness is proven. codex-astra-xhigh; 3 new predeclared fresh screen sessions, no memory, unchanged original rel-19484 prompt and fixed1F2P+8P2P. Budget900solver/800idle/source900unused/eval120/100requests/one formal submission. Astra/xhigh registration and seven-file integration remain pending root review after all live work closes. ProtocolSHA256 a06bbfee2023fd4d35405fb08cb4c4ffcafa8f0a4bdda00895134dc324a5f2a9. Across both profiles maximum16 started cells; require ownscreen3/3 before five further serial-alone confirmations. Preserve failed V4 confirmations, never repeat failed same900medium, no retry-until-lucky. Local task-specific configuration evidence only, not globally weakest, memory efficacy or an effort-effect claim.",
+  "cells": [
+    {
+      "cell_id": "sympy-sign-abs-astra-xhigh-conditional900-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "sympy-sign-abs-astra-xhigh-conditional900-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "sympy-sign-abs-astra-xhigh-conditional900-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

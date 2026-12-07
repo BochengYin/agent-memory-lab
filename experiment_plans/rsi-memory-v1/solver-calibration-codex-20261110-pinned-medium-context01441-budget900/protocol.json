@@ -1,0 +1,158 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-codex-20261110-pinned-medium-context01441-budget900",
+  "template_status": "FROZEN_CONCRETE_NEW_CONDITION",
+  "objective": "Distinct explicit full-four-parameter raw pinned gpt-5.6-sol/MEDIUM/CLI0.144.1 baseline on the original task; request body, existing frozen actor/hook/NONE and original prompt wrappers remain unchanged. This is not a retry or replacement of a prior failed condition.",
+  "parent_protocol": {
+    "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/protocol.json",
+    "sha256": "6a80cb0dc8075e0279e3f63df3873cc542aa103f4c1e7ead1105f4e051dcc098"
+  },
+  "parent_result": {
+    "condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/condition-closure-001.json",
+      "sha256": "c6942162263a5c1186b3d31ffb6515f2035b5aa45cd9ddb3672baa8d4c8d4f3b"
+    },
+    "status": "CLOSED_STRICT_NONACCEPTED",
+    "valid_target_failures": 3,
+    "regression_passes": 3,
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/reports/local-validation-final-001/report.json",
+      "sha256": "f4aeccefa3e2d11dd9c6c5a2a3aa7414fab801b97ef05e9c542730cc035dab33"
+    },
+    "native_policy_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/final-native-client-audit-001.json",
+      "sha256": "c548f4456fce17983f90270dae6e6965f3c89afd64ba5d589287ca5dcefc141f"
+    },
+    "resource_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-local-validation-v1-budget900/resource-absence-001.json",
+      "sha256": "e39da7530d8ce522a4bccd7d052b02210b1488bc1913d76292d21c8f618ab4f1"
+    }
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-pinned-medium-context01441",
+  "model": "gpt-5.6-sol",
+  "effort": "medium",
+  "neutral_plan_diagnostic_effort": "medium",
+  "solver_image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+  "solver_lock": {
+    "path": "tools/memory_probe_solver_image/solver-image.lock.json",
+    "sha256": "0ce39e8ceec2df547f63894791c096221d73a793f9e7b4bdb59fb8b757977f0e"
+  },
+  "cli_version": "codex-cli 0.144.1",
+  "platform": "linux/arm64",
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "frozen_actor_hook_evidence": {
+    "evidence_id": "codex-live-hooks-v1",
+    "provider_id": "codex",
+    "native_hook_contract_version": "codex-cli-0.144.1-hooks",
+    "content_sha256": "dd23c130a743ecc4baf7f4c9879cd66369c009078bc9ffa32a72d75cb408cbba",
+    "scope": "Exact existing actor identity retained; this condition still supports NONE diagnostic only, not source/capture/memory use."
+  },
+  "default_declared_edges_descriptor": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates.json",
+    "sha256": "3e94dc32b574940c2c11c2f4b2c00263c810911ee45e966961ac8bb0d11c7806"
+  },
+  "default_descriptor_policy": "No config declared_edges override; original default descriptor read by unchanged runner. Its content never enters the prompt.",
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "supported_scope": "Original task calibration-role NONE diagnostic only; source/writer/capture/memory/trace/task_environment/source_package/native-client replacement/agent-policy/custom declared-edges are unsupported. Static LOW profile derivation is not capture execution authorization.",
+  "activation_gate": [
+    "Parent local-validation condition terminal strict nonaccepted; exact report/native audit/worker and owned-resource absence pinned. Preserve every historical failure and invalid start without relabeling or replacement.",
+    "Integrate only reviewed production002 and tests against exact bases. Freeze actual source hashes, original solver image/lock/CLI and whole original benchmark/evaluator semantics; run old and new regressions before native qualification.",
+    "Use fresh own raw01441 frozen-actor hook evidence, empty NONE setup, original Python3.9 environment suffix and empty TASK_START wrapper order. Do not use the newCLI01591 binder, substitute its tool namespace/schema, strip or rewrite body parameters, widen routes, or transfer its hook proof.",
+    "Fresh synthetic native public start/run/finalize must naturally exit0, parse COMPLETED, show exact version with EMPTY versionstderr and allowed exact reviewed runtime notice only; verify model/full4 on both request bodies and exact owned cleanup.",
+    "Fresh actual tools.apply_patch UPDATE must change a pre-existing UID/GID10001 mode0644 workspace0755 file; independently verify before/after content hashes, native file_change update, typed command exit0/exact marker/content assertion and structured custom output.",
+    "Fresh own GREEN production TLS replay must preserve full raw body and JSON semantics, observe all four parameters, canonical NONE assigned false/injected0 and extra request429. Old discovery may establish shape or a gateway-only contract, never native/task qualification.",
+    "Freeze mandatory implementation/validation/native/tool-independent/TLS evidence pins and concrete configs before any main start. No missing or null required evidence may dispatch.",
+    "Run exactly3 fresh serial screen cells. Only3/3 target+regression+cleanup plus actual model/full4/original image/actor/NONE/typed completion/formal evaluation/source identity permits5 further fresh serial confirms; require5/5 and all8 disjoint unique runs/sessions. Hardmax8 includes invalid/interrupted; no replacements, retries, rescue, or budget extension."
+  ],
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001",
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-pinned-medium-context01441-budget900/implementation-seal-001.json",
+    "sha256": "b320c816c71cd180c893539543296a5763ed6115e7e91a5afcb3426950f7412f",
+    "status": "frozen1255PASS_own_raw01441_UPDATE_native_and_GREEN_tool_TLS_PASS"
+  },
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "848dda7d2dc55ecfd8c16b3d3d9363c11b788023f7698c2cea9afb870b3c080e"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "1ba000db55b542c9708bd15e9a9f7798c51be10fe43fea91d18a18dafb5ac436"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "0801a990335963ad7b42d6875bb2a4cc539c2d0efe82bd1b068da85fb91e92fb"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/independent-native-update-audit-001.json",
+      "sha256": "45a79624358cb1403b209748a62112f8b5d1942273cc6431daf445d680da3793"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/tls-text-green-001/summary.json",
+      "sha256": "0768949b85e6cf1f324261108dc236c76e90c96903cdefdb50828b5fbdbc91a5"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/tls-tool-001/summary.json",
+      "sha256": "949d8892552e0e4a72e387423d0084879678a3713c90daef4dea13a53c6e2839"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01441-pinned-medium-context-qualification-20261110-001/harness-source-004/tls/input-tool-ready-001.json",
+      "sha256": "4c9a19ef94c7f51a6d479c1cc442ae948f351cfdab68e748df77562e5543c1c5"
+    }
+  ],
+  "history_policy": "Preserve prior vanilla and policy failures, prior self-review infrastructure-invalid/no-evaluation start, old raw01441 discovery/RED and all prior controls. No quality failure relabeling or unknown usage as zero; synthetic controls excluded main success and usage. Parent closed local-validation adds3 evaluated target failures; do not alter earlier counts.",
+  "interpretation": "If own3/3 plus further5/5 meet all frozen gates, establish only this original-task local NONE baseline. No RSI, global weakest-agent, task-general reliability or causal explanation claim.",
+  "source_budget_note": "source_seconds900/source_attempts2 remain schema-required but unused; reader900/idle800/eval120/100requests/concurrency4/oneformal unchanged.",
+  "registered_at_utc": "2026-11-09T18:42:31.204503+00:00",
+  "candidate_implementation_status": "frozen1255PASS_own_raw01441_UPDATE_native_and_GREEN_tool_TLS_PASS",
+  "qualification_observation": {
+    "native_update_actual_public_API": true,
+    "full_four_parameters_and_unchanged_body": true,
+    "independent_preexisting_UPDATE": true,
+    "GREEN_gateway_only_is_not_native_task_success": true,
+    "generic_policy_used": false,
+    "main_cells_started_at_freeze": 0
+  }
+}

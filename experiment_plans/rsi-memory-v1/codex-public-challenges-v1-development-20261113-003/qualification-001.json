@@ -1,0 +1,32 @@
+{
+  "agent_workflow": {
+    "sha256": "c87cb3ce62da0b64d4c3954f7d71a31b85d4292fba41c509bbc5a8aba8fcf9cd",
+    "workflow_id": "codex-public-checker-challenges-v1"
+  },
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "public-challenges3-qualification-r1",
+      "family": "excluded-public-qualification",
+      "repetition": 1,
+      "role": "calibration",
+      "scenario_id": "memory-probe-synthetic-v2",
+      "task_id": "numeric-unrelated"
+    }
+  ],
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-none-v1",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/codex-public-challenges-v1-development-20261113-003/qualification-001",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "purpose": "Prospective implementation003: independent host receipt1MiB; all model inputs, shared900/1004, oneformal, originaltests unchanged. Prior002 invalid metadata-cap attempt retained; no replacement/pooling. qualification",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 2,
+  "source_seconds": 900,
+  "stage": "stage2-public-challenges-qualification-003"
+}

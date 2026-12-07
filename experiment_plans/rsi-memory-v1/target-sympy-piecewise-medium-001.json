@@ -1,0 +1,36 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sympy-piecewise-target-medium-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sympy-piecewise-medium-001",
+  "profile_id": "codex-pinned-medium",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Same-model effort calibration on the same development transfer as pinned-low. None and original source-card arms keep the target, solver model, original code, one-candidate request/time caps, evaluator and offline policy fixed; only requested diagnostic effort changes from the preceding low pair. Actual effort must be verified from gateway observation. Different effort does not imply equal monetary or compute cost.",
+  "cells": [
+    {
+      "cell_id": "target-sympy-rel-9384-matched-medium-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-9384",
+      "family": "sympy-assumptions-refine",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-refine-low-001",
+        "relative_path": "stage1-sympy-refine-source-low-001/memories/source-sympy-exp-21055-low-r1.json",
+        "sha256": "6e5797105accb7e75a6b79d7546915d4d37a51ba6113cb133e7e6c4e84a3780e"
+      }
+    },
+    {
+      "cell_id": "target-sympy-rel-9384-none-medium-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-9384",
+      "family": "sympy-assumptions-refine",
+      "role": "target",
+      "arm": "none",
+      "repetition": 1
+    }
+  ]
+}

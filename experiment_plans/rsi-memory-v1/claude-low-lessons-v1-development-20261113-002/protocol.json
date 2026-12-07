@@ -1,0 +1,193 @@
+{
+  "actual_parameters": {
+    "effort": "low",
+    "max_tokens": 32000,
+    "thinking_type": "adaptive"
+  },
+  "base_condition": "Same new client/profile/observer in every arm; B=P+twoLF+unchangedPython39Guidance+unchangedContractSuffix; NONE and zero are exactlyB. Positive adds fixed lessonframe+unchanged defaultv2body once.",
+  "base_policy_sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d",
+  "base_rendering_sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf",
+  "campaign": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002",
+  "cohort_id": "claude-low-lessons-development-20261113-002",
+  "conditional_confirmation_cells": 5,
+  "confirmation_rule": "If v2 is1/3or2/3, or has no targetgain over same-client NONE, no confirm. Do not replace failedscreen with5runs or use generic reportaccepted bool instead of count comparison.",
+  "coverage": "Original1F2P+8P2P only, not full84/fullproject. Public3 is delivery qualification, not original efficacy. N=3development gain is not population reliability or causal proof.",
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "deferred_variants": [
+    "transferable-lesson-paths-v1",
+    "transferable-lesson-parameter-v1"
+  ],
+  "development_cells": 6,
+  "held_out_admitted": false,
+  "historical_qualification_inherited": false,
+  "historical_results_pooled": false,
+  "image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+  "implementation_delta": {
+    "allowed_cache_control": [
+      {
+        "type": "ephemeral"
+      },
+      {
+        "ttl": "5m",
+        "type": "ephemeral"
+      },
+      {
+        "ttl": "1h",
+        "type": "ephemeral"
+      }
+    ],
+    "envelope_mutation": false,
+    "evidence_basis": {
+      "API_reference": "https://platform.claude.com/docs/en/api/typescript/messages",
+      "cache_lifetime_reference": "https://code.claude.com/docs/en/prompt-caching#cache-lifetime",
+      "kind": "Primary API contract supplied/verified by coordinator; new network-none virtual-token native canary is separately archived in new namespace.",
+      "old_actual_shape_not_observed": true,
+      "subscription_note": "Official documentation describes 1h subscription behavior and ENABLE_PROMPT_CACHING_1H; do not infer old real request value or alter main-stage CLI invocation/flags."
+    },
+    "new_cache_policy": "claude2185-user-text-ephemeral-ttl-cache-v1",
+    "new_observation_schema": "rsi-memory-v1.claude-lesson-messages-observation/v3",
+    "old_cache_policy": "claude2185-user-text-ephemeral-cache-v1",
+    "old_observation_schema": "rsi-memory-v1.claude-lesson-messages-observation/v2",
+    "qualification": "All new public3 must pass with independently observed v3 receipts before any development. Prior API docs/canary/source admission do not substitute for target native qualification or efficacy.",
+    "raw_and_stable_hashes_and_adjacent_counts": "Retain complete raw first/last blocks/prefix plus narrowly normalized cache-comparison digests/counts.",
+    "scope": "Only legal Claude API user-text ephemeral cache TTL compatibility; same reader/actor/model/card/base/input/budget/matrix/gain rules. New cohort is a separately frozen condition, not an old-stage retry.",
+    "unknown_fields_or_values": "Reject, including other TTLs/null/extra keys; do not flatten or drop any other envelope fields."
+  },
+  "initial_admitted_cells_max": 3,
+  "initial_admitted_phase": "qualification_only_after_root_frozen_preflight",
+  "invalid_inclusive_accounting": true,
+  "limits": {
+    "concurrency_max": 4,
+    "evaluation_seconds": 120,
+    "idle_seconds": 800,
+    "native_processes_per_cell": 1,
+    "reader_seconds": 900,
+    "requests_max": 100,
+    "resume": false,
+    "simultaneous_cells_max": 1,
+    "source_attempts_unused": 2,
+    "source_capture_writer": false,
+    "source_seconds_unused": 900,
+    "target_max_attempts": 1
+  },
+  "model": "claude-sonnet-5",
+  "native_client": "claude2185-lessons-v1",
+  "neutral_plan_effort": "high",
+  "no_retries_or_replacements": true,
+  "original_benchmark": {
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    },
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "scenario_id": "swe-context-sympy-10",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "task_id": "rel-19484"
+  },
+  "phases": {
+    "confirm": {
+      "config": "experiment_plans/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/confirm-001.json",
+      "order": [
+        "v2-r1",
+        "v2-r2",
+        "v2-r3",
+        "v2-r4",
+        "v2-r5"
+      ],
+      "output": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/confirm-001",
+      "prerequisite": "Own currentdevelopment6 all valid quality results; v2 all3 target/regression/cleanup safe and targetpass count strictly greater than contemporaneousNONE; exact originalfixed5/per-runctx, newchain, independentPASS and ownedabsence.",
+      "stage": "stage2-claude-low-lessons-confirm-002"
+    },
+    "development": {
+      "config": "experiment_plans/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/development-001.json",
+      "order": [
+        "none-r1",
+        "v2-r1",
+        "none-r2",
+        "v2-r2",
+        "none-r3",
+        "v2-r3"
+      ],
+      "output": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/development-001",
+      "prerequisite": "Own exact current qualification3 all target/regression/cleanup safe, full newMessages/paired/native/wire evidence, independentPASS and ownedabsence under identical sourcefreeze.",
+      "stage": "stage2-claude-low-lessons-development-002"
+    },
+    "qualification": {
+      "config": "experiment_plans/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/qualification-001.json",
+      "order": [
+        "none-numeric",
+        "positive-numeric",
+        "zero-render"
+      ],
+      "output": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-002/qualification-001",
+      "prerequisite": "Fresh root source freeze/preflight; actual existing image/OAuth/native/profile/task gates required; prior canaries not efficacy.",
+      "stage": "stage2-claude-low-lessons-public-002"
+    }
+  },
+  "previous_condition": {
+    "actual_old_cache_shape": "UNKNOWN_NOT_RETAINED; cache_metadata_shape_invalid identifies category only, not exact TTL/value.",
+    "actual_started": 1,
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/claude-low-lessons-v1-development-20261113-001/cohort-closure-001.json",
+      "sha256": "ae1635329ce3b60203ff7380527dd4c15c37bbadfde7a028f18109b327832ec3"
+    },
+    "cohort_id": "claude-low-lessons-development-20261113-001",
+    "dependent_stages_remain_locked": true,
+    "formal_evaluations": 0,
+    "infra_invalid": 1,
+    "old_records_untouched": true,
+    "planned_public": 3,
+    "rescored_or_retried": false,
+    "status": "CLOSED_INFRASTRUCTURE_QUALIFICATION_FAILURE",
+    "unstarted": 2,
+    "valid_quality_results": 0
+  },
+  "profile_id": "claude-sonnet5-low-lessons-v1",
+  "public_semantics": "Each public task retains its own sealed plan/catalog/projection/evaluation binding; never substitute originaltask fixed5 for publictasks.",
+  "qualification_cells": 3,
+  "recorded_at_utc": "2026-11-13T03:11:00.864544+00:00",
+  "registered_total_cells": 14,
+  "retention36_admitted": false,
+  "reused_original_memory": {
+    "cards": [
+      {
+        "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+        "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+        "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+      }
+    ],
+    "max_bytes": 6000,
+    "max_tokens": 2048,
+    "variant_id": "transferable-lesson-v2"
+  },
+  "reused_public_memory": {
+    "cards": [
+      {
+        "relative_path": "stage1-v2-qualification-numeric-source/memories/source-numeric-source-v1.json",
+        "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-qualification-numeric-source-001",
+        "sha256": "1e0b9975c51ab5e60330558750b137e07757bd80d3b8c45696c6ee808df4de70"
+      }
+    ],
+    "max_bytes": 6000,
+    "max_tokens": 2048,
+    "variant_id": "transferable-lesson-v2"
+  },
+  "schema": "rsi-memory-v1.claude-lesson-development-protocol/v1",
+  "scope": "Prospective new defaultv2 reader bundle only. No current402/historical65/8 samples pooled; no stronger effort, extra grant/deadline, hidden/reference/heldout content, benchmark-specific repair or gate bypass.",
+  "solver_lock": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/sonnet5-medium-screen-001/solver-image.lock.json",
+    "sha256": "0ce39e8ceec2df547f63894791c096221d73a793f9e7b4bdb59fb8b757977f0e"
+  },
+  "source_or_writer_admitted": false,
+  "source_transfer_label": "Original3fb CodexSOL61MED900+separateLOW90 source -> ClaudeSonnet5LOW900 reader; strict archived source admission/costs/provenance unchanged; source qualification is not target delivery qualification.",
+  "status": "PROSPECTIVE_REGISTERED_NOT_QUALIFIED_NOT_STARTED",
+  "use_variant": "transferable-lesson-v2",
+  "within_batch_dispatch": "Existing runner governs exception/typed-invalid stop semantics. Every actual start, validquality failure, invalid, unknown and unstarted remains explicit. Any unsafe qualification/development locks dependent stages; no replacement."
+}

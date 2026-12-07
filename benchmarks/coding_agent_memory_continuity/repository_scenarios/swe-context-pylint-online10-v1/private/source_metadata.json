@@ -1,0 +1,79 @@
+{
+  "pair_map": {},
+  "schema_version": 1,
+  "source": "SWE-ContextBench 5bec275a2095768a53ac804ae4fdf90b1723b8af (MIT)",
+  "source_chain_sha256": "85fd032a93ffbac96c679f2493b83c7c07137d9b14dea2c64fab634ae3680b88",
+  "source_world": "swe-context-pylint-online10-v1",
+  "steps": [
+    {
+      "coding_task_id": "seq-5859",
+      "instance_id": "pylint-dev__pylint-5859",
+      "role": "experience",
+      "upstream_revision": "182cc539b8154c0710fcea7e522267e42eba8899",
+      "version": "2.13"
+    },
+    {
+      "coding_task_id": "seq-6386",
+      "instance_id": "pylint-dev__pylint-6386",
+      "role": "experience",
+      "upstream_revision": "754b487f4d892e3d4872b6fc7468a71db4e31c13",
+      "version": "2.14"
+    },
+    {
+      "coding_task_id": "seq-6506",
+      "instance_id": "pylint-dev__pylint-6506",
+      "role": "experience",
+      "upstream_revision": "0a4204fd7555cfedd43f43017c94d24ef48244a5",
+      "version": "2.14"
+    },
+    {
+      "coding_task_id": "seq-6528",
+      "instance_id": "pylint-dev__pylint-6528",
+      "role": "experience",
+      "upstream_revision": "273a8b25620467c1e5686aa8d2a1dbb8c02c78d0",
+      "version": "2.14"
+    },
+    {
+      "coding_task_id": "seq-6903",
+      "instance_id": "pylint-dev__pylint-6903",
+      "role": "experience",
+      "upstream_revision": "ca80f03a43bc39e4cc2c67dc99817b3c9f13b8a6",
+      "version": "2.15"
+    },
+    {
+      "coding_task_id": "seq-7080",
+      "instance_id": "pylint-dev__pylint-7080",
+      "role": "experience",
+      "upstream_revision": "3c5eca2ded3dd2b59ebaf23eb289453b5d2930f0",
+      "version": "2.15"
+    },
+    {
+      "coding_task_id": "seq-7114",
+      "instance_id": "pylint-dev__pylint-7114",
+      "role": "experience",
+      "upstream_revision": "397c1703e8ae6349d33f7b99f45b2ccaf581e666",
+      "version": "2.15"
+    },
+    {
+      "coding_task_id": "seq-7228",
+      "instance_id": "pylint-dev__pylint-7228",
+      "role": "experience",
+      "upstream_revision": "d597f252915ddcaaa15ccdfcb35670152cb83587",
+      "version": "2.15"
+    },
+    {
+      "coding_task_id": "seq-7277",
+      "instance_id": "pylint-dev__pylint-7277",
+      "role": "experience",
+      "upstream_revision": "684a1d6aa0a6791e20078bc524f97c8906332390",
+      "version": "2.15"
+    },
+    {
+      "coding_task_id": "seq-8898",
+      "instance_id": "pylint-dev__pylint-8898",
+      "role": "experience",
+      "upstream_revision": "1f8c4d9eb185c16a2c1d881c054f015e1c2eb334",
+      "version": "3.0"
+    }
+  ]
+}

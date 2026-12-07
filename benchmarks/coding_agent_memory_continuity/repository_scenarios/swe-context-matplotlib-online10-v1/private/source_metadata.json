@@ -1,0 +1,79 @@
+{
+  "pair_map": {},
+  "schema_version": 1,
+  "source": "SWE-ContextBench 5bec275a2095768a53ac804ae4fdf90b1723b8af (MIT)",
+  "source_chain_sha256": "694de572c76932067c4dea4ec96241f2e73f29d67eb41539db66bd40a0b750cf",
+  "source_world": "swe-context-matplotlib-online10-v1",
+  "steps": [
+    {
+      "coding_task_id": "seq-22835",
+      "instance_id": "matplotlib__matplotlib-22835",
+      "role": "experience",
+      "upstream_revision": "c33557d120eefe3148ebfcf2e758ff2357966000",
+      "version": "3.5"
+    },
+    {
+      "coding_task_id": "seq-22865",
+      "instance_id": "matplotlib__matplotlib-22865",
+      "role": "experience",
+      "upstream_revision": "c6c7ec1978c22ae2c704555a873d0ec6e1e2eaa8",
+      "version": "3.5"
+    },
+    {
+      "coding_task_id": "seq-23687",
+      "instance_id": "matplotlib__matplotlib-23687",
+      "role": "experience",
+      "upstream_revision": "de98877e3dc45de8dd441d008f23d88738dc015d",
+      "version": "3.6"
+    },
+    {
+      "coding_task_id": "seq-23913",
+      "instance_id": "matplotlib__matplotlib-23913",
+      "role": "experience",
+      "upstream_revision": "5c4595267ccd3daf78f5fd05693b7ecbcd575c1e",
+      "version": "3.6"
+    },
+    {
+      "coding_task_id": "seq-24627",
+      "instance_id": "matplotlib__matplotlib-24627",
+      "role": "experience",
+      "upstream_revision": "9d22ab09d52d279b125d8770967569de070913b2",
+      "version": "3.6"
+    },
+    {
+      "coding_task_id": "seq-24870",
+      "instance_id": "matplotlib__matplotlib-24870",
+      "role": "experience",
+      "upstream_revision": "6091437be9776139d3672cde28a19cbe6c09dcd5",
+      "version": "3.6"
+    },
+    {
+      "coding_task_id": "seq-25079",
+      "instance_id": "matplotlib__matplotlib-25079",
+      "role": "experience",
+      "upstream_revision": "66f7956984cbfc3647e867c6e5fde889a89c64ef",
+      "version": "3.6"
+    },
+    {
+      "coding_task_id": "seq-25352",
+      "instance_id": "matplotlib__matplotlib-25352",
+      "role": "experience",
+      "upstream_revision": "3742e7e8385e70072fb2521a411a25dd69d22dbf",
+      "version": "3.8.0"
+    },
+    {
+      "coding_task_id": "seq-25498",
+      "instance_id": "matplotlib__matplotlib-25498",
+      "role": "experience",
+      "upstream_revision": "78bf53caacbb5ce0dc7aa73f07a74c99f1ed919b",
+      "version": "3.7"
+    },
+    {
+      "coding_task_id": "seq-26208",
+      "instance_id": "matplotlib__matplotlib-26208",
+      "role": "experience",
+      "upstream_revision": "f0f133943d3e4f1e2e665291fe1c8f658a84cc09",
+      "version": "3.7"
+    }
+  ]
+}

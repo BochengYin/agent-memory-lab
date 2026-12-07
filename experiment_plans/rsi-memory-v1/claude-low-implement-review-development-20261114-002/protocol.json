@@ -1,0 +1,282 @@
+{
+  "actual_model": "claude-sonnet-5",
+  "actual_parameters": {
+    "effort": "low",
+    "max_tokens": 32000,
+    "thinking_type": "adaptive"
+  },
+  "audit_contract": {
+    "preparation_names": [
+      "prepare_expected.py",
+      "expected-metadata.json",
+      "audit_closed.py",
+      "audit_qualification_closed.py",
+      "audit_screen_closed.py",
+      "audit_confirm_closed.py",
+      "owner-ready-interface.json",
+      "README.zh.md",
+      "handoff.json"
+    ],
+    "private_directory": "/private/tmp/aml-claude-low-implement-review-independent-audit-preparation-20261114-002",
+    "row_true_flags": [
+      "strict_main_cell_proof_pass",
+      "native_typed_close_pass",
+      "paired_native_workflow_chain_pass",
+      "two_role_cli_inference_proven",
+      "actual_low3_proven",
+      "formal_semantics_proven"
+    ],
+    "schemas": {
+      "absence": "rsi-memory-v1.claude-review-owned-absence/v1",
+      "audit": "rsi-memory-v1.claude-review-stage-independent-audit/v1",
+      "freeze": "rsi-memory-v1.claude-review-code-freeze/v1",
+      "gate": "rsi-memory-v1.claude-review-stage-gate/v1",
+      "launch": "rsi-memory-v1.claude-review-stage-launch/v1",
+      "ledger": "rsi-memory-v1.claude-review-first-audit-start/v1",
+      "owner": "rsi-memory-v1.claude-review-audit-owner-ready/v1",
+      "preflight": "rsi-memory-v1.claude-review-stage-preflight/v1",
+      "protocol": "rsi-memory-v1.claude-review-protocol/v1"
+    }
+  },
+  "benchmark_identity_origin": {
+    "audit": {
+      "path": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/qualification-independent-audit-001.json",
+      "sha256": "634d5e64063c4f38fb82b9de7a6eba6ce7a8c761647c31b1ddbb5dfcc81e5397"
+    },
+    "scope": "Historical opaque benchmark identity only; zero old execution-path qualification or quality samples inherited",
+    "telemetry": {
+      "path": "artifacts/rsi-memory-v1/claude-low-3fb-stability-development-20261114-001/qualification-001/stage2-claude-low-3fb-stability-public-001/work/claude-3fb-stability-public-none-r1/telemetry.json",
+      "sha256": "415fedc91b3d02383a66e085a6e01ab28256fd2375069278795cbeecb0ad0751"
+    }
+  },
+  "benchmarks": {
+    "original": {
+      "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+      "fixed_evaluation_semantic_commitment": {
+        "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+        "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+        "evaluator_id": "swebench",
+        "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+        "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+      },
+      "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10/public/coding_tasks/rel-19484.md",
+        "sha256": "b66a69f77142612f66f0c34aadf1e145f3accd45a26c3d7344e9856d12295aa1"
+      },
+      "scenario_id": "swe-context-sympy-10",
+      "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+      "task_id": "rel-19484"
+    },
+    "qualification": {
+      "catalog_sha256": "554f9cf52b960f1a59d7cdec7816d549589854329d707fc6625c53e41a4e394b",
+      "fixed_evaluation_semantic_commitment": {
+        "authoritative_guard_assets_sha256": "ee64ecd7ee27d122883efe15369a96795fff2d876246875b1df72856ec1b8dd0",
+        "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+        "evaluator_id": "swebench",
+        "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+        "invocation_plan_sha256": "f84176960688f8663c77c7a8a927a6d00d49c19e8a39b77accdb650bced68759"
+      },
+      "projection_sha256": "fdc824b96fae18176febd9ecdbf15b1cedbe50548f352709edfee04b85f9a0b4",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/public/coding_tasks/numeric-related-v1.md",
+        "sha256": "afedfb16999140e1a68578e0a06092a4964ee21fc7a42a21457dac97b487072f"
+      },
+      "scenario_id": "memory-probe-synthetic-v2",
+      "source_revision": "memory-probe-v1:sha256:83ee501f0ff51dae8c8b8af6f78c859a4ae1f862c905950f7d732be042112021",
+      "task_id": "numeric-related-v1"
+    }
+  },
+  "campaign": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-002",
+  "clock_observer": {
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/observe-resources-clock-witness-001.py",
+    "sha256": "06479197de71cb4b270916c868a1e6335b085153b94e992e0ba31496448ee712"
+  },
+  "cohort_id": "claude-low-implement-review-development-20261114-002",
+  "component_bindings": {
+    "private_path": "/private/tmp/aml-claude-low-implement-review-bindings-20261114-001.json",
+    "sha256": "481b032915f241a9125e04f329df900e7c5472e29c6593e339bb4abe853c8912",
+    "status_at_export": "ACTUAL_COMPONENT_CONTRACT_PENDING_UNIFIED_VALIDATION_AND_FREEZE"
+  },
+  "component_source_refs": {
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_claude_review_workflow.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_claude_review_workflow.py",
+      "sha256": "f595ee509a08c66551def2f658bf150376d4068bb08d39622256361ebc77ef80"
+    },
+    "src/agent_memory_lab/experiment_orchestrator/memory_probe_runtime.py": {
+      "path": "src/agent_memory_lab/experiment_orchestrator/memory_probe_runtime.py",
+      "sha256": "1df7aafcc855ec8fcf7eb3c00f56eb2cf0d3514a6b4d315199e533dfb8a9517a"
+    },
+    "tools/rsi_memory_study/claude_review_workflow_report.py": {
+      "path": "tools/rsi_memory_study/claude_review_workflow_report.py",
+      "sha256": "cd661270f447350c1d4de55e06532576d02340ae802b525355753423fe954527"
+    },
+    "tools/rsi_memory_study/diagnostics.py": {
+      "path": "tools/rsi_memory_study/diagnostics.py",
+      "sha256": "e8323b511060171560bf9f4802dfdc8a5d937f89658fdb71ebf5d159674f6bf2"
+    },
+    "tools/rsi_memory_study/report.py": {
+      "path": "tools/rsi_memory_study/report.py",
+      "sha256": "9f24ddb64bf2bbb95be4f3a47eead71490c6a6cda25c450be46d8d135cfeff60"
+    },
+    "tools/rsi_memory_study/run_stage.py": {
+      "path": "tools/rsi_memory_study/run_stage.py",
+      "sha256": "27cd52d5404ca3e8bdab0beeb76dfd88f9bbd2876164f2de81e084cfa6c65933"
+    }
+  },
+  "configs": {
+    "confirm": {
+      "path": "experiment_plans/rsi-memory-v1/claude-low-implement-review-development-20261114-002/confirm-001.json",
+      "sha256": "256583700661fed124f911d54f5411006427bce56ac9e220fb7b57aed7ecc645"
+    },
+    "qualification": {
+      "path": "experiment_plans/rsi-memory-v1/claude-low-implement-review-development-20261114-002/qualification-001.json",
+      "sha256": "14a05a2c71cb75f0aef9b58aef9577f8f1b00c88b28de316e8658a0e210f205b"
+    },
+    "screen": {
+      "path": "experiment_plans/rsi-memory-v1/claude-low-implement-review-development-20261114-002/screen-001.json",
+      "sha256": "cc8c72fd79e24c9350a6ace3e1b3d0ac38ea573e551cb02fc34e22b8a9add95c"
+    }
+  },
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "held_out_admitted": false,
+  "historical_results_pooled": false,
+  "image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+  "interpretation_limits": [
+    "CLI inference/session metadata are not provider per-role receipts or semantic review/compliance proof.",
+    "No hard600/300 slices: review has actual remaining parent capacity, may be unstarted if implementation exhausts it.",
+    "Only new public qualification1 then fresh originalscreen3+confirm5; all failures/invalid/unknown/unstarted retained, no replacement.",
+    "Original1F2P+8P2P finite local stability only, no hidden/fullproject/causal memory gain claim."
+  ],
+  "limits": {
+    "concurrency_max": 4,
+    "evaluation_seconds": 120,
+    "hard_stage_slices": null,
+    "host_processes": 0,
+    "idle_seconds": 800,
+    "native_processes": 2,
+    "reader_seconds": 900,
+    "requests_total": 100,
+    "resume": false,
+    "simultaneous_cells": 1,
+    "source_attempts_unused": 2,
+    "source_capture": false,
+    "source_seconds_unused": 900,
+    "target_attempts": 1
+  },
+  "native_starts_at_registration": 0,
+  "neutral_plan_effort": "high",
+  "no_retries_or_replacements": true,
+  "offline_validation": {
+    "path": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-001/offline-validation-result-001.json",
+    "sha256": "99ec8b8cb2dc15bd266946d377462f26f3ccdc866f8c9a30f4c04aefa3f8f13f"
+  },
+  "old_qualification_inherited": false,
+  "phase_counts": {
+    "confirm": 5,
+    "qualification": 1,
+    "screen": 3
+  },
+  "phase_order": [
+    "qualification",
+    "screen_if_new_qualification_accepted",
+    "confirm_if_screen_all3_safe"
+  ],
+  "prior_native_window_closure": {
+    "path": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-001/cohort-closure-001.json",
+    "sha256": "24f0213748d2d756dc5a1ca1a93bb52bc7261ce3c67e66c8ba77a37b6be441e9"
+  },
+  "prior_native_window_identity": {
+    "cohort_id": "claude-low-implement-review-development-20261114-001",
+    "source_pins": {
+      "canonical_sha256": "1fbf66534442d943288ff321349bd9680e4ee078488fbd0d3ed663531a9926fd",
+      "path": "artifacts/rsi-memory-v1/claude-low-implement-review-development-20261114-001/source-pins-001.json",
+      "pin_count": 469,
+      "sha256": "80d7edb1530af37508f6496b51cae5996122a765e0e738fe3f01ca3ad3a7835d"
+    }
+  },
+  "profile_id": "claude-sonnet5-low",
+  "proof_contract": {
+    "actual_model_scope": "all aggregate gateway inference requests captured with exact LOW3",
+    "actual_two_role_inputs": true,
+    "chain_schema": "rsi-memory-v1.claude-review-workflow-proof/v1",
+    "hard_stage_slices": null,
+    "native_observation_schema": "rsi-memory-v1.claude-review-native/v1",
+    "per_role_inference_scope": "official CLI assistant/result positive turns/output_tokens plus requested/completed UUID join; not per-role gateway receipts",
+    "phase_projection_schema": "rsi-memory-v1.workflow-shared-phase-evidence/v1",
+    "provider_user_message_observation": "not_observed",
+    "receipt_schema": "rsi-memory-v1.claude-implement-review-receipt/v1",
+    "registered_total_cells": 9,
+    "report_key": "claude_review_workflow_chain",
+    "semantic_check_execution": "unknown"
+  },
+  "registered_total_cells": 9,
+  "schema": "rsi-memory-v1.claude-review-protocol/v1",
+  "source_or_writer_admitted": false,
+  "stages": {
+    "confirm": "stage2-claude-low-implement-review-confirm-002",
+    "qualification": "stage2-claude-low-implement-review-qualification-002",
+    "screen": "stage2-claude-low-implement-review-screen-002"
+  },
+  "status": "PROSPECTIVE_OFFLINE_VALIDATED_NATIVE_UNQUALIFIED",
+  "wall_clock_policy": {
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v4-development-20261114-001/wall-clock-acceptance-policy-001.json",
+    "sha256": "011119e786c4cfcbacb022bffd1a4ffc2d1bae69ebb11062752bbd5c759ffb35"
+  },
+  "workflow_descriptor": {
+    "base_suffix_bytes": 1400,
+    "base_suffix_sha256": "cec87b9308ebdc21dc148075102c4911c9d1001dca7b5719752069c393f99685",
+    "baseline_composition": "P+2LF+unchanged_GUIDANCE+unchanged_CONTRACT_both_roles",
+    "contract_suffix_bytes": 1163,
+    "contract_suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+    "diagnostic_seconds": 900,
+    "evaluation_seconds": 120,
+    "formal_attempts": 1,
+    "formal_evaluations_max": 1,
+    "fresh_child_sessions": 2,
+    "guidance_bytes": 235,
+    "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+    "hard_stage_caps_seconds": null,
+    "host_processes": 0,
+    "idle_seconds": 800,
+    "image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+    "implementation_planning_suggestion_seconds": 600,
+    "implementation_suffix_bytes": 691,
+    "implementation_suffix_sha256": "b0a4204f24e9eac723c166d99409d5513ccc8c7bf5f42eef3936f59696c8a75e",
+    "max_concurrency": 4,
+    "max_native_input_bytes": 120000,
+    "max_receipt_bytes": 65536,
+    "max_requests": 100,
+    "native_client": null,
+    "native_processes": 2,
+    "per_role_gateway_request_counts": "unknown",
+    "per_role_interaction_evidence": "actual CLI assistant events, successful terminal turns and positive output usage; not per-role gateway request counts",
+    "plan_effort": "high",
+    "plan_effort_scope": "existing neutral enum; actual LOW requires gateway observation",
+    "process_output_limit_scope": "existing limit separately applies to each native process; no aggregate IO-budget claim",
+    "profile_id": "claude-sonnet5-low",
+    "provider_model_from_actual_wire": "claude-sonnet-5",
+    "provider_parameters_from_actual_wire": {
+      "effort": "low",
+      "max_tokens": 32000,
+      "thinking_type": "adaptive"
+    },
+    "provider_user_message_observation": "not_observed",
+    "review_context": "fresh_first_session_id_no_resume; original_public_input_and_shared_workspace; no_implementation_transcript_or_formal_feedback",
+    "review_correctness": "unknown",
+    "review_suffix_bytes": 910,
+    "review_suffix_sha256": "5438817b9fa7c13c6223f4f10f87cb138c24cb8be00f2c74ccff4575d8322ab9",
+    "schema": "rsi-memory-v1.claude-implement-review-workflow/v1",
+    "semantic_check_execution": "unknown",
+    "sha256": "86fd0fbb52b2f1982b7a392f5b2c2ced5dbd65740ebd445c2e89f2c1f63c5226",
+    "source_memory": false,
+    "workflow_id": "claude-low-implement-review-v1"
+  },
+  "workflow_selection": {
+    "sha256": "86fd0fbb52b2f1982b7a392f5b2c2ced5dbd65740ebd445c2e89f2c1f63c5226",
+    "workflow_id": "claude-low-implement-review-v1"
+  }
+}

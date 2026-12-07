@@ -1,0 +1,253 @@
+{
+  "campaign": "solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900",
+  "prepared_at_utc": "2026-11-09T15:52:38.675250+00:00",
+  "objective": "Prospective distinct generic pre-submit self-check instruction agent variant. SAME parentSol6.1/MAX900/image77a/CLI01591/model/full4/NONE; only add fixed versioned task-agnostic agentpolicy. Originalproblem+existingbaseline suffix remain exactprefix; wholepromptpolicy changes. Instruction presence does not prove independent selfreview occurred.",
+  "parent_protocol_path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-budget900/protocol.json",
+  "parent_protocol_sha256": "3232a658a115aca5663917fd013f71f4cde82099e5a2f2b8adcb93f0f64d4e37",
+  "parent_result": {
+    "report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-budget900/reports/max-final-001/report.json",
+    "sha256_reported_by_root": "0508ddfa568fad7ed46c35b8a61efb7cc0664f68218da574050e505d0a7b9d00",
+    "valid_target_failures": 3,
+    "regression_passes": 3,
+    "cleanup_passes": 3,
+    "accepted_profile": null,
+    "status": "terminal_strict_nonaccepted3_valid_targetFAIL_regPASS_cleanupPASS_exact2PIDs9resourcesabsent"
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "profile_id": "codex-sol61-max-cli01591",
+  "native_client": "codex01591-max-none-v1",
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "effort": "max",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "supported_scope": "Calibration cell role; internal reader profile; task-start memoryNone counter with no added instruction. Hook/source/writer/capture/memory/trace unqualified and rejected before actor activation.",
+  "activation_gate": [
+    "Whole parentMAX batch strictnonaccepted with exactworkers/resourcesabsent; rootreports satisfied and strictreport0508... retained. All33validvanillaCodexfailures/oldcontrols immutable. Root isolatedlocal-edit compatibility control must close before sourceintegration; preferenceanswer may steerbudget later, default900 unchanged.",
+    "Independently review finite agentpolicy source/testpatch and exactcurrentMAXbase; no newCLIprofile/model/effort/image/library. Oldcondition has byte-equivalent behavior when agent_policy absent. Integrate onlyafterallcontrolsclosed androotGO; fullold/newunits includingstrictreporterpolicygate pass.",
+    "Fixedpolicytext is public/task-agnostic genericpre-submitself-check instruction, no task/module/API/solution/hidden/Claude hints. This is explicitnewagentvariant/promptpolicy, not unchangedpromptpolicy or proofmodelperformedindependentreview.",
+    "WrapAFTERnativefreshCodexbinding throughpercellagent_wrapper, keepingDiagnosticAgent. Preserve existingouterPython3.9suffix/NONEadapters order; applysameexactpolicysuffixoncetosessionstartandfirstphaseinput. DelegateoneCLI/onegrant/oneformal/norescue/result/attempt/session/count/finalization; noresume/secondprocess/evaluation/feedback.",
+    "Fresh syntheticqualification must exercisePUBLICapply_agent_policy(boundfreshagent,...).start_coding_task_session AND wrappedrun_agent_phase, throughactualtransportargvvalidation/gatewayglobals/trustedprocesspolicy. Calling private_build_arguments alone bypasseswrapper and doesNOTqualifythiscondition.",
+    "Prove actualopaqueharmlessnativeinputcontainsfixedpolicyexactlyonce andoriginal+existingsuffixbyteprefixunchanged; boundpairedstart/firstrequestreceipthashesmatch. ObserveactualMAXfull4/exactimageCLI/strictEMPTYversionstderr/naturalcompletion andharmlessknownschemafunctions.exec toolroundtrip/independentactualcommandstdoutproof. PriorMAXclientcontrolsqualifyclientonly, notnewpolicyapplication.",
+    "Replay both actual new-policy initial and after-tool request bytes unchanged through derived production TLS gateway, observed full JSON and raw-byte equality, NONE0 and cap429. No separate standalone-text control is claimed; old text controls remain client-only. No body rewrite/strip, authenticated catalog fetch or new oracle.",
+    "Beforemaindispatchfreezeconcreteprotocol/config/policytext/source/qualificationidentity. Requiresstrictoptionalreporteragent_policy gate: matchingtrustedhostactualpairedreceipts, oneCLI, exactnativebinding/full4/NONE/900/100, configuredandobservedreportedseparately. Missing/mismatched/unknownreceipt meansnoacceptanceevenifT/Rtrue.",
+    "Own3freshserialscreen only;3/3 unlocks5furtherfreshserialconfirmations. Requireall5T/R/cleanup/NONE/full4/nativebinding/actualpolicyproof. Max8startedcellsincludinginvalid/interrupted; noreplacements/luckyretries/capextension. Stablelocalpolicyvariant doesnotprovevanillaMAXstable; stepdowneffortonlyinlaterseparatecondition."
+  ],
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001",
+  "accounting": "Prepared/privatecodeandtemplatesstartzeromaincells/providerrequests. No newcontroloractualmainuntilrootGO. Syntheticcontrols excludedmaincounts/usage. Preserveallfailures; no retries of failedsamecondition.",
+  "interpretation": "Local original-task NONE baseline only if own3/3+further5/5 with actualpairedpolicyreceipt/client/image/full4/cleanup. Newgenericinstruction/promptstrategy agentvariant, not unchangedprompt, forcedindependent2ndpass, memoryeffect or globallyweakestconfiguration.",
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "registered_at_utc": "2026-11-09T16:16:18.917537+00:00",
+  "initial_max_live_cells": 8,
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "approved_route_methods": [
+    "POST /backend-api/codex/responses"
+  ],
+  "reviewed_version_stderr_policy": {
+    "kind": "must_be_empty"
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-max-cli01591-self-review-v1-budget900/implementation-seal-001.json",
+    "sha256": "39b01d913747118e1f6c2f4ec0fbb8c00ba76d897882f8fcf440a1fdba274994",
+    "status": "frozen_910PASS_public_wrapped_native_tool_pair_TLS_PASS"
+  },
+  "opaque_validation_scope": "Original evaluator/catalog/assets/source commitments and original baseline/reference controls remain authoritative. Exact parent layers/dependencies and client inventory qualify unchanged solver materials; native/text/tool/TLS validate the changed client separately. Original reference pair is not relabeled new-solver qualification; no evaluator/catalog swap or new reference run.",
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/build-receipt.json",
+      "sha256": "d53b1d1384c0b9da3278569e19ab12aeb6f1ce3f10496aa26e4f59b790c814f7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+      "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/image-admission-receipt-001.json",
+      "sha256": "1cd5bd58fc858d7f836ca8dfd033d09f0e0aa2b3a4b0784eaaa7ffed3a463356"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/image-inventory-audit-001/audit-manifest.json",
+      "sha256": "5be688855f130e07c5355b31a5af1145c91f2f63748efbc63177687f26ffd547"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/opaque-qualification-scope-001.json",
+      "sha256": "364ca0bd4fb24ada1b05b153683f6fa791d47ae0d20bf867b32e1c4398da3bb7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "cb6e9f7c23ff72b602e985eb9123a3c92421b0d9ac128c93dd7f3113232dcb14"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "e06e179326b1d2324d681ff1334fd26ac16639f88d7dba98d0c3b3b91daa6321"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/qualified-tool-001/policy-application.json",
+      "sha256": "003b53223fa197c016fca26bfb223a1029f72e3e6c0ef6ad87272112e797f73d"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/qualified-tool-001/diagnostics.json",
+      "sha256": "d8e88c88ff6c50a3fabe1219d705403716710b2007df9692896695827ff20944"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/independent-policy-native-audit-001.json",
+      "sha256": "32e834f99c07a93f76fa53f9ce8109444ef0dce7f3098d46a23d21edb33aaa0b"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/tls-tool-replay-001/summary.json",
+      "sha256": "e430060dd33e62ddba45387438d5ec91b14845dff92844b857643b678ccbc3bf"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/tls-tool-replay-001/input-seal.json",
+      "sha256": "6b7050d425da92385a1030079966e10f7c483b76affbc9190d3ea5bc54e8b974"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "a90a257230b7feb3e57a9961da862c3fbad693b78bac96db4348ce9a8947eeb4"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/integration-001/independent-semantic-audit.json",
+      "sha256": "06c79ec5367f814de156027ce0c9eda2c06aa97f257f5bc9c5fae1d115156b8a"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/integration-001/independent-display-audit.json",
+      "sha256": "9db16756a4f25d96e2d4c5eeeac6ea70bb7ced23d668c95c04d8a10133aa51fd"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/integration-001/report-identity-display-fix-001.json",
+      "sha256": "6fc6616faa70df4574d3b4ce7ed28d0d5d9ef851db013f6aaa7d32e1c97254e9"
+    }
+  ],
+  "expected_native_client_binding": {
+    "client_id": "codex01591-max-none-v1",
+    "profile_id": "codex-sol61-max-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "discovery_history": [],
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "max",
+    "verbosity": "low"
+  },
+  "qualification_history_policy": "AllvanillaMED/HIGH/XHIGH/MAX failures andcontrols remainimmutable; none relabelednewpolicyqualification. Initial unsealedMEDpolicyproposal superseded beforedispatch; firstpolicycondition retainsMAX to isolateagentpolicyeffect.",
+  "neutral_plan_diagnostic_effort": "high",
+  "source_budget_note": "source_seconds=900 remains schema-required and unused for these calibration NONE diagnostic-only cells; reader900/idle800/eval120/100requests/one formal submission unchanged.",
+  "agent_policy": {
+    "policy_id": "generic-self-review-v1",
+    "sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4"
+  },
+  "agent_variant_id": "codex-sol61-max-cli01591+generic-self-review-v1",
+  "agent_policy_contract": {
+    "text_sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4",
+    "text_bytes": 479,
+    "suffix_sha256": "0b50322cf385d7802fcc0c4952638e3f14b9262b6a2a9da0088412323cb5c1ae",
+    "placement": "append_once_to_paired_initial_input",
+    "original_task_problem_preserved": true,
+    "existing_composed_baseline_suffix_prefix_preserved": true,
+    "same_prompt_policy": false,
+    "forced_second_model_turn": false,
+    "native_processes_per_formal_attempt": 1,
+    "new_attempt_or_grant": false,
+    "new_evaluation_or_retry": false,
+    "configured_identity_is_not_application_proof": true,
+    "actual_paired_receipt_required": true,
+    "safe_receipt_scope": "Trustedhostoutsidecandidate; boundrun/task/session/attempt, prefix/inputhash/bytecounts/addonce/start-vs-firstrequestmatch; no rawprompt/providerthoughts.",
+    "model_performance_of_selfreview": "not_inferred_from_instruction_presence"
+  },
+  "retained_client_only_qualification_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/qualified-text-001/summary.json",
+      "sha256": "eb77ecae888dcc455c99899ab3d8306cdd4a7276b2fd402fce6686a9f2383892"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/qualified-text-001/qualification-manifest.json",
+      "sha256": "cd537967a52552defc1d1566db01a8f8d6b5f2a85d868bad0e96f93c132f8937"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "146d7989f298255633bdf8be58d7bbacc9e934bca489251af8d7651fb0b7e9b5"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "29699dc35a0e42aacd3d2c63f0aa841869b92c891c0a19bf86886612aea97166"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/qualified-tool-001-independent-audit.json",
+      "sha256": "d26b778014e98075d2b748c3ed832c4b51c515966b2866a30a8638396b4064f3"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/tls-text-replay-001/summary.json",
+      "sha256": "8d807ca19cea9716b3acb16d89b947747f5313fc302173ee9630f44eaba3321f"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/tls-tool-replay-001/summary.json",
+      "sha256": "28996bab75dd7349203b46b4ca70de98b14159b8efbb3b2091237202dafae6f0"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-max-client-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "dd5031497c49ef70e7015db723c12d484c9eb65562f4525d791afddd0123570f"
+    }
+  ],
+  "observed_agent_policy_application": {
+    "scope": "Synthetic public wrapped start/run/finalize and actual native two-request edit roundtrip only; main receipts required per cell.",
+    "paired_public_api": true,
+    "actual_policy_wire_once_and_existing_baseline_prefix": true,
+    "one_task_native_process": true,
+    "native_version_stderr": "EMPTY",
+    "native_runtime_stderr": "exact reviewed39byte stdin notice retained",
+    "new_control": "qualified-tool-001 plus paired tls-tool-replay-001",
+    "standalone_text_control_executed": false,
+    "model_self_review_performed": "not_inferred"
+  },
+  "agent_policy_text_artifact": {
+    "path": "artifacts/rsi-memory-v1/codex01591-self-review-v1-qualification-20261110-001/harness-source-001/agent-policy.txt",
+    "sha256": "3b252f1083e7e50459d5ae9ddbdebacfdb8397da2ba8eb4cf9cad1aad3ab2ac4",
+    "bytes": 479
+  }
+}

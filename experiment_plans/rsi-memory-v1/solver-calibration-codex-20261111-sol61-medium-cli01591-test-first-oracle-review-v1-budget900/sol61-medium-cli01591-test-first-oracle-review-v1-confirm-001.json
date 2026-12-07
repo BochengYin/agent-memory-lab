@@ -1,0 +1,72 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "idle_seconds": 800,
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "stage": "stage2-sol61-medium-cli01591-test-first-oracle-review-v1-confirm-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261111-sol61-medium-cli01591-test-first-oracle-review-v1-budget900/sol61-medium-cli01591-test-first-oracle-review-v1-confirm-001",
+  "purpose": "FROZEN finite E three-native observed workflow protocol SHA96fd586fcf94aeb84712c9d91e5e6609dd7fd7252ef023b91c2decbd3a93840c. Source100+actual951offline and oneclosedexcluded Epublic3 control independentlyqualified observednormal mechanics. SameweakSolMED4/CLI01591/image77/NONE/oldframed/sharedone900/100-inclusive/4/onefinaleval120; Dauthor2834/impl2200 plusfreshreview1522. Everymain mustactuallymatch inputs3788/3154/2476@oldframed80da954, SDK1,0,0/hostfinalafter3/hard3normalclose/wire/currentcontext/oneeval/snapshot/cleanup. Own3freshscreen then onlyconditional5freshconfirm afterown3safe+exactabsence; hard8invalid-inclusive/serial1/noRetry/noReplacement/noFourthChild. No oracle/reviewsemantic/HOME/runtimeimmutability attestation.",
+  "cells": [
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-review-v1-confirm-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-review-v1-confirm-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-review-v1-confirm-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-review-v1-confirm-r4",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 4
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-test-first-oracle-review-v1-confirm-r5",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 5
+    }
+  ],
+  "agent_workflow": {
+    "workflow_id": "codex-test-first-oracle-review-observed-v1",
+    "sha256": "87ad25ce376018f1696881cacacca9d88cc084522a3d7376a3a185ded9f6fde3"
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "benchmarks": {
+    "qualification": {
+      "projection_sha256": "eea2998d754eb90b2911e76d778add5de2815a47b794a22baa257fae006d1534",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/public/coding_tasks/numeric-source-v1.md",
+        "sha256": "79a33538b587859c52a85262b952097954848aea80c187f0e1f7df027e1c25a9"
+      },
+      "runtime_scenario_id": "memory-probe-v1-memory-probe-synthetic-v2-numeric-source-v1",
+      "scenario_id": "memory-probe-synthetic-v2",
+      "source_revision": "memory-probe-v1:sha256:e31a464a0d7060b6a577cfad4323b1bce081a47ee0e1e3b2f47407e05442abf2",
+      "task_id": "numeric-source-v1"
+    },
+    "source": {
+      "projection_sha256": "4e87d7ad89c68c133e4154a00f6a2b31a674d846928a2319d96f7ebe5b8b6671",
+      "public_task": {
+        "path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10/public/coding_tasks/exp-19487.md",
+        "sha256": "952916114c86699067118d754821defba5fcf4a05261c08528721d0f90508e4d"
+      },
+      "runtime_scenario_id": "memory-probe-v1-swe-context-sympy-10-exp-19487",
+      "scenario_id": "swe-context-sympy-10",
+      "source_revision": "memory-probe-v1:sha256:157334ca2e7094007fb8b7b745bca447c367e89327fc6bf01989549115c95a45",
+      "task_id": "exp-19487"
+    }
+  },
+  "capture_budget_scope": "Existing separate source-only read-only writeback phase after successful one900 solve/eval. No capture phase or extra90 is added to the original target reader900 budget.",
+  "capture_format": "transferable-lesson-v2",
+  "capture_seconds": 90,
+  "capture_strategy": {
+    "base_prompt_builder": "build_derived_laws_capture_prompt",
+    "capture_format": "transferable-lesson-v2",
+    "capture_schema": "memory-probe/transferable-capture/v2",
+    "card_schema": "memory-probe/transferable-lesson/v2",
+    "observation_scope": "source_public_request_successful_code_recorded_public_checks_and_pass_flags_only",
+    "prompt_composition": "unchanged_v3_prompt+fixed_bounded_validation_protocol",
+    "protocol": "\n\nSource writeback strategy: transferable-derived-laws-bounded-v4\nKeep the preceding source-only evidence rules and every existing field, list and byte limit. Within this same read-only capture phase and its existing time/request budget, use a Python command to programmatically validate the lesson's JSON shape, every individual UTF-8 byte limit, list count and uniqueness, concept spelling and total encoded size before final output. Keep headroom under the existing 4500-byte writing target; this does not change the formal parser limits. Character counts do not establish UTF-8 byte counts. Do not validate only a printed summary.\nUse the following standalone validator on the actual in-memory card object:\n```python\nimport json, re\n\ndef checked_capture_bytes(card):\n    text_limits = {'invariant': 768, 'trigger': 512, 'change_summary': 512, 'preserve': 512, 'do_not_apply_when': 512}\n    list_limits = {'concepts': (1, 8, 48), 'affected_surfaces': (1, 6, 160), 'verification_contexts': (2, 6, 200)}\n    if type(card) is not dict or set(card) != {'schema'} | set(text_limits) | set(list_limits):\n        raise ValueError('exact capture fields required')\n    if card['schema'] != 'memory-probe/transferable-capture/v2':\n        raise ValueError('capture schema differs')\n    def check_text(value, limit):\n        if type(value) is not str or not value.strip():\n            raise ValueError('nonempty text required')\n        if any(ord(char) < 32 and char not in '\\n\\t' for char in value):\n            raise ValueError('control character in text')\n        if len(value.encode('utf-8')) > limit:\n            raise ValueError('UTF-8 byte limit exceeded')\n    for key, limit in text_limits.items():\n        check_text(card[key], limit)\n    for key, (low, high, limit) in list_limits.items():\n        values = card[key]\n        if type(values) is not list or not low <= len(values) <= high:\n            raise ValueError('list item count differs')\n        for value in values:\n            check_text(value, limit)\n        if len(set(values)) != len(values):\n            raise ValueError('duplicate list item')\n    if any(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.]{0,47}', value) is None for value in card['concepts']):\n        raise ValueError('concept identifier differs')\n    raw = json.dumps(card, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')\n    if len(raw) > 4500:\n        raise ValueError('capture JSON exceeds the 4500-byte serialization target')\n    return raw\n```\nTake the returned raw bytes as the exact output: write raw.decode('utf-8') in place using open(output_path, 'w', encoding='utf-8') at only the already declared capture path. Read that same allowed file back as UTF-8 bytes, require equality with raw, parse its JSON and call checked_capture_bytes again before finishing. Do not write a validator file or any other workspace file. Do not use atomic replacement or change directory permissions.\nIf validation rejects wording, make it more concise without changing its evidence status, domain or conditions, then validate and rewrite only the same allowed capture file within this phase. Do not truncate content blindly, raise limits, add a new attempt, request more time or run new source experiments. Do not label unexecuted checks observed. If a valid bounded card cannot be justified, leave the permitted output absent or empty as before. This self-check establishes serialization compliance only; it does not establish a law's truth, consumer implementation, model application or transfer benefit.",
+    "protocol_bytes": 3561,
+    "protocol_sha256": "c009434a7d1aa0dbbbd5c7058fe4ca66c3830ce77dcb276fbda81efcfd367a08",
+    "reader_schema_changed": false,
+    "schema": "rsi-memory-v1.capture-strategy/v1",
+    "sha256": "044439e6de267fd5116d6bbeb51598f52693fc241dffef69f70d89d2354fe993",
+    "strategy_id": "transferable-derived-laws-bounded-v4"
+  },
+  "card_schema": "memory-probe/transferable-lesson/v2",
+  "cohort_id": "writeback-v4-bounded-derived-laws-source-development-20261114-001",
+  "configs": {
+    "qualification": {
+      "path": "experiment_plans/rsi-memory-v1/memory-writeback-v4-development-20261114-001/qualification-001.json",
+      "sha256": "06ddd32883f8a178bd83232cdd1064e99295755fc89bcbfc02f6eaea5759dbed"
+    },
+    "source": {
+      "path": "experiment_plans/rsi-memory-v1/memory-writeback-v4-development-20261114-001/source-001.json",
+      "sha256": "40b9021ef94a80486521c1d86d73050476327690734a86c8f0922d34da4d430d"
+    }
+  },
+  "evaluation_seconds": 120,
+  "formal_evaluations_per_source": 1,
+  "held_out_admitted": false,
+  "historical_results_pooled": false,
+  "idle_seconds": 800,
+  "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "interpretation": "Same v2 card/default schema and unchanged v3 derived-law protocol plus a fixed standalone JSON/UTF8 validator supplied in the writer prompt. Writer is asked to validate actual in-memory object, serialize returned compact bytes, and read back only the allowed capture file inside the same LOW90 phase. No host truncation, capture retry, source replacement or extra budget. Actual model self-check execution remains unobserved; submitted prompt and final strict card parse do not prove semantic truth or transfer. Fresh source solve plus writer is a bundle versus historical3fb unless snapshots match.",
+  "later_reader_plan": "After actual source admission and FIRST/wholecohort closure, concretize a separate Codex new/old/NONE reader experiment with original rel19484 oneF2P/fixed8P2P, existing MED900/3060 author/two native+two host/one formal120. New3 each, conditional new5 if all3 safe+selected+mechanism. No reader capture or extra90. ClaudeLOW3fb independent fresh3+5 stability route remains separate and cannot borrow historical counts.",
+  "max_source_quality_starts_including_invalid": 2,
+  "model": "gpt-6.1-sol",
+  "native_cli_version": "codex-cli 0.159.1",
+  "native_client": "codex01591-memory-v2",
+  "phase_counts": {
+    "qualification": 1,
+    "source": 1
+  },
+  "phase_order": [
+    "qualification",
+    "source_if_qualified"
+  ],
+  "preceding_closed_implementation": {
+    "path": "artifacts/rsi-memory-v1/memory-writeback-v3-development-20261114-001/cohort-closure-001.json",
+    "sha256": "b73071471640ee0376f04a55ebeae3b0ae28f69e920b7de7c2aec40a6800a43e"
+  },
+  "profile_id": "codex-sol61-medium-memory-v2",
+  "provider_concurrency": 4,
+  "provider_requests_per_phase": 100,
+  "recorded_at_utc": "2026-11-13T14:31:18.450386+00:00",
+  "retention_admitted": false,
+  "retries_or_replacements": 0,
+  "schema": "rsi-memory-v1.source-writeback-strategy-protocol/v1",
+  "self_validation_observation": "Protocol configured/submitted and validator behavior tested offline; actual model execution/application unknown. Mechanism qualification remains strict source_capture_admitted, not self_validation_executed.",
+  "solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "solver_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "solver_seconds": 900,
+  "source_attempts": 1,
+  "source_pool": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v4-bounded-derived-laws-source-pool-20261114-001.json",
+    "sha256": "919919ad8ef7dbd14c7842f55649f05b62ac88c4d48d9879edfd77cb8d023612"
+  },
+  "source_qualification_rule": "One public source completes actual MED900 one solve, unchanged authoritative T/R, separate LOW90 capture, exact bounded-v4 strategy/submitted prompt, v2/v3/v4 three builder archives and router implementation,18typed readonly evidence, strict card parse/persist/admission/cleanup/freeze/FIRST PASS before real source. No rescue, retry, replacement, hand trim or target supplied to writer.",
+  "status": "PROSPECTIVELY_REGISTERED_AWAITING_FINAL_FREEZE",
+  "writer_knowledge_scope": "Only selected source public request, successful code, recorded public checks and passed flags; harness descriptor/target spec/private guards/reference answers/future failures never enter capture prompt.",
+  "writer_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "low",
+    "verbosity": "low"
+  }
+}

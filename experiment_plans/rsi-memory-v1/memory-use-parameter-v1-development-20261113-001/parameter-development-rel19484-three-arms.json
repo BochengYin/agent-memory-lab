@@ -1,0 +1,176 @@
+{
+  "cells": [
+    {
+      "arm": "none",
+      "cell_id": "rel-19484-r1-none",
+      "family": "memory-use-parameter-v1-development",
+      "repetition": 1,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "matched",
+      "cell_id": "rel-19484-r1-paths-v1",
+      "family": "memory-use-parameter-v1-development",
+      "memory": {
+        "cards": [
+          {
+            "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+            "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+            "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+          }
+        ],
+        "max_bytes": 6000,
+        "max_tokens": 2048,
+        "variant_id": "transferable-lesson-paths-v1"
+      },
+      "repetition": 1,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "matched",
+      "cell_id": "rel-19484-r1-parameter-v1",
+      "family": "memory-use-parameter-v1-development",
+      "memory": {
+        "cards": [
+          {
+            "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+            "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+            "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+          }
+        ],
+        "max_bytes": 6000,
+        "max_tokens": 2048,
+        "variant_id": "transferable-lesson-parameter-v1"
+      },
+      "repetition": 1,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "rel-19484-r2-none",
+      "family": "memory-use-parameter-v1-development",
+      "repetition": 2,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "matched",
+      "cell_id": "rel-19484-r2-paths-v1",
+      "family": "memory-use-parameter-v1-development",
+      "memory": {
+        "cards": [
+          {
+            "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+            "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+            "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+          }
+        ],
+        "max_bytes": 6000,
+        "max_tokens": 2048,
+        "variant_id": "transferable-lesson-paths-v1"
+      },
+      "repetition": 2,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "matched",
+      "cell_id": "rel-19484-r2-parameter-v1",
+      "family": "memory-use-parameter-v1-development",
+      "memory": {
+        "cards": [
+          {
+            "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+            "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+            "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+          }
+        ],
+        "max_bytes": 6000,
+        "max_tokens": 2048,
+        "variant_id": "transferable-lesson-parameter-v1"
+      },
+      "repetition": 2,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "none",
+      "cell_id": "rel-19484-r3-none",
+      "family": "memory-use-parameter-v1-development",
+      "repetition": 3,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "matched",
+      "cell_id": "rel-19484-r3-paths-v1",
+      "family": "memory-use-parameter-v1-development",
+      "memory": {
+        "cards": [
+          {
+            "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+            "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+            "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+          }
+        ],
+        "max_bytes": 6000,
+        "max_tokens": 2048,
+        "variant_id": "transferable-lesson-paths-v1"
+      },
+      "repetition": 3,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    },
+    {
+      "arm": "matched",
+      "cell_id": "rel-19484-r3-parameter-v1",
+      "family": "memory-use-parameter-v1-development",
+      "memory": {
+        "cards": [
+          {
+            "relative_path": "stage1-v2-development-source-exp-19487/memories/source-exp-19487.json",
+            "root": "artifacts/rsi-memory-v1/memory-writeback-v2-development-20261113-001/v2-development-source-exp-19487-001",
+            "sha256": "3fbfa79d6d2f4a879529229932567f9b4c31f627cf2fea0a7e594676c09aafa9"
+          }
+        ],
+        "max_bytes": 6000,
+        "max_tokens": 2048,
+        "variant_id": "transferable-lesson-parameter-v1"
+      },
+      "repetition": 3,
+      "role": "target",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484"
+    }
+  ],
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/memory-writeback-v2-development-source-pool-20261113-001.json",
+    "sha256": "17fa99e593a5a719b1cb9e10611568e68e5ae60bcc635b8ae4bc7d6726f7a400"
+  },
+  "evaluation_seconds": 120,
+  "idle_seconds": 800,
+  "native_client": "codex01591-memory-v2",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "output": "artifacts/rsi-memory-v1/memory-use-parameter-v1-development-20261113-001/parameter-development-rel19484-three-arms-001",
+  "profile_id": "codex-sol61-medium-memory-v2",
+  "purpose": "DISCLOSED SYMPY DEVELOPMENT ONLY. Same-card conditional comparison: NONE versus parent paths-v1 versus parameter-v1, each 3 fresh starts in chronological triplets. Both memory conditions reuse the exact exp19487 card; writer, source pool, public concept selector, model/effort, solver MED4/900, requests<=100 and concurrency<=4 are unchanged. Parameter instruction and any self-report are not proof of actual check execution or immutable reuse. No held-out admission.",
+  "reader_seconds": 900,
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_attempts": 1,
+  "source_seconds": 900,
+  "stage": "stage2-parameter-development-rel19484-three-arms"
+}

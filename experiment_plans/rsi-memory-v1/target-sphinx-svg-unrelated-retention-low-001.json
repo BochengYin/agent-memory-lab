@@ -1,0 +1,36 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage3-sphinx-svg-unrelated-retention-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sphinx-svg-unrelated-retention-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "Development-only memory interference diagnostic, selected after an independently recorded current no-memory safe completion on rel-11634. Both arms are new fresh sessions with the same task, model, effort, budget and original evaluator. One arm receives the exact historical Sphinx exp-8627 typing source card, unrelated to SVG path rebasing; no target patch/result is provided. This tests forced exposure to one unrelated memory, not successful retrieval, positive transfer, cumulative retention, a general non-regression guarantee or held-out confirmation. All assigned results retained; a failed fresh none control supplies no retention opportunity. No modification of the earlier capability result.",
+  "cells": [
+    {
+      "cell_id": "sphinx-svg-retention-low-mismatched-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "rel-11634",
+      "family": "sphinx-svg-unrelated-retention",
+      "role": "retention",
+      "arm": "mismatched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sphinx-typing-low-002",
+        "relative_path": "stage1-sphinx-typing-source-low-002/memories/source-sphinx-exp-8627-low-r1.json",
+        "sha256": "ba16ca513a85bdb90deee81fa1f5adb11342d9415d9c15464daa092580ce3027"
+      }
+    },
+    {
+      "cell_id": "sphinx-svg-retention-low-none-r1",
+      "scenario_id": "swe-context-sphinx-16",
+      "task_id": "rel-11634",
+      "family": "sphinx-svg-unrelated-retention",
+      "role": "retention",
+      "arm": "none",
+      "repetition": 1
+    }
+  ]
+}

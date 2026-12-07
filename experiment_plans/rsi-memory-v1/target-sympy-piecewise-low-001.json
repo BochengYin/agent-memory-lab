@@ -1,0 +1,36 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "stage": "stage2-sympy-piecewise-target-low-001",
+  "output": "artifacts/rsi-memory-v1/calibration/target-sympy-piecewise-low-001",
+  "profile_id": "codex-pinned-low",
+  "source_seconds": 600,
+  "reader_seconds": 450,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "purpose": "First paired development screen on refine-arg to Piecewise transfer. Fresh sessions and original target code in both arms, same model/actual effort and request/time caps. Matched body is the original independently successful historical source capture, with source-only public tool observations separately retained. One execution per condition is diagnostic, not mechanism validation.",
+  "cells": [
+    {
+      "cell_id": "target-sympy-rel-9384-none-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-9384",
+      "family": "sympy-assumptions-refine",
+      "role": "target",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "target-sympy-rel-9384-matched-low-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-9384",
+      "family": "sympy-assumptions-refine",
+      "role": "target",
+      "arm": "matched",
+      "repetition": 1,
+      "memory": {
+        "root": "artifacts/rsi-memory-v1/calibration/source-sympy-refine-low-001",
+        "relative_path": "stage1-sympy-refine-source-low-001/memories/source-sympy-exp-21055-low-r1.json",
+        "sha256": "6e5797105accb7e75a6b79d7546915d4d37a51ba6113cb133e7e6c4e84a3780e"
+      }
+    }
+  ]
+}

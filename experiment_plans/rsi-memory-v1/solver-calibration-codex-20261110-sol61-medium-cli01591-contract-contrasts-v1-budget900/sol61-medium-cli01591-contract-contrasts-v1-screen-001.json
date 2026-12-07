@@ -1,0 +1,54 @@
+{
+  "schema": "rsi-memory-v1.stage-config/v1",
+  "source_seconds": 900,
+  "reader_seconds": 900,
+  "source_attempts": 2,
+  "evaluation_seconds": 120,
+  "declared_edges": {
+    "path": "artifacts/rsi-memory-v1/discovery/task-candidates-sign-abs-development-001.json",
+    "sha256": "4f73b1df72f185187281f179092832ecfe587369eb378044adc6e6f3108af814"
+  },
+  "idle_seconds": 800,
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "agent_policy": {
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+  },
+  "stage": "stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001",
+  "output": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "purpose": "Frozen protocol SHA256 2d72fa85c6bf23e03bf0261fadc44271fcf3ce323776b4e2254ccb9f8913ca82. RSI iteration2 SolMED plus generic-contract-contrasts-v1; original baseline prefix preserved, prompt policy changed. Original1F+8P/evaluator fixed;900/800/eval120/100requests/concurrency4/oneformal. Own fresh3 then conditional further5,hard8invalidinclusive/no replacements/rescue. Current58source and317focusedchecks frozen; broad1358 is historical not rerun. Actual model/effort/NONE/eval/cleanup and selected-policy paired receipt required.",
+  "cells": [
+    {
+      "cell_id": "cli01591-sol61-medium-cc-v1-screen-r1",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 1
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-cc-v1-screen-r2",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 2
+    },
+    {
+      "cell_id": "cli01591-sol61-medium-cc-v1-screen-r3",
+      "scenario_id": "swe-context-sympy-10",
+      "task_id": "rel-19484",
+      "family": "sympy-sign-abs-reader-capability",
+      "role": "calibration",
+      "arm": "none",
+      "repetition": 3
+    }
+  ]
+}

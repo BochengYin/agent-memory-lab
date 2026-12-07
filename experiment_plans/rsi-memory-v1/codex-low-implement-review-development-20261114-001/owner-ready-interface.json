@@ -1,0 +1,52 @@
+{
+  "audit_schema": "rsi-memory-v1.codex-low-review-stage-independent-audit/v1",
+  "cohort_id": "codex-low-implement-review-development-20261114-001",
+  "first_execution_only_after_explicit_wholeclose_exactownedabsence_report_ownerready_GO": true,
+  "ledger_schema": "rsi-memory-v1.codex-low-review-first-audit-start/v1",
+  "owner_ready_schema": "rsi-memory-v1.codex-low-review-audit-owner-ready/v1",
+  "phase_counts": {
+    "confirm": 5,
+    "qualification": 1,
+    "screen": 3
+  },
+  "report_chain_key": "codex_low_review_workflow_chain",
+  "roles": {
+    "confirm": [
+      "absence",
+      "code_freeze",
+      "config",
+      "launch",
+      "preflight",
+      "protocol",
+      "qualification_audit",
+      "qualification_gate",
+      "report",
+      "screen_audit",
+      "screen_gate",
+      "source_pins"
+    ],
+    "qualification": [
+      "absence",
+      "code_freeze",
+      "config",
+      "launch",
+      "preflight",
+      "protocol",
+      "report",
+      "source_pins"
+    ],
+    "screen": [
+      "absence",
+      "code_freeze",
+      "config",
+      "launch",
+      "preflight",
+      "protocol",
+      "qualification_audit",
+      "qualification_gate",
+      "report",
+      "source_pins"
+    ]
+  },
+  "schema": "rsi-memory-v1.codex-low-review-owner-interface/v1"
+}

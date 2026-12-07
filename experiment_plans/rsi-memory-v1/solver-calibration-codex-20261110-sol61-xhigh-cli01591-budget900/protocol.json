@@ -1,0 +1,166 @@
+{
+  "campaign": "solver-calibration-codex-20261110-sol61-xhigh-cli01591-budget900",
+  "prepared_at_utc": "2026-11-09T14:59:23.362779+00:00",
+  "objective": "Conditional distinct CLI0.159.1 / same immutable image77a / gpt-6.1-sol XHIGH900 NONE-only condition. Activate only after entire own HIGH batch strict nonacceptance and exact worker/resource absence; preserve HIGH and MEDIUM failures, no lucky retries.",
+  "parent_protocol_path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-high-cli01591-budget900/protocol.json",
+  "parent_protocol_sha256": "6f74c0d6f5a96a3fcdfc5e506466483f048f505b2a295d2ab27f642d2331138a",
+  "parent_result": {
+    "report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-high-cli01591-budget900/reports/high-final-001/report.json",
+    "sha256_reported_by_root": "13b9e63d606ee92a0a792ffb465621e908b98abadca4e78262ee026b56787dbd",
+    "status": "terminal_strict_nonaccepted_3_valid_target_fail_regression_pass",
+    "accepted_profile": null,
+    "cleanup": "worker59321_observer59322_absent_all9exactresourcesabsent"
+  },
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1
+  },
+  "profile_id": "codex-sol61-xhigh-cli01591",
+  "native_client": "codex01591-xhigh-none-v1",
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "effort": "xhigh",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "supported_scope": "Calibration cell role; internal reader profile; task-start memoryNone counter with no added instruction. Hook/source/writer/capture/memory/trace unqualified and rejected before actor activation.",
+  "activation_gate": [
+    "Entire previous CLI0.159.1 HIGH condition is terminal strict-report nonaccepted; worker59321/observer59322 and all9 exact owned resources absent, retained parent report pinned.",
+    "Reuse only exact admitted CLI0.159.1/ARM64/immutable image77a lock and unchanged credential authority; its material admission does not qualify XHIGH native parameters or execution.",
+    "Separate discovery records actual full request parameters, every HTTP method/route, native tool metadata and CLI version; discovery never counts as qualification.",
+    "Any required version-specific catalog target/parameter/parser change gets a new reviewed finite source revision. No broad route allowlist, authenticated catalog fetch, proxy model/effort rewrites or parameter stripping.",
+    "After reviewed finite XHIGH integration and offline regressions pass, separately qualify exact image77a production argv: neutral plan HIGH, validated unique native HIGH slot maps to actual xhigh only in diagnostic, exact four parameters, strict EMPTY versionstderr, natural text and observed-schema harmless local tool roundtrip; independent structured real command/output audit; raw text and both tool bodies replay unchanged through actual derived production TLS gateway. MEDIUM/HIGH controls do not qualify XHIGH.",
+    "Freeze final profile/source/protocol/config identities, original prompt/catalog/evaluator/coverage/budget/caps/credential authority and known successful qualification seals before main dispatch.",
+    "Only this own3/3 fresh serial screen may unlock five further fresh serial confirmations. Require exact target/regression/cleanup/wire/version/no-memory proof for all5. At most8 started real cells, including invalid/interrupted. No automatic replacement or cap extension.",
+    "Before confirmation or final acceptance, independently verify every cell native_client binding equals the qualified immutable image/client metadata and actual complete wire parameters equal all four declared values. Generic model/effort reporter alone is insufficient for this additional client identity condition.",
+    "Before confirmation or final acceptance, independently verify every XHIGH cell native_client binding equals qualified immutable image/client metadata and actual complete wire parameters equal all four declared values including actual xhigh. Generic reporter model/effort proof alone is insufficient."
+  ],
+  "qualification_artifact_root": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001",
+  "accounting": "Synthetic discovery/qualification are recorded separately and excluded from main cells/provider usage; no real provider in those controls. Prepared templates consume zero provider calls. Main failures/timeouts/invalid starts stay in history.",
+  "interpretation": "A local original-task no-memory baseline only if3/3+5/5; not RSI success, general reliability, held-out performance or globally weakest configuration.",
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "registered_at_utc": "2026-11-09T15:09:59.373887+00:00",
+  "initial_max_live_cells": 8,
+  "observed_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "xhigh",
+    "verbosity": "low"
+  },
+  "approved_route_methods": [
+    "POST /backend-api/codex/responses"
+  ],
+  "reviewed_version_stderr_policy": {
+    "kind": "must_be_empty"
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-xhigh-cli01591-budget900/implementation-seal-001.json",
+    "sha256": "d1268fd99f2b568acb6e04c8184733261e292c42c796445c9d5eca3beac59962",
+    "status": "frozen_integrated_regressions688PASS_own_native_TLS_PASS"
+  },
+  "opaque_validation_scope": "Original evaluator/catalog/assets/source commitments and original baseline/reference controls remain authoritative. Exact parent layers/dependencies and client inventory qualify unchanged solver materials; native/text/tool/TLS validate the changed client separately. Original reference pair is not relabeled new-solver qualification; no evaluator/catalog swap or new reference run.",
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/build-receipt.json",
+      "sha256": "d53b1d1384c0b9da3278569e19ab12aeb6f1ce3f10496aa26e4f59b790c814f7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+      "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/image-admission-receipt-001.json",
+      "sha256": "1cd5bd58fc858d7f836ca8dfd033d09f0e0aa2b3a4b0784eaaa7ffed3a463356"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/image-inventory-audit-001/audit-manifest.json",
+      "sha256": "5be688855f130e07c5355b31a5af1145c91f2f63748efbc63177687f26ffd547"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/opaque-qualification-scope-001.json",
+      "sha256": "364ca0bd4fb24ada1b05b153683f6fa791d47ae0d20bf867b32e1c4398da3bb7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/qualified-text-001/summary.json",
+      "sha256": "90c119edf8cf79aac0bd1c8405d0a5e78f512265c3eaaebd77aae9152b6fe0c7"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/qualified-text-001/qualification-manifest.json",
+      "sha256": "f7e54359bef549dab0e275dac205190f9b1b04a630c35a0887ef71729abf17cd"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/qualified-tool-001/summary.json",
+      "sha256": "68d73b2711b83a31b240511adc7722cb89a459e3546767683fd9f1a196d326a9"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "bab351ae693b2e26684ff3443b4f18e3242eb8237417e247f85639b926ef4983"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/qualified-tool-001-independent-audit.json",
+      "sha256": "3ed6d328f2c9ac82f301ac35d818de6534e6e0341c9e8a0557e9bdcee4b04dcf"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/tls-text-replay-001/summary.json",
+      "sha256": "c0a73bfcd4976cae09c9e7d88f58915700dfa1e7ffd2f7a30f23ee52ddd86d94"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/tls-tool-replay-001/summary.json",
+      "sha256": "fd07061534a2649dfcd549d455a8f64045e4e88280ec1cfe4d58363a7e35ed86"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-xhigh-client-qualification-20261110-001/integration-001/root-validation.json",
+      "sha256": "87d72c057bb6fc0e056a46f2f80718dd623efb7f875e53715eaeb7e384a8cc50"
+    }
+  ],
+  "expected_native_client_binding": {
+    "client_id": "codex01591-xhigh-none-v1",
+    "profile_id": "codex-sol61-xhigh-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "discovery_history": [],
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "xhigh",
+    "verbosity": "low"
+  },
+  "qualification_history_policy": "All original MEDIUM/HIGH qualification controls and any failed setup attempt remain immutable and excluded from main cells/usage; none is relabeled XHIGH qualification.",
+  "neutral_plan_diagnostic_effort": "high"
+}

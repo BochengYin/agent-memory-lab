@@ -1,0 +1,54 @@
+{
+  "schema": "rsi-memory-v1.runtime-health-control-protocol/v1",
+  "purpose": "One separately labeled runtime-health control of the real provider -> gateway -> native Claude CLI path. It tests whether a fresh session can finish with CandidateCompleted on an existing small authored fixture; it does not test rel-19484 capability.",
+  "main_objective_unchanged": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "fixed_evaluation": "Original 1 fail-to-pass plus 8 pass-to-pass selectors, prompt and task remain frozen.",
+    "health_control_can_complete_main_goal": false
+  },
+  "config": "experiment_plans/rsi-memory-v1/solver-calibration-runtime-health-20261108/claude-high-health-001.json",
+  "selected_fixture": {
+    "scenario_id": "memory-probe-synthetic-v2",
+    "task_id": "numeric-unrelated",
+    "selection_basis": "Small standalone public weighted-sum requirement, selected before this health-control execution. Existing fixture validation records authored-solution target, regression and public checks as true; this is solvability evidence, not a prior real-agent success.",
+    "public_specification_path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/public/coding_tasks/numeric-unrelated.md",
+    "public_specification_sha256": "03441042efc7ac60946cf471aca9884c61566b132301ff21a4364e8666a9f07f",
+    "fixture_validation_path": "benchmarks/coding_agent_memory_continuity/repository_scenarios/memory-probe-synthetic-v2/fixture-validation.json",
+    "fixture_validation_sha256": "6459d4f4a0f3631db21525247fe2c460b7abc33a76abbf22ed52659d73c201eb",
+    "existing_binding": "run_stage -> Study -> load_probe_task + study_catalog; existing synthetic projection and pytest route, with no new tests or evaluator changes"
+  },
+  "execution": {
+    "start_after": "Both current live v2 stages are terminal and owned-resource cleanup/readiness has been checked by the root agent.",
+    "profile_id": "claude-sonnet5-high",
+    "fresh_calibration_cells": 1,
+    "memory_arm": "none",
+    "reader_seconds": 90,
+    "idle_seconds": 60,
+    "evaluation_seconds": 120,
+    "source_seconds": 600,
+    "source_attempts": 1,
+    "source_phase_used": false,
+    "formal_submissions_per_cell": 1,
+    "provider_request_ceiling": 100,
+    "new_cell_on_resume": false
+  },
+  "health_observations": {
+    "require": [
+      "Real provider inference observed through the gateway with the registered model/effort identity",
+      "Diagnostic phase records CandidateCompleted",
+      "Owned cleanup is proven"
+    ],
+    "retain_separately": "Synthetic target/regression verdicts, timeout or infrastructure outcomes, elapsed time and observed token/request usage; no result is discarded or relabeled.",
+    "interpretation": "CandidateCompleted demonstrates only completion of this health-control session. It does not demonstrate stable completion, rel-19484 correctness or memory efficacy. A timeout is one health-control observation, not an additional rel-19484 target failure."
+  },
+  "accounting": {
+    "include_in_rel19484_success_rate": false,
+    "include_in_solver_selection_success_rate": false,
+    "include_in_benchmark_score": false,
+    "include_in_memory_effectiveness": false,
+    "record_runtime_health_cost_separately": true,
+    "generic_runner_dataset_label": "The existing runner adds rsi-development; that generic label does not override this protocol's exclusions."
+  },
+  "immutability": "Only this new configuration and protocol are prepared. Existing prompts, tasks, tests, candidate snapshots, helpers and unfinished live v2 stages remain unchanged. No hidden-test or reference-solution body is inspected, and no prior target patch or diagnostic hint is supplied to this solver."
+}

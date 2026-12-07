@@ -1,0 +1,450 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "campaign": "solver-calibration-20261110-sonnet5-low-contract-clean-none-v1-budget900",
+  "created_at_utc": "2026-11-10T07:45:51.615193+00:00",
+  "status": "FROZEN_READY",
+  "ready": true,
+  "authorization": "User-directed continuing RSI research after explicit awake/online confirmation; root completed closed parent evidence, one excluded health control, exact reviewed implementation and522 affected tests. This is a genuine structural rendering condition, not an invalid-session replacement.",
+  "objective": "Suppress only the two trusted experience headers in the NONE prompt constructor, producing P+S+G with S=two newlines, then append the unchanged contract-contrasts policy once. Preserve original problem P and exact trusted Python3.9 guidance G, original task/evaluator, modelLOW3, image782 and900 limits.",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "profile_id": "claude-sonnet5-low",
+  "agent": "claude-code",
+  "model": "claude-sonnet-5",
+  "effort": "low",
+  "neutral_plan_diagnostic_effort": "high",
+  "neutral_effort_note": "HIGH is the existing adaptive-Claude adapter selector; actual provider effort must independently be observed LOW.",
+  "expected_provider_parameters": {
+    "effort": "low",
+    "max_tokens": 32000,
+    "thinking_type": "adaptive"
+  },
+  "observed_provider_parameters": null,
+  "image": {
+    "image_content_id": "sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+    "image_reference": "agent-memory-lab-memory-probe-solver@sha256:782cacda4d45d4ec3430a31fecc46bad31421e6a7c33d8439001eb67ef118a41",
+    "historical_solver_lock": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/sonnet5-medium-screen-001/solver-image.lock.json",
+      "sha256": "0ce39e8ceec2df547f63894791c096221d73a793f9e7b4bdb59fb8b757977f0e"
+    },
+    "client": "Claude Code",
+    "pinned_cli_version": "2.1.185 (Claude Code)",
+    "new_native_client_or_catalog": false
+  },
+  "memory_arm": "none",
+  "generic_agent_policy_selected": true,
+  "source_or_writer_phase_runs": false,
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "initial_max_live_cells": 8,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "screening_rule": "Run exactly three own fresh screen sessions serially once. Only3/3 valid target+regression passes with actualLOW3, verified new rendering receipt -> clean append-policy baseline -> actual public native argument SHA/bytes, fixedbenchmark/NONEzero and cleanup unlock confirmation. Configured selection or CandidateCompleted alone is insufficient.",
+  "confirmation_rule": "Only after own3/3 accepted fresh screens and resource closure, freeze the identical rendering/policy/model/effort/budgets/source and run five additional fresh sessions serially. Require5/5 complete safe proofs and target/regression passes. Parent successes and own screens never count toward these five.",
+  "selection_policy": [
+    "At most8 starts including invalid/interrupted, one3-screen batch and conditional one5-confirm batch, serial1. No replacement, repeat-until-lucky, rescue phase, extra formal evaluation or budget extension.",
+    "Any nonqualifying own screen blocks confirmation. Retain all ordinary scheduled screen outcomes; an infrastructure-invalid start pauses dependent dispatch and keeps unstarted cells explicitly unstarted.",
+    "Ordinary confirmation quality failures remain failures with scheduled outcomes retained; infrastructure-invalid starts pause dependent dispatch without replacements. Never relabel unknown/unstarted as evaluated failure or success.",
+    "All eight declared cells are fresh/disjoint from every previous condition. Preserve earlier valid failures and invalid/noeval outcomes; no target patch, hidden assertion, answer or failure-specific hint reaches the solver.",
+    "This is a new declared structural prompt-rendering condition, not another run of the stopped framed-policy condition. No quality, compliance or cause claim follows from incomplete parent confirmation."
+  ],
+  "isolation": "Fresh workspace/session/owned container per cell; NONE/no source/capture/memory. Structural trusted segments preserve original P and exact G, insert only fixed S=two newline bytes, and suppress only the two constructor-owned F headers. A literal F inside P is untouched. Then append the unchanged selected policy once to paired public start and first-phase input; one CLI phase/process and one formal submission.",
+  "infrastructure_rule": "Infrastructure-invalid/interrupted starts remaincounted andpause dependent dispatch; noautomaticreplacement. Ordinaryvalidtimeout/target/regression failures retain their qualityverdict. Hard8cap cannot silentlyexpand.",
+  "immutability": "Preserve vanillaLOW8valid(7target/8reg) and its failedconfirmation. Preserve framedcontract3validscreenpasses plus1infra-invalidconfirmation/noevaluation and4unstarted; no replacement/rerun and no false quality-failure/stability label. Preserve historicalMED8/8, Codex66valid failures and all prior invalid/negative evidence as distinct history only.",
+  "interpretation": "Task-agnostic scaffolding hypothesis on one original development task. No claim that framing caused any failure, that clean rendering improves quality, or that a receipt proves instruction compliance. Parent vanilla7/8 quality outcome and framed3pass+1infra-invalid are separate; neither is pooled into own qualification.",
+  "precondition": "Both prior LOW conditions are closed with authoritative report/closure/feedback and owned absence; root selects distinct clean condition. Final imported builder002 selector/hash/descriptor with separator two newlines, new actual implementation/source/validation and public paired rendering/append/native-digest proof must be filled/read back. Never reuse the discarded separator-none draft identity. Then root freezes/validates concrete configs and authorizes launch.",
+  "positive_control": {
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/reports/final-001/report.json",
+      "sha256": "e462c6625ab3036d95953ca6dd54a95c2c049a3f9a05c5cfe9720de7f9023cc7"
+    },
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261108-v4-claude-medium-budget900/protocol.json",
+      "sha256": "046a11a8bcd5f4b75e4eb00ec486e40fe4a260d3601a02064c8d63c1efb1bd1e"
+    },
+    "independent_final_audit": {
+      "path": "artifacts/rsi-memory-v1/public-benchmark-audit-20261108/v4-final-acceptance-audit-001.json",
+      "sha256": "aba152b3a3c47976ac58ae9142a62c653074d3c0843dfb0ac7bdbe34bd86c45a"
+    },
+    "profile_id": "claude-sonnet5-medium",
+    "actual_effort": "medium",
+    "screen3_and_further_confirm5_all_pass": true,
+    "reuse_as_history_only_no_rerun_or_low_qualification": true
+  },
+  "history_audit": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/history-audit/history-audit-001.json",
+    "sha256": "1e7dfe4a9bb18e6f7881a2445814250bfd3b0a052a8fa400c3225ab8925c9ea6"
+  },
+  "codex_medium_failed_comparator": {
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-budget900/reports/medium-final-001/report.json",
+      "sha256": "bdae2a0f6ebeb25d0b0d11f39de0daf7c6bbb8737b50e69d98ceb181e98268c2"
+    },
+    "profile_id": "codex-sol61-medium-cli01591",
+    "model": "gpt-6.1-sol",
+    "actual_effort": "medium",
+    "valid_target_failures": 3,
+    "regression_and_cleanup_passes": 3,
+    "same_benchmark_and900budget": true,
+    "no_promotion_or_failure_cause_inference": true
+  },
+  "unused_source_budget": {
+    "source_seconds": 900,
+    "source_attempts": 2,
+    "reason": "Schema-required only; no source phase in calibrationNONE. idle800 must be below both source_seconds and reader_seconds."
+  },
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-clean-none-v1-budget900/implementation-seal-001.json",
+    "sha256": "f546b351f747daacf9995a47dfa6b7e6f89ea2bb57ddc42da6bb1852ccf670d0",
+    "status": "FROZEN"
+  },
+  "qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-004/focused-validation-001.json",
+      "sha256": "cd7cb042877cd5904a303373734c50cdce7ab5686a43587cdef096980e629756",
+      "tests_passed": 522,
+      "tests_skipped": 0
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-004/private-handoff.json",
+      "sha256": "89bfcc7c94216dea93f37e2d5b862a513a56bed342b768f49f3743c05d29bfa8"
+    }
+  ],
+  "per_cell_required_proof": [
+    "originalscenario/task/projection/catalog/source_revision+fiveevaluationcommitments/1F+8P",
+    "actualclaude-sonnet-5/effortlow/max_tokens32000/thinkingadaptive fullcapturecomplete",
+    "neutralHIGH selector preserved; actualLOW required notinferredfromselector",
+    "freshNONEtaskstart memoryNone/assignedfalse/exposedfalse/injection0; memory_applied literalunobserved",
+    "oneformalevaluation/snapshotidentity/noevalreuse/nativecompletion/session/rununique",
+    "900diag/800idle/120eval/100requests/concurrency4/oneformal",
+    "cleanuptrue/frozenactualsource/config/image; targetFAIL remainsFAIL; unknownnotPASS",
+    "singleClaudeCLIphase/process/nosource/nocapture/noextraformal/norescue; strictreport rejects missing/mismatched selectedpolicyproof",
+    "actual public native Claude argument SHA/UTF8bytes equals composed host receipt; not a provider wire prompt digest",
+    "finalclean-none-context-v1 selection/hash/descriptor exact; no separator-none legacydraft identity",
+    "typedstructuralrendering P+S+G with S=LF LF; originalP/exactG preserved; suppressonly2trustedF; literalFinsidePuntouched",
+    "identityboundrenderingreceipt -> cleanappendbaselineSHA -> exactcontractbody1068/suffix1163 once -> pairedstart/phaseSHA -> actualpublicnativeargumentSHA/UTF8bytes",
+    "framedcounterfactual reconstructedonly nothistoricalobserved; no workflowcompliance inference",
+    "reconstructed framed baseline SHA/bytes matches actual prior framed-policy public-start baseline anchor; root acceptance audit checks it"
+  ],
+  "source_freeze": {
+    "status": "FROZEN",
+    "source_pin_count": 65,
+    "source_pins_canonical_sha256": "320ff8f817f62483cdd76a72df268f0398db058765682381c4eb2a21627b26bb",
+    "validation": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-004/focused-validation-001.json",
+      "sha256": "cd7cb042877cd5904a303373734c50cdce7ab5686a43587cdef096980e629756",
+      "tests_passed": 522,
+      "tests_skipped": 0
+    },
+    "public_paired_rendering_append_native_proof": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-004/focused-validation-001.json",
+      "sha256": "cd7cb042877cd5904a303373734c50cdce7ab5686a43587cdef096980e629756",
+      "scope": "Real public Claude agent and typed rendering/append/digest path with fake transport; not an actual provider qualification or model-compliance proof."
+    }
+  },
+  "agent_policy": {
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d"
+  },
+  "agent_variant_id": "claude-sonnet5-low+generic-contract-contrasts-v1+clean-none-context-v1",
+  "agent_policy_descriptor": {
+    "schema": "rsi-memory-v1.versioned-agent-policy/v1",
+    "policy_id": "generic-contract-contrasts-v1",
+    "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d",
+    "text_bytes": 1068,
+    "suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+    "placement": "append_once_to_paired_initial_input",
+    "single_native_process": true,
+    "prompt_policy_changed": true,
+    "source_memory": false,
+    "self_review_performance": "not_inferred_from_instruction_presence"
+  },
+  "parent_low_vanilla": {
+    "status": "CLOSED_STRICT_NONACCEPTED",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/protocol.json",
+      "sha256": "ab8c5b4cf33d6f5fbf9e57d4d843692d86f0cbae6ca451de141a3dfbfeecc45a"
+    },
+    "screen_config": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/sonnet5-low-screen-001.json",
+      "sha256": "62da4deeaffbdb0a2e4cec3249ef817d07d83805756a84ff60abeec4b0722995"
+    },
+    "confirm_config": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/sonnet5-low-confirm-001.json",
+      "sha256": "f13e3fc6e3c1e113df209dcd1b77d52786b126ab83822fd5e40873d6bb7f7bc6"
+    },
+    "feedback": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/claude-low-vanilla-feedback-001.json",
+      "sha256": "8f0faab8482c808b9b9e72cbf5405e0be6da912838852b0d8ca507fd2ad03de3"
+    },
+    "final_report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/reports/final-001/report.json",
+      "sha256": "7482fe1c370ce6c980cc9b2e198f29d25ea7351da6787617ec73f3e0c0fd2628"
+    },
+    "condition_closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/condition-closure-001.json",
+      "sha256": "e159118737beff29e0d436cd633f30c4e54e847dcf20bf3c48bdbbfb40a6dccd"
+    },
+    "owned_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-budget900/final-resource-absence-001.json",
+      "sha256": "153c54bcd2b4a174871366645bdf7dda532a41bdbb46e9f3e08f06d18655bf36"
+    },
+    "screen_valid": 3,
+    "screen_target_passes": 3,
+    "confirm_valid": 5,
+    "confirm_target_passes": 4,
+    "all_terminal": true,
+    "strict_accepted": false,
+    "note": "All8 valid vanilla sessions retained:7/8 target and8/8 regressions. Confirmationr3 is a valid targetfailure. Exhausted condition not repeated or replaced; failurecause UNKNOWN."
+  },
+  "prompt_policy_contract": {
+    "descriptor": {
+      "schema": "rsi-memory-v1.versioned-agent-policy/v1",
+      "policy_id": "generic-contract-contrasts-v1",
+      "sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d",
+      "text_bytes": 1068,
+      "suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+      "placement": "append_once_to_paired_initial_input",
+      "single_native_process": true,
+      "prompt_policy_changed": true,
+      "source_memory": false,
+      "self_review_performance": "not_inferred_from_instruction_presence"
+    },
+    "original_task_environment_none_prefix": "Original P and exact G preserved as trusted segments under the new rendering receipt; clean append baseline is P+two-newlines+G. Do not claim the old fully framed baseline is a prefix of the cleaned prompt.",
+    "paired_start_and_initial_phase": "REQUIRED_NEW_RENDERING_AND_APPEND_RECEIPTS_WITH_MATCHING_ACTUAL_NATIVE_ARGUMENT",
+    "single_cli_phase_process": true,
+    "no_extra_model_turn_or_rescue": true,
+    "observation_scope": "Actual trusted structural composition and paired append, then public native argument SHA/bytes. Reconstructed framed counterfactual is not a historical observation; provider wire prompt and workflow compliance are not inferred."
+  },
+  "historical_baseline_source_freeze": {
+    "source_pin_count": 58,
+    "source_pins_canonical_sha256": "66c2c85c6ef0e14084d890a8b9729c3e88be444d05911614b57b037e98bc567d",
+    "validation": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-002/focused-validation.json",
+      "sha256": "e917e7779ddf202112963d9148357ce45c17621338eceb2884f2ce40da11b97b",
+      "tests_passed": 317,
+      "tests_skipped": 0
+    },
+    "historical_broad_validation": {
+      "path": "artifacts/rsi-memory-v1/codex01591-terra-medium-client-qualification-20261110-001/integration-002/root-validation.json",
+      "rerun_claimed": false,
+      "sha256": "d724970f6117e9f34229a6c54af919a0a9abb6432ccabc7cf85a673c92b8c98d",
+      "tests_passed": 1358
+    },
+    "new_low_runtime_observations": "REQUIRED_PER_MAIN_NOT_YET_OBSERVED"
+  },
+  "historical_baseline_qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-002/focused-validation.json",
+      "sha256": "e917e7779ddf202112963d9148357ce45c17621338eceb2884f2ce40da11b97b"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/history-audit/history-audit-001.json",
+      "sha256": "1e7dfe4a9bb18e6f7881a2445814250bfd3b0a052a8fa400c3225ab8925c9ea6"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-terra-medium-client-qualification-20261110-001/integration-002/root-validation.json",
+      "rerun_claimed": false,
+      "sha256": "d724970f6117e9f34229a6c54af919a0a9abb6432ccabc7cf85a673c92b8c98d",
+      "tests_passed": 1358
+    }
+  ],
+  "historical_prebaseline_low_history": {
+    "status": "UNTESTED_NOT_FAILED",
+    "known450_400_screen_config": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/sonnet5-low-screen-001.json",
+      "sha256": "805fc859fec178611b2356c7247b68d3b79dfae39dea0c562257c9fabda2a03f"
+    },
+    "known450_400_confirm_config": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/sonnet5-low-confirm-001.json",
+      "sha256": "bc6f21c89b0a662ccb7bf759197e70f7596a218ba67722622b704c6d79ebd743"
+    },
+    "prospective_withdrawal": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261108-v3-medium-low/prospective-dispatch-amendment-001.json",
+      "sha256": "4ac83b09914a2b040edbab919f9844faff881ce90be9f02ac8d5283a5924e477"
+    },
+    "known_old_low_started_cells": 0,
+    "old450_400_outputs_absent_at_history_audit": true,
+    "old_low_plans_did_not_test_this900_800_condition": true
+  },
+  "iteration_decision": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-004-decision.json",
+    "sha256": "3d3c9e218a0a1ecd634d1da7cdec7e44b1a9dcf541cae06b2a269c23b1f33453",
+    "status": "FROZEN"
+  },
+  "none_prompt_rendering": {
+    "rendering_id": "clean-none-context-v1",
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+  },
+  "none_prompt_rendering_requirement": {
+    "required_rendering_id": "clean-none-context-v1",
+    "selector": {
+      "rendering_id": "clean-none-context-v1",
+      "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+    },
+    "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf",
+    "descriptor": {
+      "schema": "rsi-memory-v1.none-prompt-rendering/v1",
+      "rendering_id": "clean-none-context-v1",
+      "composition": "P+S+G",
+      "separator": "two_newlines",
+      "separator_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "separator_bytes": 2,
+      "suppressed_frame_count": 2,
+      "frame_sha256": "99a067580e67b96a8fad4231a7b208504a18f08e0937e54482263591c9560d2a",
+      "frame_bytes": 115,
+      "guidance_sha256": "0ec11c7f8e9979d03321e8370f4152b3bcc08f26b89497a52cf195b1e1a90f54",
+      "guidance_bytes": 235,
+      "sha256": "5c5244e3d4d658bcfeadb9fe8f547a63140c4e607c1b435857c18a4701182eaf"
+    },
+    "status": "FROZEN_ACTUAL_IMPORTED_API_SOURCE65_FRESH522",
+    "separator": "\n\n",
+    "separator_utf8_bytes": 2,
+    "composition_before_policy": "P + S + G",
+    "P": "Original user problem bytes, preserved exactly; literal trusted-header text inside P must remain.",
+    "G": "Exact existing trusted Python3.9 guidance bytes, preserved exactly.",
+    "removed": "Only two trusted constructor-owned experience-header segments F; no generic search/replace or stripping.",
+    "counterfactual": "P+F+F+G is reconstructed from the trusted old constructor; it is not a historical observed prompt/wire digest.",
+    "proof_chain": "Observed identity-bound structural rendering receipt -> exact clean baseline consumed by append-policy receipt -> actual public native argument SHA/UTF8bytes.",
+    "old_separator_none_identity_reused": false,
+    "prompt_scaffolding_changed": true
+  },
+  "parent_framed_contract": {
+    "status": "ABORTED_INFRASTRUCTURE_INVALID_NOT_ACCEPTED",
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/protocol.json",
+      "sha256": "0ec1d11bc617f2dc1c45cf85091a6f42be43c72784bbba608171b6bfb96fbff8"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/reports/stopped-final-001/report.json",
+      "sha256": "9fc8b83911cdb2d23596336729169a11902acb4851429c583b360171a8ed81fe"
+    },
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/condition-closure-001.json",
+      "sha256": "53d52375502a8f56f626fd4adac9c8eb1aaa56839fbd9ffde8a9ce233a1714b8"
+    },
+    "feedback": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-003-feedback.json",
+      "sha256": "338af61da719ccf0c5d0a09897618a1794067e8a5f2d5987d533c5e0e30bab31"
+    },
+    "owned_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/invalid-confirm-r1-resource-readback-001.json",
+      "sha256": "8a2b2115bb8c53431ad2df3cae200a750d1fc911999a62bab09b79e2470fa44e"
+    },
+    "main_starts": 4,
+    "valid_screen_evaluations": 3,
+    "screen_target_passes": 3,
+    "screen_regression_passes": 3,
+    "confirmation_starts": 1,
+    "confirmation_valid_evaluations": 0,
+    "infrastructure_invalid": 1,
+    "unstarted_confirmation_cells": 4,
+    "replacements_or_retries": 0,
+    "quality_failures": 0,
+    "stable_accepted": false,
+    "failure_cause": "UNKNOWN",
+    "original_cleanup_unproven_preserved": true,
+    "interpretation": "Not a valid target/regression failure and not stable8/8. Current recovered resource absence never replaces original cleanup evidence. No repeat of stopped condition."
+  },
+  "excluded_health_control": {
+    "status": "PASS_ONE_CONTROL_ONLY_FULLY_CLOSED",
+    "receipt_path": "artifacts/rsi-memory-v1/claude-low-stream-close-health-20261110-001/control-result-001.json",
+    "receipt_sha256": "2fcdf6b0fa4267b8291220f4d2c6d1875874d8f0db0674e29f014b46b2e4765d",
+    "source_pin_count": 64,
+    "main_starts": 0,
+    "included_in_main_success_rate": false,
+    "interpretation": "Short health proof only, not benchmark/candidate quality or clean-rendering qualification. Root may fill exact artifact pin; not promoted as an own screen."
+  },
+  "launch_orchestration": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/launch_frozen_stage_keepawake.py",
+    "sha256": "a34f8632ac3e40e1e9af6c6f140a6356c5d94105f96b390bae8d70e95cc41e0b",
+    "mode": "Separate frozen keepawake wrapper artifact, temporary caffeinate bound to owned stage PID",
+    "original_launcher_unchanged": true,
+    "solver_model_effort_budget_or_task_changed": false,
+    "main_launch_authorized": true
+  },
+  "historical_framed_source_freeze": {
+    "status": "FROZEN",
+    "source_pin_count": 64,
+    "source_pins_canonical_sha256": "6506e77c542a866ad47145654efa732becdd4df28ba61754172c6ed171868176",
+    "validation": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-003/focused-validation-001.json",
+      "sha256": "e0303dfb602af4f49c8193a0d7c784fa569a624d02e535aaed7cadccd50958fb",
+      "tests_passed": 503,
+      "tests_skipped": 0
+    },
+    "public_paired_path_synthetic_proof": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-003/focused-validation-001.json",
+      "sha256": "e0303dfb602af4f49c8193a0d7c784fa569a624d02e535aaed7cadccd50958fb",
+      "scope": "Actual public ClaudeCodeAgent and DiagnosticTransport with fake underlying transport; no real model/CLI qualification claim."
+    },
+    "per_main_actual_policy_model_evaluator_cleanup_proof": "REQUIRED_PROSPECTIVELY_NOT_YET_OBSERVED",
+    "historical_evidence_not_new_validation": true
+  },
+  "historical_framed_qualified_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-003/focused-validation-001.json",
+      "sha256": "e0303dfb602af4f49c8193a0d7c784fa569a624d02e535aaed7cadccd50958fb",
+      "tests_passed": 503,
+      "tests_skipped": 0
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-003/private-code-handoff.json",
+      "sha256": "0c508f2ac844a6f9363627665a58ff6c16dbe62c08dafea206bbe50cd36bdf48"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-003/private-independent-static-review.json",
+      "sha256": "6845153939eea55c5a55bb9c2e271bafad6b8b66b2a5a7af517b8de23948664d"
+    }
+  ],
+  "historical_framed_input_anchor": {
+    "expected_counterfactual_framed_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+    "expected_counterfactual_framed_input_bytes": 954,
+    "observed_prior_public_start_receipts": [
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/sonnet5-low-contract-contrasts-v1-screen-001/stage2-sonnet5-low-contract-contrasts-v1-budget900-screen-001/agent-policy-receipts/sympy-sign-abs-sonnet5-low-contract-contrasts-v1-budget900-screen-r1.json",
+        "sha256": "7b98b3e9d517db2a7dc0b705e04b85b0ac61710d28c83f51c6a5ee424c7ce6b8",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954
+      },
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/sonnet5-low-contract-contrasts-v1-screen-001/stage2-sonnet5-low-contract-contrasts-v1-budget900-screen-001/agent-policy-receipts/sympy-sign-abs-sonnet5-low-contract-contrasts-v1-budget900-screen-r2.json",
+        "sha256": "2e61c58bf6df9c3949cf7136c2662f865e04dc6bedf2877604b3455a9aa31cb3",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954
+      },
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-20261110-sonnet5-low-contract-contrasts-v1-budget900/sonnet5-low-contract-contrasts-v1-screen-001/stage2-sonnet5-low-contract-contrasts-v1-budget900-screen-001/agent-policy-receipts/sympy-sign-abs-sonnet5-low-contract-contrasts-v1-budget900-screen-r3.json",
+        "sha256": "9f82f582b3717e2de80c718033012ab26f75f77d68dc9be595fb438a76748650",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954
+      }
+    ],
+    "scope": "New reconstructed P+F+F+G must match the baseline digest actually recorded in three valid prior framed-policy sessions. This is public-input parity evidence, not a provider-wire prompt observation."
+  }
+}

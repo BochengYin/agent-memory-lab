@@ -1,0 +1,314 @@
+{
+  "schema": "rsi-memory-v1.solver-calibration-protocol/v1",
+  "benchmark": {
+    "scenario_id": "swe-context-sympy-10",
+    "task_id": "rel-19484",
+    "projection_sha256": "9a3c3db98e65729cb32d5af48d5ccf01d22fcedae38b77548bc9529fa4dd0c8b",
+    "catalog_sha256": "f8ed19e87173e5a7ff3ac655c1eb26284bcd03870bec8ec0856be55076094853",
+    "source_revision": "memory-probe-v1:sha256:6f408b92eb06af04db377a46b6a4d10a88928fd2744fc3916081bdec64ef6a9e",
+    "fixed_evaluation_semantic_commitment": {
+      "authoritative_guard_assets_sha256": "e198084ffc9f0739189215329d730598807b55f00d297e0eb741ca7a2f6ffc78",
+      "evaluator_configuration_sha256": "168f5a0411cf8ce663b543015f4fceac98c54cbb81978d6da2552285a3a67a70",
+      "evaluator_id": "swebench",
+      "evaluator_runtime_sha256": "6fcaa60b8e0bf8516f65723a6455b99cb5343ac351699a2f411b8e6370ed0d6c",
+      "invocation_plan_sha256": "2dce0b905c7621b799e8e4dc2a9a934faaedbd2112e81fad13c5b040c02ac4ab"
+    }
+  },
+  "coverage": {
+    "target_fail_to_pass_selectors": 1,
+    "regression_pass_to_pass_selectors": 8,
+    "scope": "exact previous runtime projection; not all 84 native regression selectors"
+  },
+  "fixed_budget": {
+    "diagnostic_seconds": 900,
+    "evaluation_phase_seconds": 120,
+    "no_progress_seconds": 800,
+    "max_requests_per_attempt": 100,
+    "formal_submissions_per_fresh_session": 1,
+    "max_concurrent_provider_requests": 4
+  },
+  "agent": "codex",
+  "profile_id": "codex-sol61-medium-cli01591",
+  "native_client": "codex01591-none-v1",
+  "model": "gpt-6.1-sol",
+  "effort": "medium",
+  "neutral_plan_diagnostic_effort": "medium",
+  "client_package": "@openai/codex@0.159.1",
+  "native_package": "@openai/codex@0.159.1-linux-arm64",
+  "actual_admitted_image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+  "native_client_solver_lock": {
+    "path": "artifacts/rsi-memory-v1/codex01591-client-qualification-20261110-001/build-001/solver-image.lock.json",
+    "sha256": "9731c0500ffae19fb9b9bfe12f88dd319f236f08b667244c5e507924bc7f6a50"
+  },
+  "declared_full_parameters": {
+    "parallel_tool_calls": false,
+    "reasoning_context": "all_turns",
+    "reasoning_effort": "medium",
+    "verbosity": "low"
+  },
+  "expected_native_client_binding": {
+    "client_id": "codex01591-none-v1",
+    "profile_id": "codex-sol61-medium-cli01591",
+    "cli_version": "codex-cli 0.159.1",
+    "image_content_id": "sha256:77a8902d8bcb2264a9b02a4b408eabc3bc9d02b53bf3eb65f5eb93fa29537858",
+    "platform": "linux/arm64",
+    "hook_support": "unsupported_unqualified",
+    "capture_support": "unsupported_unqualified",
+    "memory_support": "unsupported_unqualified",
+    "task_prompt_policy": "unchanged_original_solver_suffix",
+    "native_model_slot": "existing_trusted_gpt5.6_slot_to_exact_sol61_before_spawn"
+  },
+  "campaign": "solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900",
+  "objective": "Test a genuinely enforced implementation -> independent review controller with two fresh Codex child sessions at fixed Sol6.1MEDIUM/CLI01591/image77/NONE and one outer formal attempt. Both phases use the same old framed P+F+F+G baseline; first appends exact contract suffix1163, second appends only a new generic review suffix. Total900seconds/100requests/concurrency4 shared; one final candidate evaluation after both typedCOMPLETE/nativeexit0. No clean-NONE intervention or global append-only policy selector.",
+  "template_status": "DRAFT_NOT_FROZEN",
+  "agent_variant_id": null,
+  "screen_repetitions": 3,
+  "confirmation_repetitions": 5,
+  "max_started_main_cells_including_invalid_interrupted": 8,
+  "maximum_simultaneous_main_cells": 1,
+  "historical_controls": {
+    "positive_control_audit": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/history-audit/history-audit-001.json",
+    "same_reader_vanilla_report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-budget900/reports/medium-final-001/report.json",
+    "same_reader_self_review_report": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-self-review-v1-budget900/reports/medium-self-review-final-001/report.json"
+  },
+  "qualification_scope": {
+    "reuse": "Only unchangedcomponent image/client/MED4/ABI/gateway/originalbenchmark evidence may be cited as history.",
+    "new": "Newcontroller code/tests/publicpath/receipt/report admission plus exactlyone excluded publicsynthetic twochild workflow control, allactualproofs pending.",
+    "new_controller_validation": {
+      "path": null,
+      "sha256": null
+    },
+    "public_synthetic_control": {
+      "campaign": "workflow-rsi-codex-independent-review-qualification-20261110-001",
+      "config_draft": "codex-sol61-medium-independent-review-control-001.draft.json",
+      "config_draft_sha256": "0fa0f60416d2c07429e6e35c78e9c6d2f116fbe470243666f88296afbd95cacf",
+      "status": "NOTSTARTED_PENDING_PRODUCER_AND_ROOT_GO",
+      "max_started_outer_cells": 1,
+      "retries_or_replacements": 0,
+      "main_benchmark_starts": 0,
+      "scenario_id": "memory-probe-synthetic-v2",
+      "task_id": "numeric-unrelated",
+      "originalrel19484_projection_or1plus8_claimed": false,
+      "required_proof": [
+        "actualtwofreshnativechildren both0+typedCOMPLETE, first contract andsecondregisteredgenericreview context",
+        "sameouterlogicalsession/attempt/grant/900total100total4 andonefinalsyntheticevaluation",
+        "sameexistingpublicsynthetictaskbaseline acrosschildren, no fakeoriginaltaskID, no proposer model text/formalfeedback forwarded",
+        "actualclientSolMED4/image77/NONE/ownedcleanup/sourceandselectorseals; ownstrictobservedworkflowreceipt",
+        "controlstatusPASS closed withindependentsafeaudit beforeanymainGO"
+      ],
+      "summary": {
+        "path": null,
+        "sha256": null
+      },
+      "independent_audit": {
+        "path": null,
+        "sha256": null
+      },
+      "owned_absence": {
+        "path": null,
+        "sha256": null
+      },
+      "interpretation": "Publicsyntheticworkflowmechanics only, not originaltaskquality/stability, and never includedin main successrate."
+    },
+    "claude_or_old_single_process_proof_promoted": false,
+    "new_qualification_completed": false
+  },
+  "iteration_decision": {
+    "path": null,
+    "sha256": null,
+    "status": "PENDING_ROOT_SELECTION_FREEZE"
+  },
+  "limitations": [
+    "No task/test/reference/candidatepatch/modelcontent used in preparation.",
+    "Workflowinstruction compliance/cause remainunknown; twochildmechanics mustbeobserved, notconfiguredclaims.",
+    "No oldsingle_process/prefixreceipt claim maystandin fornewtwochildworkflowproof.",
+    "Syntheticcontrol isrealpublicunrelatedtask, maincount0, not a rel19484qualitysample.",
+    "HistoricalClaudeacceptedresults and69heterogeneousCodexfailures are separatehistory, not newqualification orpoolablecontrol."
+  ],
+  "parent_feedback": {
+    "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-005-feedback.json",
+    "sha256": "0ef00f2262488288ecee23aebda819416ba45603e7ae9e92067e91ddf205664f",
+    "failure_cause": "UNKNOWN"
+  },
+  "created_at_utc": "2026-11-10T11:31:53.302621+00:00",
+  "status": "PROSPECTIVE_PENDING_PRODUCER_SELECTOR_CODE_TESTS_AND_CONTROL",
+  "ready": false,
+  "agent_workflow": null,
+  "agent_workflow_requirement": {
+    "producer_private_root": "/private/tmp/aml-workflow-rsi-codex-independent-review-20261110-001",
+    "selector": null,
+    "workflow_id": null,
+    "sha256": null,
+    "descriptor": null,
+    "status": "PENDING_SEALED_PRODUCER_API",
+    "method_label": "two-fresh-session implementation/independent-review, proposed independent-review-v1 label only",
+    "phase_count": 2,
+    "fresh_native_child_sessions": 2,
+    "first_phase": {
+      "role": "implementation",
+      "suffix_source": "exactexistinggeneric-contract-contrasts-v1",
+      "body_sha256": "fbf51944d2bb4417d73c423f122ca8713c981a235d5e6c1d3ac61647840a698d",
+      "body_bytes": 1068,
+      "suffix_sha256": "94de92108516749dd49d993ad9abb4dd1bb83fa40b0f90e6c4ce8b07ba237699",
+      "suffix_bytes": 1163
+    },
+    "second_phase": {
+      "role": "independent_review",
+      "generic_review_text_sha256": null,
+      "generic_review_suffix_sha256": null,
+      "generic_review_suffix_bytes": null,
+      "initial_context": "sameframedbaseline+onlyregisteredgenericreview suffix; no proposer model transcript, reasoning, final narrative or formal evaluation feedback forwarded"
+    },
+    "shared_authority": "sameouterformal session/attempt/grant and authoritative candidate workspace; two fresh native child sessions/threads, no grant/deadline/request-cap reset",
+    "completion_requirement": "eachactualnativeexit0 andtypedAgentPhaseResult COMPLETE before finalcandidate",
+    "baseline": "sameP+F+F+G in bothchildren; no agent_policy or none_prompt_rendering global selector",
+    "no_single_native_process_claim": true
+  },
+  "workflow_budget_contract": {
+    "total_diagnostic_seconds": 900,
+    "idle_seconds": 800,
+    "evaluation_seconds": 120,
+    "total_requests": 100,
+    "max_concurrent_requests": 4,
+    "formal_submissions": 1,
+    "outer_attempts": 1,
+    "native_child_processes_for_a_completed_cell": 2,
+    "native_children_per_outer_attempt_maximum": 2,
+    "phase_allocation": null,
+    "allocation_status": "PENDING_PRODUCER_DESCRIPTOR; must consume same aggregate outerdeadline andrequestgrant, never900or100perchild",
+    "second_phase_no_evaluation_feedback": true,
+    "final_evaluation_only_after_both_children_complete": true,
+    "automatic_retry_or_third_child": false
+  },
+  "historical_framed_baseline_anchor": {
+    "sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+    "bytes": 954,
+    "all3oldhostreceipts_agree": true,
+    "receipts": [
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001/stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001/agent-policy-receipts/cli01591-sol61-medium-cc-v1-screen-r1.json",
+        "sha256": "124289f83a08854bc4192edd4f7d93db71fd75d73899fb375aa428b151b9d5f2",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954,
+        "first_contract_composed_sha256": "36a13984eb41b944a91330a2ebacd34cbc69590b33139700a3d2c96d8ff8b934",
+        "first_contract_composed_bytes": 2117
+      },
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001/stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001/agent-policy-receipts/cli01591-sol61-medium-cc-v1-screen-r2.json",
+        "sha256": "d864caed9b457038db946d6f238df880c677428ae3e77fc1d0f4319f2f90a487",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954,
+        "first_contract_composed_sha256": "36a13984eb41b944a91330a2ebacd34cbc69590b33139700a3d2c96d8ff8b934",
+        "first_contract_composed_bytes": 2117
+      },
+      {
+        "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/sol61-medium-cli01591-contract-contrasts-v1-screen-001/stage2-sol61-medium-cli01591-contract-contrasts-v1-screen-001/agent-policy-receipts/cli01591-sol61-medium-cc-v1-screen-r3.json",
+        "sha256": "5957a1650bfc829242b1131b5fcf60aa517c569ac2fccf6f83e94f941903e4d1",
+        "baseline_input_sha256": "80da7faa33355cb3a67a399722f16ecb728d8bad8e6bbd64661772b951757461",
+        "baseline_input_bytes": 954,
+        "first_contract_composed_sha256": "36a13984eb41b944a91330a2ebacd34cbc69590b33139700a3d2c96d8ff8b934",
+        "first_contract_composed_bytes": 2117
+      }
+    ],
+    "scope": "Observed historical host input hashes/bytes; not a native/provider-wire prompt digest. Synthetic qualification has its own unrelated baseline, not this originaltask hash."
+  },
+  "screening_rule": "Onebatch3freshoutermaincells serially; require3/3 valid target+regression/cleanup plus actualtwochildworkflow proof, sameaggregatebudget/grant, SolMED4/image77/NONE/originalevaluation before confirmation. Nativecompletion alone is insufficient.",
+  "confirmation_rule": "Only after own3/3 accepted screens andexactownedclosure, freezeidenticalworkflow andrun5additionalfreshoutercells serially; require5/5safe target+regression. No historical, control orscreen cells count in the five.",
+  "selection_policy": [
+    "Mainhardcap8outerstarts includinginvalid/interrupted, each atmost2nativechildren; one3screenbatch plusconditionalone5confirmbatch, serial1. No retries/replacements/rescuechild or sameconditionrepeat until lucky.",
+    "Any nonqualifying screen blocks confirmation. Ordinary scheduled results retained; infrastructure-invalid/interrupted starts pause dependent dispatch without replacement.",
+    "Ordinary confirmation quality failure remainsfailure; scheduled outcomes retained unless an infrastructure pause prevents starts. Unstarted is not evaluatedfail/pass.",
+    "Fresh outercell/run/attempt/workspace andfreshnativechildsessions; no cross-run memory, previouscandidate, hiddenassertion, referenceanswer or failure-specifichint.",
+    "Do not pool69heterogeneousCodexvalidfailures as one control; keep directoldframed3failure comparator and mostrecentcleanA3failure as separate condition histories."
+  ],
+  "parent_framed_contract": {
+    "protocol": {
+      "path": "experiment_plans/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/protocol.json",
+      "sha256": "2d72fa85c6bf23e03bf0261fadc44271fcf3ce323776b4e2254ccb9f8913ca82"
+    },
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/condition-closure-001.json",
+      "sha256": "c041fecc87b204567f61a11f11b4333ec579e3207a9441d591a781b40a37485d"
+    },
+    "feedback": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-002-feedback.json",
+      "sha256": "6b90da20db14c69842d9d5982434390cb8d8a34a05edb4977cd49949ccd04409"
+    },
+    "valid_evaluations": 3,
+    "target_passes": 0,
+    "regression_passes": 3,
+    "cleanup_passes": 3,
+    "cause_compliance": "UNKNOWN",
+    "scope": "Directsameframedmodelpolicy singlechild historical comparator, not pooledcontrols."
+  },
+  "latest_clean_A_feedback": {
+    "closure": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900/condition-closure-001.json",
+      "sha256": "c4ebc29dc96e3b5546be8c554cf00b25b37271aeb36ccff19d1aa567749f3033"
+    },
+    "feedback": {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/iteration-005-feedback.json",
+      "sha256": "0ef00f2262488288ecee23aebda819416ba45603e7ae9e92067e91ddf205664f"
+    },
+    "report": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900/reports/final-001/report.json",
+      "sha256": "f162e131405d7adfe721d23015bad537626e9aded17cffb135663c73bf8ea9ec"
+    },
+    "root_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900/root-closed-screen-audit-001.json",
+      "sha256": "7296aae3c8f6a7442285e557cbc57906e91e6f2ddce8d156955a5b8eb8f87caa"
+    },
+    "independent_audit": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900/independent-closed-screen-audit-001.json",
+      "sha256": "560a437b642851f80fae24ddfc79f341a6e5a6a0d26a487ce99ca756bb1d22fb"
+    },
+    "owned_absence": {
+      "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-clean-none-v1-budget900/screen-resource-absence-001.json",
+      "sha256": "baf9af4d2c282228790adb95ed20368813b238e4e4fdc8dfd07d754d5410e692"
+    },
+    "valid_target_failures": 3,
+    "regression_passes": 3,
+    "cleanup_passes": 3,
+    "confirmations_started": 0,
+    "source66unchanged_at_closure": true,
+    "cause": "UNKNOWN",
+    "comparison_limit": "B restores oldframedbaseline, so Aclean->B changesrenderingandcontroller; not an isolatedcausalcomparison toA. RootselectednewmethodafterAfeedback without solutiontransfer."
+  },
+  "historical_component_evidence": [
+    {
+      "path": "artifacts/rsi-memory-v1/workflow-rsi-20261110-001/integration-002/focused-validation.json",
+      "sha256": "e917e7779ddf202112963d9148357ce45c17621338eceb2884f2ce40da11b97b"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-medium-self-review-v1-qualification-20261110-001/qualified-tool-001/qualification-manifest.json",
+      "sha256": "b84fc816f3bf5aed0f5314450869b71557210394e408372990c219597a318ef4"
+    },
+    {
+      "path": "artifacts/rsi-memory-v1/codex01591-medium-self-review-v1-qualification-20261110-001/tls-tool-001/summary.json",
+      "sha256": "433aba1997fdacbfa99479b0ad5bc568b298c1949374f1c529cb7b5d7c5ede90"
+    }
+  ],
+  "historical_framed_implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-contract-contrasts-v1-budget900/implementation-seal-001.json",
+    "sha256": "c9ee1db7b0d832b1379914727cbf8a204b298208f4108dc72e5f4973dadeff6f",
+    "status": "FROZEN_CURRENT_SOURCE58_NEW_FOCUSED317_HISTORICAL_BROAD1358_NOT_RERUN"
+  },
+  "qualified_evidence": [],
+  "implementation_seal": {
+    "path": "artifacts/rsi-memory-v1/solver-calibration-codex-20261110-sol61-medium-cli01591-independent-review-v1-budget900/implementation-seal-001.json",
+    "sha256": null,
+    "status": "PENDING_NEW_CONTROLLER_ROOT_INTEGRATION_AND_TESTS"
+  },
+  "source_freeze": {
+    "source_pin_count": null,
+    "source_pins_canonical_sha256": null,
+    "validation": {
+      "path": null,
+      "sha256": null,
+      "tests_passed": null,
+      "tests_skipped": null
+    },
+    "status": "PENDING"
+  },
+  "precondition": "Rootallownedpreviousmainresourcesabsent; sealedproducerselector/descriptor/reviewsuffix, exactcodeintegration+meaningfultests+newactualsourcevalidation. Thenexactlyoneexcludedpublicsyntheticcontrol max1mustPASSandclosewithactualtwochildpublicworkflowreceipts, finalsyntheticeval/cleanup/independentaudit. Onlythen rootmayfreezevalidateoriginaltaskmainplans andexplicitGOmain. No automaticretry/controlreplacement."
+}
