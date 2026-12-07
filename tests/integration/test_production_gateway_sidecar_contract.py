@@ -37,9 +37,11 @@ from agent_memory_lab.model_gateway.production_sidecar import (
 )
 from agent_memory_lab.model_gateway.runtime import (
     GATEWAY_CONTROL_SCHEMA_VERSION,
+    GatewayAttemptActivationPoisoned,
     GatewayContainerIdentity,
     GatewayDeploymentHandle,
     GatewayNetworkIdentity,
+    GatewayProgressKind,
     ProductionDeclaredGatewayRuntime,
 )
 from agent_memory_lab.model_gateway.topology import build_declared_gateway_bundle
@@ -170,11 +172,19 @@ class _SyntheticProviderState:
         self.lock = threading.Lock()
         self.delayed_request_started = threading.Event()
         self.release_delayed_request = threading.Event()
+        self.partial_response_started = threading.Event()
+        self.release_partial_response = threading.Event()
+        self.response_headers_started = threading.Event()
+        self.release_response_body = threading.Event()
         self.claude_response_model = "claude-sonnet-4-5-20250929"
+        self.claude_response_body_override: bytes | None = None
         self.codex_response_model = "gpt-5"
         self.codex_response_padding_bytes = 0
         self.codex_response_trailing_bytes = b""
         self.codex_response_data_override: bytes | None = None
+        self.codex_response_event_type = "response.completed"
+        self.claude_abort_after_terminal_event = False
+        self.codex_abort_after_terminal_event = False
         self.compress_model_response_when_accepted = False
 
 
@@ -229,30 +239,46 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith("/v1/messages"):
             synthetic_stream_error = self.headers.get("x-aml-synthetic-stream-error")
-            if synthetic_stream_error in {"overloaded", "overloaded-then-message-start"}:
-                error = _canonical_json(
-                    {
-                        "type": "error",
-                        "error": {"type": "overloaded_error"},
-                    }
-                ).encode("utf-8")
-                body = b"event: error\n" + b"data: " + error + b"\n\n"
-                if synthetic_stream_error == "overloaded-then-message-start":
-                    conflicting_start = _canonical_json(
+            if synthetic_stream_error in {
+                "overloaded",
+                "overloaded-then-message-start",
+                "malformed-error-envelope",
+                "successful-without-message-start",
+            }:
+                if synthetic_stream_error == "successful-without-message-start":
+                    delta = _canonical_json(
+                        {"type": "message_delta", "usage": {"output_tokens": 4}}
+                    ).encode("utf-8")
+                    body = b"event: message_delta\n" + b"data: " + delta + b"\n\n"
+                else:
+                    error = _canonical_json(
                         {
-                            "type": "message_start",
-                            "message": {
-                                "model": state.claude_response_model,
-                                "usage": {"input_tokens": 1, "output_tokens": 0},
-                            },
+                            "type": "error",
+                            "error": (
+                                None
+                                if synthetic_stream_error
+                                == "malformed-error-envelope"
+                                else {"type": "overloaded_error"}
+                            ),
                         }
                     ).encode("utf-8")
-                    body += (
-                        b"event: message_start\n"
-                        + b"data: "
-                        + conflicting_start
-                        + b"\n\n"
-                    )
+                    body = b"event: error\n" + b"data: " + error + b"\n\n"
+                    if synthetic_stream_error == "overloaded-then-message-start":
+                        conflicting_start = _canonical_json(
+                            {
+                                "type": "message_start",
+                                "message": {
+                                    "model": state.claude_response_model,
+                                    "usage": {"input_tokens": 1, "output_tokens": 0},
+                                },
+                            }
+                        ).encode("utf-8")
+                        body += (
+                            b"event: message_start\n"
+                            + b"data: "
+                            + conflicting_start
+                            + b"\n\n"
+                        )
             else:
                 start = _canonical_json(
                     {
@@ -271,6 +297,7 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
                 delta = _canonical_json(
                     {"type": "message_delta", "usage": {"output_tokens": 4}}
                 ).encode("utf-8")
+                stop = _canonical_json({"type": "message_stop"}).encode("utf-8")
                 body = (
                     b"event: message_start\n"
                     + b"data: "
@@ -280,7 +307,13 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
                     + b"data: "
                     + delta
                     + b"\n\n"
+                    + b"event: message_stop\n"
+                    + b"data: "
+                    + stop
+                    + b"\n\n"
                 )
+            if state.claude_response_body_override is not None:
+                body = state.claude_response_body_override
         else:
             response: dict[str, object] = {
                 "model": state.codex_response_model,
@@ -298,13 +331,38 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
                 data = _canonical_json(
                     {"type": "response.completed", "response": response}
                 ).encode("utf-8") + state.codex_response_trailing_bytes
-            body = b"event: response.completed\n" + b"data: " + data + b"\n\n"
+            body = (
+                b"event: " + state.codex_response_event_type.encode("ascii")
+                + b"\n" + b"data: " + data + b"\n\n"
+            )
         response_is_gzip_encoded = (
             state.compress_model_response_when_accepted
             and "gzip" in self.headers.get("accept-encoding", "").lower()
         )
         if response_is_gzip_encoded:
             body = gzip.compress(body)
+        if (
+            self.path.startswith("/v1/messages")
+            and state.claude_abort_after_terminal_event
+        ) or (
+            self.path.startswith("/backend-api/codex/responses")
+            and state.codex_abort_after_terminal_event
+        ):
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("transfer-encoding", "chunked")
+            self.send_header("connection", "close")
+            self.send_header("x-synthetic-provider", "aborted-after-terminal")
+            self.end_headers()
+            with suppress(BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                self.wfile.write(f"{len(body):x}\r\n".encode("ascii"))
+                self.wfile.write(body)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+            self.close_connection = True
+            with suppress(OSError):
+                self.connection.shutdown(socket.SHUT_RDWR)
+            return
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         if response_is_gzip_encoded:
@@ -312,6 +370,29 @@ class _SyntheticTlsProviderHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("content-length", str(len(body)))
         self.send_header("x-synthetic-provider", "ok")
         self.end_headers()
+        if (
+            self.path.startswith("/v1/messages")
+            and self.headers.get("x-aml-synthetic-pause-before-body") == "1"
+        ):
+            self.wfile.flush()
+            state.response_headers_started.set()
+            state.release_response_body.wait(timeout=3.0)
+            with suppress(BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                self.wfile.write(body)
+            return
+        if (
+            self.path.startswith("/v1/messages")
+            and self.headers.get("x-aml-synthetic-pause-after-message-start") == "1"
+        ):
+            message_start_end = body.index(b"\n\n") + 2
+            with suppress(BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                self.wfile.write(body[:message_start_end])
+                self.wfile.flush()
+            state.partial_response_started.set()
+            state.release_partial_response.wait(timeout=3.0)
+            with suppress(BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                self.wfile.write(body[message_start_end:])
+            return
         with suppress(BrokenPipeError, ConnectionResetError, ssl.SSLError):
             self.wfile.write(body)
 
@@ -365,6 +446,8 @@ def _running_tls_provider(tmp_path: Path) -> Iterator[tuple[int, _SyntheticProvi
         yield server.server_port, state
     finally:
         state.release_delayed_request.set()
+        state.release_partial_response.set()
+        state.release_response_body.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=3.0)
@@ -492,6 +575,7 @@ def _activate(
     policy,
     provider: AgentProvider = AgentProvider.CODEX,
     model_runtime: ModelRuntimeDeclaration | None = None,
+    agent_phase_timeout_seconds: int = 30,
 ) -> None:
     if model_runtime is not None:
         if type(model_runtime) is not ModelRuntimeDeclaration:
@@ -516,7 +600,7 @@ def _activate(
         grant_id=grant_id,
         model_runtime=model_runtime,
         attempt_gateway_policy=policy,
-        agent_phase_timeout_seconds=30,
+        agent_phase_timeout_seconds=agent_phase_timeout_seconds,
         control_timeout_seconds=5.0,
     )
 
@@ -585,6 +669,38 @@ def _send_model_request(
             response.status,
             response_body,
             {key.lower(): value for key, value in response.getheaders()},
+        )
+    finally:
+        connection.close()
+
+
+def _reset_model_response_after_first_byte(
+    body: bytes,
+    *,
+    path: str,
+    extra_headers: dict[str, str],
+) -> None:
+    connection = http.client.HTTPConnection("127.0.0.1", 8080, timeout=5.0)
+    try:
+        connection.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "authorization": "Bearer synthetic-contract-token-not-a-credential",
+                "content-type": "application/json",
+                "connection": "keep-alive",
+                **extra_headers,
+            },
+        )
+        response = connection.getresponse()
+        assert response.status == 200
+        assert response.read(1)
+        assert connection.sock is not None
+        connection.sock.setsockopt(
+            socket.SOL_SOCKET,
+            socket.SO_LINGER,
+            struct.pack("ii", 1, 0),
         )
     finally:
         connection.close()
@@ -838,7 +954,7 @@ def test_real_control_plane_rejects_non_objects_duplicate_keys_and_noncanonical_
                 b'{"coding_task_id":"task-sidecar-contract",'
                 b'"command":"ready","command":"ready",'
                 b'"gateway_identity_id":"gateway-sidecar-contract",'
-                b'"schema_version":"agent-memory-lab.declared-gateway-control/v1"}'
+                b'"schema_version":"agent-memory-lab.declared-gateway-control/v2"}'
             )[0]
             == 400
         )
@@ -847,7 +963,7 @@ def test_real_control_plane_rejects_non_objects_duplicate_keys_and_noncanonical_
                 b'{ "coding_task_id":"task-sidecar-contract",'
                 b'"command":"ready",'
                 b'"gateway_identity_id":"gateway-sidecar-contract",'
-                b'"schema_version":"agent-memory-lab.declared-gateway-control/v1"}'
+                b'"schema_version":"agent-memory-lab.declared-gateway-control/v2"}'
             )[0]
             == 400
         )
@@ -958,6 +1074,279 @@ def test_codex_catalog_fallback_is_local_accounted_and_non_inference(
         assert seal.model_usage.input_tokens == 11
         assert seal.model_usage.output_tokens == 3
         assert seal.model_usage_event_count == 1
+
+
+def test_model_progress_control_exposes_payload_free_lifecycle(tmp_path: Path) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, _upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-progress-contract",
+            grant_id="grant-progress-contract",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-progress-contract",
+                model_requests=1,
+                model_concurrency=1,
+                model_rate=1,
+            ),
+        )
+
+        status, _body, _headers = _send_model_request(
+            _codex_request_body(input="progress-contract")
+        )
+        assert status == 200
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-progress-contract",
+            after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+
+        assert tuple(item.kind for item in progress.events) == (
+            GatewayProgressKind.MODEL_REQUEST_ADMITTED,
+            GatewayProgressKind.MODEL_RESPONSE_STARTED,
+            GatewayProgressKind.MODEL_RESPONSE_ACTIVITY,
+            GatewayProgressKind.MODEL_RESPONSE_COMPLETED,
+        )
+        assert tuple(item.request_sequence_number for item in progress.events) == (
+            1,
+            1,
+            1,
+            1,
+        )
+        assert progress.model_active_request_count == 0
+
+
+@pytest.mark.parametrize("event_type", ["response.failed", "response.incomplete", "error"])
+def test_codex_failed_sse_is_not_completed_when_http_200_ends_normally(
+    tmp_path: Path, event_type: str,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        if event_type == "error":
+            upstream.codex_response_event_type = "response.created"
+            upstream.codex_response_data_override = (
+                _canonical_json({"type": "response.created", "response": {"model": "gpt-5"}}).encode()
+                + b"\n\nevent: error\ndata: "
+                + _canonical_json({"type": "error", "code": "synthetic_unknown_code",
+                                   "message": "synthetic private detail"}).encode()
+            )
+        else:
+            upstream.codex_response_event_type = event_type
+            upstream.codex_response_data_override = _canonical_json({
+                "type": event_type,
+                "response": {"model": "gpt-5", "status": event_type.split(".")[1], "error": {
+                    "code": "synthetic_unknown_code", "message": "synthetic private detail",
+                }},
+            }).encode()
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-codex-failed-sse",
+            grant_id="grant-codex-failed-sse",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-codex-failed-sse",
+                model_requests=1, model_concurrency=1, model_rate=1,
+            ),
+        )
+        assert _send_model_request(_codex_request_body())[0] == 200
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-codex-failed-sse", after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        kinds = tuple(event.kind for event in progress.events)
+        assert kinds[-1] is GatewayProgressKind.MODEL_RESPONSE_FAILED_PROVIDER_STREAM
+        assert GatewayProgressKind.MODEL_RESPONSE_COMPLETED not in kinds
+        assert tuple(event.request_sequence_number for event in progress.events) == (1, 1, 1, 1)
+        assert progress.model_active_request_count == 0
+        assert "synthetic_unknown_code" not in repr(progress)
+        assert "synthetic private detail" not in repr(progress)
+
+
+def test_codex_model_identity_then_eof_needs_a_completed_terminal_event(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_response_event_type = "response.created"
+        upstream.codex_response_data_override = _canonical_json({
+            "type": "response.created", "response": {"model": "gpt-5"},
+        }).encode()
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-codex-missing-terminal",
+            grant_id="grant-codex-missing-terminal",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-codex-missing-terminal",
+                model_requests=1, model_concurrency=1, model_rate=1,
+            ),
+        )
+        assert _send_model_request(_codex_request_body())[0] == 200
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-codex-missing-terminal", after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        kinds = tuple(event.kind for event in progress.events)
+        assert kinds[-1] is GatewayProgressKind.MODEL_RESPONSE_FAILED_CONTRACT_INCOMPLETE
+        assert GatewayProgressKind.MODEL_RESPONSE_COMPLETED not in kinds
+        assert tuple(event.request_sequence_number for event in progress.events) == (1, 1, 1, 1)
+
+
+def test_model_progress_cursor_reclaims_acknowledged_events(tmp_path: Path) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, _upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-progress-cursor-contract",
+            grant_id="grant-progress-cursor-contract",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-progress-cursor-contract",
+                model_requests=70,
+                model_concurrency=1,
+                model_rate=70,
+            ),
+        )
+
+        cursor = 0
+        observed = 0
+        for index in range(70):
+            assert _send_model_request(
+                _codex_request_body(input=f"progress-cursor-{index}")
+            )[0] == 200
+            progress = runtime.observe_attempt_progress(
+                grant_id="grant-progress-cursor-contract",
+                after_sequence_number=cursor,
+                control_timeout_seconds=2.0,
+            )
+            observed += len(progress.events)
+            cursor = progress.latest_sequence_number
+
+        assert observed == 280
+        assert cursor == 280
+
+
+def test_model_progress_retains_a_policy_valid_burst_until_cursor_pagination(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, _upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-progress-burst-contract",
+            grant_id="grant-progress-burst-contract",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-progress-burst-contract",
+                model_requests=100,
+                model_concurrency=1,
+                model_rate=100,
+            ),
+        )
+
+        for index in range(100):
+            assert _send_model_request(
+                _codex_request_body(input=f"progress-burst-{index}")
+            )[0] == 200
+
+        cursor = 0
+        observed = 0
+        page_sizes: list[int] = []
+        while True:
+            progress = runtime.observe_attempt_progress(
+                grant_id="grant-progress-burst-contract",
+                after_sequence_number=cursor,
+                control_timeout_seconds=2.0,
+            )
+            observed += len(progress.events)
+            page_sizes.append(len(progress.events))
+            if progress.events:
+                cursor = progress.events[-1].sequence_number
+            if cursor >= progress.latest_sequence_number:
+                break
+
+        assert observed == 400
+        assert cursor == 400
+        assert page_sizes == [256, 144]
+
+
+def test_attempt_activation_rejects_policy_that_can_overflow_progress_history(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, _upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+
+        with pytest.raises(GatewayAttemptActivationPoisoned):
+            _activate(
+                runtime,
+                attempt_id="attempt-progress-capacity-contract",
+                grant_id="grant-progress-capacity-contract",
+                policy=_attempt_policy_with_limits(
+                    policy_id="attempt-progress-capacity-contract",
+                    model_requests=1000,
+                    model_concurrency=100,
+                    model_rate=1000,
+                ),
+            )
+
+
+def test_attempt_activation_accepts_exact_formal_progress_capacity(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, _upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+
+        _activate(
+            runtime,
+            attempt_id="attempt-progress-formal-capacity-contract",
+            grant_id="grant-progress-formal-capacity-contract",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-progress-formal-capacity-contract",
+                model_requests=100,
+                model_concurrency=4,
+                model_rate=100,
+            ),
+            agent_phase_timeout_seconds=7200,
+        )
+
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-progress-formal-capacity-contract",
+            after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        assert progress.history_complete is True
+        assert progress.latest_sequence_number == 0
 
 
 def test_codex_catalog_fallback_observation_binds_request_arrival_order(
@@ -1545,7 +1934,7 @@ def test_wrong_provider_response_model_poisons_the_terminal_usage_seal(
             _close(runtime, "grant-response-model-drift", late=False)
         assert (
             raised.value.partial_evidence.failure_reason
-            is AgentPhaseCloseFailureReason.RESPONSE_MODEL_INEXACT
+            is AgentPhaseCloseFailureReason.RESPONSE_MODEL_IDENTITY_INEXACT
         )
         assert runtime.poisoned is True
 
@@ -1584,6 +1973,12 @@ def test_claude_provider_error_without_response_model_still_seals_exact_usage(
         assert status == 429
         assert body == b"data: temporarily overloaded\n\n"
         assert len(upstream.requests) == 1
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-claude-provider-error",
+            after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        assert progress.events[-1].kind is GatewayProgressKind.MODEL_RESPONSE_FAILED_RATE_LIMITED
         closed = _close(runtime, "grant-claude-provider-error", late=False)
         seal = closed.grant_evidence.gateway_usage_seal
         observation = seal.model_runtime_observation
@@ -1629,6 +2024,15 @@ def test_claude_2xx_stream_error_without_message_start_still_seals_exact_usage(
         assert status == 200
         assert b'"type":"error"' in body
         assert len(upstream.requests) == 1
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-claude-stream-error",
+            after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        assert (
+            progress.events[-1].kind
+            is GatewayProgressKind.MODEL_RESPONSE_FAILED_PROVIDER_STREAM
+        )
         closed = _close(runtime, "grant-claude-stream-error", late=False)
         seal = closed.grant_evidence.gateway_usage_seal
         observation = seal.model_runtime_observation
@@ -1677,8 +2081,222 @@ def test_claude_2xx_stream_error_followed_by_message_start_poisons_usage_seal(
         assert b'"type":"error"' in body
         assert b'"type":"message_start"' in body
         assert len(upstream.requests) == 1
-        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed"):
+        with pytest.raises(
+            AgentPhaseCloseOperationFailed, match="usage_sealed"
+        ) as raised:
             _close(runtime, "grant-claude-conflicting-stream-error", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_EVENT_AFTER_ERROR_INEXACT
+        )
+        assert runtime.poisoned is True
+
+
+def test_claude_malformed_stream_error_reports_exact_safe_close_reason(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-malformed-stream-error",
+            grant_id="grant-claude-malformed-stream-error",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-malformed-stream-error",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, _body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+            extra_headers={
+                "x-aml-synthetic-stream-error": "malformed-error-envelope"
+            },
+        )
+
+        assert status == 200
+        assert len(upstream.requests) == 1
+        with pytest.raises(
+            AgentPhaseCloseOperationFailed, match="usage_sealed"
+        ) as raised:
+            _close(runtime, "grant-claude-malformed-stream-error", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_ERROR_ENVELOPE_INEXACT
+        )
+        assert runtime.poisoned is True
+
+
+def test_claude_2xx_without_response_model_reports_existing_exact_safe_close_reason(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-response-count-inexact",
+            grant_id="grant-claude-response-count-inexact",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-response-count-inexact",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, _body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+            extra_headers={
+                "x-aml-synthetic-stream-error": "successful-without-message-start"
+            },
+        )
+
+        assert status == 200
+        assert len(upstream.requests) == 1
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-claude-response-count-inexact",
+            after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        assert (
+            GatewayProgressKind.MODEL_RESPONSE_CONTRACT_INCOMPLETE_UNRECOGNIZED
+            in {event.kind for event in progress.events}
+        )
+        with pytest.raises(AgentPhaseCloseOperationFailed, match="usage_sealed") as raised:
+            _close(runtime, "grant-claude-response-count-inexact", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_MODEL_MISSING
+        )
+
+
+def test_claude_empty_2xx_response_has_payload_free_contract_subtype(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        upstream.claude_response_body_override = b""
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-empty-response",
+            grant_id="grant-claude-empty-response",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-empty-response",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+        )
+
+        assert status == 200
+        assert body == b""
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-claude-empty-response",
+            after_sequence_number=0,
+            control_timeout_seconds=2.0,
+        )
+        assert (
+            GatewayProgressKind.MODEL_RESPONSE_CONTRACT_INCOMPLETE_EMPTY
+            in {event.kind for event in progress.events}
+        )
+        with pytest.raises(AgentPhaseCloseOperationFailed) as raised:
+            _close(runtime, "grant-claude-empty-response", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_MODEL_MISSING
+        )
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_reason"),
+    (
+        (
+            "duplicate",
+            AgentPhaseCloseFailureReason.RESPONSE_MESSAGE_START_DUPLICATE,
+        ),
+        (
+            "malformed-envelope",
+            AgentPhaseCloseFailureReason.RESPONSE_MESSAGE_START_ENVELOPE_INEXACT,
+        ),
+    ),
+)
+def test_claude_message_start_failures_report_exact_safe_close_reason(
+    tmp_path: Path,
+    mode: str,
+    expected_reason: AgentPhaseCloseFailureReason,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        message_start = _canonical_json(
+            {
+                "type": "message_start",
+                "message": (
+                    None
+                    if mode == "malformed-envelope"
+                    else {
+                        "model": upstream.claude_response_model,
+                        "usage": {"input_tokens": 1, "output_tokens": 0},
+                    }
+                ),
+            }
+        ).encode("utf-8")
+        event = b"event: message_start\n" + b"data: " + message_start + b"\n\n"
+        upstream.claude_response_body_override = (
+            event + event if mode == "duplicate" else event
+        )
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id=f"attempt-claude-message-start-{mode}",
+            grant_id=f"grant-claude-message-start-{mode}",
+            policy=_attempt_policy_with_limits(
+                policy_id=f"attempt-claude-message-start-{mode}",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, _body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+        )
+
+        assert status == 200
+        assert len(upstream.requests) == 1
+        with pytest.raises(
+            AgentPhaseCloseOperationFailed, match="usage_sealed"
+        ) as raised:
+            _close(runtime, f"grant-claude-message-start-{mode}", late=False)
+        assert raised.value.partial_evidence.failure_reason is expected_reason
         assert runtime.poisoned is True
 
 
@@ -1724,6 +2342,127 @@ def test_response_model_observation_forces_identity_encoding_upstream(
         )
 
 
+def test_claude_revocation_after_message_start_retains_provider_status_and_seals(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-cancel-after-identity",
+            grant_id="grant-claude-cancel-after-identity",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-cancel-after-identity",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            request = executor.submit(
+                _send_model_request,
+                _claude_request_body(),
+                path="/v1/messages",
+                extra_headers={"x-aml-synthetic-pause-after-message-start": "1"},
+            )
+            assert upstream.partial_response_started.wait(timeout=3.0)
+            progress_deadline = time.monotonic() + 3.0
+            while True:
+                progress = runtime.observe_attempt_progress(
+                    grant_id="grant-claude-cancel-after-identity",
+                    after_sequence_number=0,
+                    control_timeout_seconds=1.0,
+                )
+                if GatewayProgressKind.MODEL_RESPONSE_ACTIVITY in {
+                    event.kind for event in progress.events
+                }:
+                    break
+                if time.monotonic() >= progress_deadline:
+                    raise AssertionError("sidecar did not observe the partial Claude response")
+
+            def stop_after_revoke(_remaining: float) -> int:
+                upstream.release_partial_response.set()
+                return 0
+
+            closed = runtime.close_attempt(
+                grant_id="grant-claude-cancel-after-identity",
+                close_timeout_seconds=5,
+                stop_agent_processes=stop_after_revoke,
+                drain_agent_process_streams=lambda _remaining: True,
+                observe_agent_process_count=lambda _remaining: 0,
+                before_usage_seal=lambda _remaining: True,
+            )
+            with suppress(OSError, http.client.HTTPException):
+                request.result(timeout=3.0)
+
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert closed.grant_evidence.gateway_cancellation.model_cancelled_inflight_request_count == 1
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert {
+            item.status_code: item.count
+            for item in seal.attempt_gateway_policy_evidence.model.status_counts
+        } == {200: 1}
+
+
+def test_claude_revocation_before_message_start_remains_fail_closed(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-cancel-before-identity",
+            grant_id="grant-claude-cancel-before-identity",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-cancel-before-identity",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            request = executor.submit(
+                _send_model_request,
+                _claude_request_body(),
+                path="/v1/messages",
+                extra_headers={"x-aml-synthetic-pause-before-body": "1"},
+            )
+            assert upstream.response_headers_started.wait(timeout=3.0)
+
+            def stop_after_revoke(_remaining: float) -> int:
+                upstream.release_response_body.set()
+                return 0
+
+            with pytest.raises(AgentPhaseCloseOperationFailed) as raised:
+                runtime.close_attempt(
+                    grant_id="grant-claude-cancel-before-identity",
+                    close_timeout_seconds=5,
+                    stop_agent_processes=stop_after_revoke,
+                    drain_agent_process_streams=lambda _remaining: True,
+                    observe_agent_process_count=lambda _remaining: 0,
+                    before_usage_seal=lambda _remaining: True,
+                )
+            with suppress(OSError, http.client.HTTPException):
+                request.result(timeout=3.0)
+
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.MODEL_OBSERVATION_CLAUDE_RESPONSE_COUNT_INEXACT
+        )
+
+
 def test_codex_large_completed_event_still_seals_exact_usage(
     tmp_path: Path,
 ) -> None:
@@ -1751,6 +2490,214 @@ def test_codex_large_completed_event_still_seals_exact_usage(
         assert seal.model_usage.input_tokens == 11
         assert seal.model_usage.output_tokens == 3
         assert seal.model_usage.cache_read_input_tokens == 2
+
+
+def test_codex_terminal_event_survives_incomplete_http_stream_close(
+    tmp_path: Path,
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_abort_after_terminal_event = True
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-terminal-before-transport-close",
+            grant_id="grant-terminal-before-transport-close",
+            policy=_attempt_policy(),
+        )
+
+        status, body, _headers = _send_model_request(_codex_request_body())
+
+        assert status == 200
+        assert b'"type":"response.completed"' in body
+        closed = _close(
+            runtime,
+            "grant-terminal-before-transport-close",
+            late=False,
+        )
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert runtime.poisoned is False
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert seal.model_usage.input_tokens == 11
+        assert seal.model_usage.output_tokens == 3
+        assert seal.model_usage.cache_read_input_tokens == 2
+
+
+def test_claude_terminal_event_survives_incomplete_http_stream_close(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        upstream.claude_abort_after_terminal_event = True
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-claude-terminal-before-transport-close",
+            grant_id="grant-claude-terminal-before-transport-close",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-claude-terminal-before-transport-close",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        status, body, _headers = _send_model_request(
+            _claude_request_body(),
+            path="/v1/messages",
+        )
+
+        assert status == 200
+        assert b'"type":"message_stop"' in body
+        closed = _close(
+            runtime,
+            "grant-claude-terminal-before-transport-close",
+            late=False,
+        )
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert runtime.poisoned is False
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert seal.model_usage.input_tokens == 7
+        assert seal.model_usage.output_tokens == 4
+        assert seal.model_usage.cache_read_input_tokens == 2
+        assert seal.model_usage.cache_creation_input_tokens == 1
+
+
+@pytest.mark.parametrize(
+    "response_payload",
+    (
+        {
+            "type": "response.in_progress",
+            "response": {
+                "model": "gpt-5",
+                "status": "in_progress",
+                "usage": {
+                    "input_tokens": 11,
+                    "output_tokens": 3,
+                    "input_tokens_details": {"cached_tokens": 2},
+                },
+            },
+        },
+        {
+            "type": "response.completed",
+            "response": {"model": "gpt-5", "status": "completed"},
+        },
+    ),
+)
+def test_codex_incomplete_stream_without_exact_terminal_evidence_fails_closed(
+    tmp_path: Path,
+    response_payload: dict[str, object],
+) -> None:
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port),
+    ):
+        upstream.codex_abort_after_terminal_event = True
+        upstream.codex_response_data_override = _canonical_json(response_payload).encode(
+            "utf-8"
+        )
+        runtime = _runtime()
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-nonterminal-transport-close",
+            grant_id="grant-nonterminal-transport-close",
+            policy=_attempt_policy(),
+        )
+
+        with pytest.raises(http.client.IncompleteRead):
+            _send_model_request(_codex_request_body())
+
+        progress = runtime.observe_attempt_progress(
+            grant_id="grant-nonterminal-transport-close",
+            after_sequence_number=0,
+            control_timeout_seconds=1.0,
+        )
+        assert (
+            GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_RESET
+            in {event.kind for event in progress.events}
+        )
+        assert progress.events[-1].kind.value == (
+            "model_response_failed_stream_incomplete_provider_error"
+        )
+
+        with pytest.raises(AgentPhaseCloseOperationFailed) as raised:
+            _close(runtime, "grant-nonterminal-transport-close", late=False)
+        assert (
+            raised.value.partial_evidence.failure_reason
+            is AgentPhaseCloseFailureReason.RESPONSE_STREAM_INCOMPLETE
+        )
+        assert runtime.poisoned is True
+
+
+def test_agent_response_close_drains_provider_to_exact_terminal_evidence(
+    tmp_path: Path,
+) -> None:
+    provider = AgentProvider.CLAUDE_CODE
+    with (
+        _running_tls_provider(tmp_path) as (upstream_port, upstream),
+        _running_sidecar(upstream_port=upstream_port, provider=provider),
+    ):
+        runtime = _runtime(provider)
+        runtime.open_oauth_bootstrap(bootstrap_id="bootstrap-sidecar-contract")
+        runtime.close_oauth_bootstrap()
+        _activate(
+            runtime,
+            attempt_id="attempt-agent-response-close",
+            grant_id="grant-agent-response-close",
+            policy=_attempt_policy_with_limits(
+                policy_id="attempt-agent-response-close",
+                provider=provider,
+            ),
+            provider=provider,
+        )
+
+        _reset_model_response_after_first_byte(
+            _claude_request_body(),
+            path="/v1/messages",
+            extra_headers={"x-aml-synthetic-pause-after-message-start": "1"},
+        )
+        assert upstream.partial_response_started.wait(timeout=3.0)
+        upstream.release_partial_response.set()
+
+        progress_deadline = time.monotonic() + 3.0
+        while True:
+            progress = runtime.observe_attempt_progress(
+                grant_id="grant-agent-response-close",
+                after_sequence_number=0,
+                control_timeout_seconds=1.0,
+            )
+            terminal = [
+                event
+                for event in progress.events
+                if event.kind
+                in {
+                    GatewayProgressKind.MODEL_RESPONSE_COMPLETED,
+                    GatewayProgressKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_AGENT_CLOSED,
+                }
+            ]
+            if terminal:
+                break
+            if time.monotonic() >= progress_deadline:
+                raise AssertionError("sidecar did not publish terminal stream evidence")
+            time.sleep(0.01)
+
+        assert terminal[-1].kind is GatewayProgressKind.MODEL_RESPONSE_COMPLETED
+        closed = _close(runtime, "grant-agent-response-close", late=False)
+        seal = closed.grant_evidence.gateway_usage_seal
+        assert runtime.poisoned is False
+        assert seal.model_runtime_observation.response_model_observed_count == 1
+        assert seal.model_usage.input_tokens == 7
+        assert seal.model_usage.output_tokens == 4
 
 
 def test_codex_completed_event_over_one_mib_still_seals_exact_usage(
@@ -1837,7 +2784,7 @@ def test_codex_streaming_observer_rejects_malformed_completed_event(
             _close(runtime, "grant-malformed-streamed-completed-event", late=False)
         assert (
             raised.value.partial_evidence.failure_reason
-            is AgentPhaseCloseFailureReason.RESPONSE_EVENT_MALFORMED
+            is AgentPhaseCloseFailureReason.RESPONSE_EVENT_JSON_MALFORMED
         )
 
 
@@ -1877,17 +2824,23 @@ def test_codex_streaming_observer_does_not_collapse_nul_delimited_json_paths(
 
 
 @pytest.mark.parametrize(
-    "invalid_data",
+    ("invalid_data", "expected_reason"),
     [
         (
-            b'{"response":{"model":"gpt-5","status":"completed",'
-            b'"usage":{"input_tokens":11,"output_tokens":3}},'
-            b'"type":\xc2\xa0"response.completed"}'
+            (
+                b'{"response":{"model":"gpt-5","status":"completed",'
+                b'"usage":{"input_tokens":11,"output_tokens":3}},'
+                b'"type":\xc2\xa0"response.completed"}'
+            ),
+            AgentPhaseCloseFailureReason.RESPONSE_EVENT_JSON_MALFORMED,
         ),
         (
-            b'{"response":{"model":"gpt-5","output":"\xff",'
-            b'"status":"completed","usage":{"input_tokens":11,'
-            b'"output_tokens":3}},"type":"response.completed"}'
+            (
+                b'{"response":{"model":"gpt-5","output":"\xff",'
+                b'"status":"completed","usage":{"input_tokens":11,'
+                b'"output_tokens":3}},"type":"response.completed"}'
+            ),
+            AgentPhaseCloseFailureReason.RESPONSE_UTF8_MALFORMED,
         ),
     ],
     ids=["non-json-whitespace", "invalid-utf8"],
@@ -1895,6 +2848,7 @@ def test_codex_streaming_observer_does_not_collapse_nul_delimited_json_paths(
 def test_codex_streaming_observer_rejects_non_json_bytes(
     tmp_path: Path,
     invalid_data: bytes,
+    expected_reason: AgentPhaseCloseFailureReason,
 ) -> None:
     with (
         _running_tls_provider(tmp_path) as (upstream_port, upstream),
@@ -1918,7 +2872,7 @@ def test_codex_streaming_observer_rejects_non_json_bytes(
             _close(runtime, "grant-non-json-response-bytes", late=False)
         assert (
             raised.value.partial_evidence.failure_reason
-            is AgentPhaseCloseFailureReason.RESPONSE_EVENT_MALFORMED
+            is expected_reason
         )
 
 

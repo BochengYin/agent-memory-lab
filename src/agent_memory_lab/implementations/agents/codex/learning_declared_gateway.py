@@ -90,3 +90,20 @@ def build_codex_learning_gateway_global_arguments(
 
 def codex_learning_gateway_invocation_profile_canonical_bytes() -> bytes:
     return _CANONICAL_BYTES
+
+
+def build_codex_probe_gateway_global_arguments(
+    model_gateway_alias: str,
+    effort: LearningPhaseEffort,
+) -> tuple[str, ...]:
+    """Opt into a probe effort without modifying the sealed learning profile."""
+    if type(effort) is not LearningPhaseEffort:
+        raise ValueError("effort must be a LearningPhaseEffort")
+    arguments = build_codex_learning_gateway_global_arguments(
+        model_gateway_alias,
+        LearningWorkPhase.CAPTURE
+        if effort is LearningPhaseEffort.LOW
+        else LearningWorkPhase.DIAGNOSTIC,
+    )
+
+    return (*arguments[:-1], f'model_reasoning_effort="{effort.value}"')

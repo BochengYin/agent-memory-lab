@@ -9,10 +9,12 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import ClassVar, Protocol
 
@@ -51,7 +53,16 @@ from agent_memory_lab.cli.build_application import (
     ExecutionEvaluatorBinding,
     ExecutionEvaluatorCatalogBinding,
 )
-from agent_memory_lab.execution.bounded_subprocess import run_bounded_subprocess
+from agent_memory_lab.execution.agent_session_trace import (
+    AgentSessionEventKind,
+    AgentSessionEventProjection,
+    AgentSessionJsonlProjector,
+    AgentSessionProtocol,
+)
+from agent_memory_lab.execution.bounded_subprocess import (
+    BoundedSubprocessOutputStream,
+    run_bounded_subprocess,
+)
 from agent_memory_lab.execution.codex_workspace_write_seccomp import (
     codex_workspace_write_seccomp_security_opt,
     staged_codex_workspace_write_seccomp_security_opt,
@@ -64,6 +75,9 @@ from agent_memory_lab.execution.hook_dispatch_relay import (
     HARNESS_HOOK_RELAY_IMPLEMENTATION_ID,
     HARNESS_HOOK_RELAY_PROFILE_CONTENT_SHA256,
 )
+from agent_memory_lab.execution.learning_diagnostic_supervisor import (
+    DiagnosticActivityKind,
+)
 from agent_memory_lab.execution.lifecycle_deadline import LifecycleDeadlineTracker
 from agent_memory_lab.execution.tool_mediator import (
     HARNESS_TOOL_MEDIATOR_IMPLEMENTATION_ID,
@@ -71,11 +85,21 @@ from agent_memory_lab.execution.tool_mediator import (
 )
 from agent_memory_lab.experiment_orchestrator.execute_run import FormalRunEnvironmentRequest
 from agent_memory_lab.experiment_orchestrator.formal_admission import (
+    FormalEvaluatorCatalog,
     FormalEvaluatorCatalogRoute,
+)
+from agent_memory_lab.implementations.agents.claude_code.learning_declared_gateway import (
+    build_claude_learning_effort_arguments,
+    build_claude_probe_effort_arguments,
+    validate_claude_learning_process_arguments,
 )
 from agent_memory_lab.implementations.agents.codex.declared_gateway import (
     build_codex_declared_gateway_global_arguments,
     validate_codex_declared_gateway_process_arguments,
+)
+from agent_memory_lab.implementations.agents.codex.learning_declared_gateway import (
+    build_codex_learning_gateway_global_arguments,
+    build_codex_probe_gateway_global_arguments,
 )
 from agent_memory_lab.implementations.authentication.macos_project_oauth_keychain import (
     MacOSProjectOAuthKeychainBackend,
@@ -83,6 +107,7 @@ from agent_memory_lab.implementations.authentication.macos_project_oauth_keychai
 from agent_memory_lab.implementations.authentication.project_oauth_coding_task_credentials import (
     ProjectOAuthAttemptCredentialRotation,
     ProjectOAuthCodingTaskCredentialController,
+    ProjectOAuthCodingTaskCredentialControllerFailed,
 )
 from agent_memory_lab.implementations.authentication.project_oauth_materialization import (
     build_project_oauth_materialization_profile,
@@ -94,6 +119,7 @@ from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionEnvironment,
     DockerExecutionError,
     RepositoryRevisionEvaluatorBinding,
+    _bounded_agent_process_runner,
     _DockerAgentPhaseLease,
     _DockerCodingTaskEnvironment,
     _LeaseState,
@@ -104,10 +130,16 @@ from agent_memory_lab.implementations.execution.official_oauth import (
     SubprocessDockerReusableOAuthTransport,
 )
 from agent_memory_lab.interfaces.evaluator import Evaluator
-from agent_memory_lab.interfaces.execution_environment import CodingTaskEnvironmentOpenError
+from agent_memory_lab.interfaces.execution_environment import (
+    AgentProcessDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
+    CodingTaskEnvironmentOpenError,
+)
 from agent_memory_lab.model_gateway.attempt_grant import (
     AgentPhaseCloseDeadlineExceeded,
+    AgentPhaseCloseDiagnosedFailure,
     AgentPhaseCloseEvidence,
+    AgentPhaseCloseFailureReason,
     AgentPhaseCloseOperationFailed,
     AgentPhaseClosePartialEvidence,
     AttemptGrantEvidence,
@@ -118,18 +150,31 @@ from agent_memory_lab.model_gateway.bootstrap import (
     GatewayBootstrapActivatedEvidence,
     GatewayBootstrapCloseEvidence,
 )
-from agent_memory_lab.model_gateway.profile import ProductionGatewayProfile
+from agent_memory_lab.model_gateway.production_sidecar import (
+    PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
+)
+from agent_memory_lab.model_gateway.profile import (
+    LearningGatewayPhaseProfiles,
+    ProductionGatewayProfile,
+)
 from agent_memory_lab.model_gateway.runtime import (
     AbsoluteDeadlineCommandRunner,
     ActivatedGatewayAttempt,
+    GatewayAttemptActivationPoisoned,
+    GatewayControlProtocolError,
+    GatewayControlProtocolFailureKind,
+    GatewayControlTransportError,
+    GatewayControlTransportFailureKind,
     GatewayDeploymentCleanupEvidence,
     GatewayDeploymentCleanupUnproven,
     GatewayDeploymentCloseError,
     GatewayDeploymentOpenError,
+    GatewayProgressKind,
     ProductionDeclaredGatewayRuntime,
 )
 from agent_memory_lab.model_gateway.topology import build_declared_gateway_bundle
 from agent_memory_lab.models.agent import AgentProcessRequest
+from agent_memory_lab.models.benchmark import RepositoryScenario
 from agent_memory_lab.models.execution import (
     AgentPhaseEvidence,
     AgentPhaseExitReason,
@@ -148,12 +193,18 @@ from agent_memory_lab.models.hook_dispatch import (
     HOOK_DISPATCH_RELAY_ENTRYPOINT,
     HookEffectPolicy,
 )
+from agent_memory_lab.models.learning_production import (
+    ExternallySupervisedOpenAgentPhaseRequest,
+)
+from agent_memory_lab.models.learning_protocol import LearningPhaseEffort
+from agent_memory_lab.models.learning_runtime import LearningWorkPhase
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecyclePhaseEvidence,
     LifecycleTerminationReason,
 )
 from agent_memory_lab.models.lifecycle_execution import EnvironmentCloseResult
+from agent_memory_lab.models.memory import validate_stable_identifier
 from agent_memory_lab.models.outcomes import IncidentActor
 from agent_memory_lab.models.run_records import (
     AgentPhaseCloseFailureKind,
@@ -163,6 +214,289 @@ from agent_memory_lab.models.run_records import (
 )
 from agent_memory_lab.models.tool_mediator import ToolMediatorDenialPolicy
 
+LEARNING_PRODUCTION_ENVIRONMENT_FACTORY_ADAPTER_ID = (
+    "learning-production-docker-environment-factory-v30"
+)
+_GATEWAY_PROGRESS_CONTROL_TRANSPORT_ATTEMPTS = 3
+_GATEWAY_PROGRESS_CONTROL_TIMEOUT_SECONDS = 30.0
+_GATEWAY_PROGRESS_POLL_INTERVAL_SECONDS = 0.2
+_GATEWAY_PROGRESS_POST_DEADLINE_CLOSE_GRACE_SECONDS = (
+    _GATEWAY_PROGRESS_CONTROL_TIMEOUT_SECONDS + _GATEWAY_PROGRESS_POLL_INTERVAL_SECONDS
+)
+
+_GATEWAY_PROGRESS_ACTIVITY = {
+    GatewayProgressKind.MODEL_REQUEST_ADMITTED: (DiagnosticActivityKind.MODEL_REQUEST_ADMITTED),
+    GatewayProgressKind.MODEL_RESPONSE_STARTED: (DiagnosticActivityKind.MODEL_RESPONSE_STARTED),
+    GatewayProgressKind.MODEL_RESPONSE_ACTIVITY: (DiagnosticActivityKind.MODEL_RESPONSE_ACTIVITY),
+    GatewayProgressKind.MODEL_RESPONSE_COMPLETED: (DiagnosticActivityKind.MODEL_RESPONSE_COMPLETED),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED: (DiagnosticActivityKind.MODEL_RESPONSE_FAILED),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_AUTHENTICATION: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_AUTHENTICATION
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_RATE_LIMITED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_RATE_LIMITED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_CLIENT: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_CLIENT
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_SERVER: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_SERVER
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_UPSTREAM_TRANSPORT: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_UPSTREAM_TRANSPORT
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_AGENT_CLOSED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_AGENT_CLOSED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_PROVIDER_ERROR: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_PROVIDER_ERROR
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_PROVIDER_CLOSED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_PROVIDER_CLOSED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_UNCLASSIFIED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_UNCLASSIFIED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_PROVIDER_STREAM: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_PROVIDER_STREAM
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_CONTRACT_INCOMPLETE: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_CONTRACT_INCOMPLETE
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_RESET: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_RESET
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_TIMEOUT: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_TIMEOUT
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_REFUSED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_REFUSED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_NETWORK_UNREACHABLE: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_NETWORK_UNREACHABLE
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_DNS_FAILED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_DNS_FAILED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_TLS_FAILED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_TLS_FAILED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_STREAM_PREMATURE_CLOSE: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_STREAM_PREMATURE_CLOSE
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_REQUEST_ABORTED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_REQUEST_ABORTED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_TRANSPORT_ERROR_UNCLASSIFIED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_TRANSPORT_ERROR_UNCLASSIFIED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_CONTRACT_INCOMPLETE_EMPTY: (
+        DiagnosticActivityKind.MODEL_RESPONSE_CONTRACT_INCOMPLETE_EMPTY
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_CONTRACT_INCOMPLETE_UNRECOGNIZED: (
+        DiagnosticActivityKind.MODEL_RESPONSE_CONTRACT_INCOMPLETE_UNRECOGNIZED
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_FAILED_OTHER: (
+        DiagnosticActivityKind.MODEL_RESPONSE_FAILED_OTHER
+    ),
+    GatewayProgressKind.MODEL_RESPONSE_CANCELLED: (DiagnosticActivityKind.MODEL_RESPONSE_CANCELLED),
+}
+_AGENT_SESSION_ACTIVITY = {
+    AgentSessionEventKind.SESSION_INITIALIZED: (DiagnosticActivityKind.AGENT_SESSION_INITIALIZED),
+    AgentSessionEventKind.ASSISTANT_MESSAGE_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_ASSISTANT_MESSAGE_OBSERVED
+    ),
+    AgentSessionEventKind.TURN_STARTED: (DiagnosticActivityKind.AGENT_SESSION_TURN_STARTED),
+    AgentSessionEventKind.TURN_COMPLETED: (DiagnosticActivityKind.AGENT_SESSION_TURN_COMPLETED),
+    AgentSessionEventKind.TURN_FAILED: (DiagnosticActivityKind.AGENT_SESSION_TURN_FAILED),
+    AgentSessionEventKind.TOOL_USE_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_USE_OBSERVED
+    ),
+    AgentSessionEventKind.TOOL_RESULT_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_RESULT_OBSERVED
+    ),
+    AgentSessionEventKind.TOOL_ITEM_STARTED: (
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_ITEM_STARTED
+    ),
+    AgentSessionEventKind.TOOL_ITEM_UPDATED: (
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_ITEM_UPDATED
+    ),
+    AgentSessionEventKind.TOOL_ITEM_COMPLETED: (
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_ITEM_COMPLETED
+    ),
+    AgentSessionEventKind.REASONING_ACTIVITY_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_REASONING_ACTIVITY_OBSERVED
+    ),
+    AgentSessionEventKind.HOOK_RESPONSE_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_HOOK_RESPONSE_OBSERVED
+    ),
+    AgentSessionEventKind.RESULT_OBSERVED: (DiagnosticActivityKind.AGENT_SESSION_RESULT_OBSERVED),
+    AgentSessionEventKind.RESULT_SUCCESS_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_RESULT_SUCCESS_OBSERVED
+    ),
+    AgentSessionEventKind.RESULT_MAX_TURNS_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_RESULT_MAX_TURNS_OBSERVED
+    ),
+    AgentSessionEventKind.RESULT_EXECUTION_ERROR_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_RESULT_EXECUTION_ERROR_OBSERVED
+    ),
+    AgentSessionEventKind.RESULT_BUDGET_EXCEEDED_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_RESULT_BUDGET_EXCEEDED_OBSERVED
+    ),
+    AgentSessionEventKind.RESULT_STRUCTURED_OUTPUT_ERROR_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_RESULT_STRUCTURED_OUTPUT_ERROR_OBSERVED
+    ),
+    AgentSessionEventKind.RESULT_OTHER_ERROR_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_RESULT_OTHER_ERROR_OBSERVED
+    ),
+    AgentSessionEventKind.UNRECOGNIZED_EVENT_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_UNRECOGNIZED_EVENT_OBSERVED
+    ),
+    AgentSessionEventKind.MALFORMED_EVENT_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_MALFORMED_EVENT_OBSERVED
+    ),
+    AgentSessionEventKind.OVERSIZED_EVENT_OBSERVED: (
+        DiagnosticActivityKind.AGENT_SESSION_OVERSIZED_EVENT_OBSERVED
+    ),
+}
+LEARNING_PRODUCTION_ENVIRONMENT_FACTORY_ADAPTER_SHA256 = hashlib.sha256(
+    json.dumps(
+        {
+            "adapter_id": LEARNING_PRODUCTION_ENVIRONMENT_FACTORY_ADAPTER_ID,
+            "credential_source": "existing-project-oauth-source-only",
+            "fresh_environment_scope": "one-learning-run",
+            "interactive_auth": False,
+            "learning_phase_profiles": True,
+            "externally_supervised_agent_deadline_owner": "operation-supervisor-only",
+            "payload_free_live_activity": True,
+            "payload_free_capture_activity": True,
+            "payload_free_process_terminal_kinds": [
+                "completed",
+                "execution_failed",
+                "output_limit_exceeded",
+                "deadline_exceeded",
+                "observation_failed",
+                "execution_and_observation_failed",
+            ],
+            "payload_free_observation_failure_stages": [
+                "gateway_observer_loop_failed",
+                "gateway_observer_stop_unproven",
+                "gateway_final_drain_failed",
+                "session_projector_finish_failed",
+            ],
+            "payload_free_gateway_observation_failure_reasons": [
+                "control_transport_failed",
+                "control_protocol_failed",
+                "activation_poisoned",
+                "activity_projection_failed",
+                "unclassified_failed",
+            ],
+            "payload_free_gateway_control_transport_subtypes": [
+                "timeout",
+                "invocation_failed",
+                "nonzero_exit",
+                "unclassified",
+            ],
+            "payload_free_gateway_control_protocol_subtypes": [
+                "control_output_invalid",
+                "response_schema_invalid",
+                "progress_evidence_unsafe",
+                "progress_evidence_invalid",
+                "unclassified",
+            ],
+            "payload_free_model_response_failure_categories": [
+                "authentication",
+                "rate_limited",
+                "client",
+                "server",
+                "upstream_transport",
+                "stream_incomplete",
+                "provider_stream",
+                "contract_incomplete",
+                "other",
+            ],
+            "payload_free_stream_incomplete_origins": [
+                "agent_closed",
+                "provider_error",
+                "provider_closed",
+                "unclassified",
+            ],
+            "payload_free_provider_transport_failure_subtypes": [
+                "connection_reset",
+                "connection_timeout",
+                "connection_refused",
+                "network_unreachable",
+                "dns_failed",
+                "tls_failed",
+                "stream_premature_close",
+                "request_aborted",
+                "unclassified",
+            ],
+            "payload_free_contract_incomplete_subtypes": [
+                "empty",
+                "unrecognized",
+            ],
+            "payload_free_process_exit_class": True,
+            "payload_free_agent_stop_failure_reasons": [
+                "active_agent_container_unavailable",
+                "agent_process_count_observation_failed",
+                "agent_process_stop_failed",
+                "credential_rotation_registration_failed",
+                "tool_mediator_quiescence_failed",
+                "hook_dispatch_quiescence_failed",
+            ],
+            "payload_free_request_limit_exhaustion": True,
+            "payload_free_process_running_interval_seconds": 60,
+            "gateway_progress_observer_shutdown": (
+                "remaining-agent-phase-deadline-or-bounded-post-deadline-close-grace"
+            ),
+            "gateway_progress_post_deadline_close_grace_seconds": (
+                _GATEWAY_PROGRESS_POST_DEADLINE_CLOSE_GRACE_SECONDS
+            ),
+            "gateway_progress_control_transport_attempts": 3,
+            "gateway_progress_control_timeout_seconds": (
+                _GATEWAY_PROGRESS_CONTROL_TIMEOUT_SECONDS
+            ),
+            "gateway_progress_control_transport_outage_budget_seconds": (
+                _GATEWAY_PROGRESS_CONTROL_TIMEOUT_SECONDS
+                * _GATEWAY_PROGRESS_CONTROL_TRANSPORT_ATTEMPTS
+            ),
+            "gateway_progress_observer_stop_after_current_control_call": True,
+            "gateway_progress_events_per_control_page": 256,
+            "gateway_progress_buffer_events": 4096,
+            "gateway_progress_formal_profile_event_upper_bound": 3280,
+            "gateway_progress_capacity_checked_at_activation": True,
+            "production_gateway_sidecar_source_sha256": (PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256),
+            "claude_terminal_response_event": "message_stop",
+            "agent_response_close_handling": (
+                "unpipe-and-drain-provider-to-terminal-or-revoke"
+            ),
+            "payload_free_session_jsonl_projection": True,
+            "codex_exec_jsonl_schema": "codex-cli-0.144.1-collab-tool-call-v1",
+            "payload_free_session_result_subtype_projection": True,
+            "agent_process_output_limit_bytes": 64 * 1024 * 1024,
+            "noncompletion_session_activity_extends_inactivity": False,
+            "frozen_cli_tool_completion_extends_inactivity": True,
+            "trusted_progress_sources": [
+                "model_response_completed",
+                "authoritative_tool_action_completed",
+                "agent_session_tool_completed",
+                "agent_process_completed",
+            ],
+            "django_result_key_projection": "private-full-run-when-not-cli-addressable",
+            "production_image_rebuild": False,
+            "schema_version": "agent-memory-lab.learning-environment-factory/v1",
+        },
+        allow_nan=False,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("ascii")
+).hexdigest()
+
 PRODUCTION_DOCKER_IMPLEMENTATION_ID = "docker-pinned-production"
 PRODUCTION_DOCKER_IMPLEMENTATION_VERSION = "1"
 PRODUCTION_AI_WIKI_ALLOWED_ARGV_PREFIXES = (
@@ -171,6 +505,186 @@ PRODUCTION_AI_WIKI_ALLOWED_ARGV_PREFIXES = (
 )
 _PRODUCTION_DOCKER_COMMAND_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
 _PRODUCTION_DOCKER_COMMAND_TERMINATION_TIMEOUT_SECONDS = 1.0
+LEARNING_PRODUCTION_AGENT_PROCESS_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
+
+
+def _diagnosed_agent_stop_call(
+    reason: AgentPhaseCloseFailureReason,
+    callback: Callable[..., object],
+    *args: object,
+) -> object:
+    try:
+        return callback(*args)
+    except AgentPhaseCloseDiagnosedFailure:
+        raise
+    except BaseException as error:
+        raise AgentPhaseCloseDiagnosedFailure(reason) from error
+
+
+def _stop_agent_phase_processes(
+    *,
+    attempt_id: str,
+    remaining_seconds: float,
+    monotonic_clock: Callable[[], float],
+    resolve_active_container: Callable[[], str],
+    observe_process_count: Callable[[float], int],
+    stop_processes: Callable[[float, str], None],
+    register_credential_rotation: Callable[[str, float], object],
+    quiesce_tool_mediator: Callable[[float], None],
+    quiesce_hook_dispatch: Callable[[float], None],
+) -> tuple[int, object]:
+    active_container_id = _diagnosed_agent_stop_call(
+        AgentPhaseCloseFailureReason.ACTIVE_AGENT_CONTAINER_UNAVAILABLE,
+        resolve_active_container,
+    )
+    if type(active_container_id) is not str or not active_container_id:
+        raise AgentPhaseCloseDiagnosedFailure(
+            AgentPhaseCloseFailureReason.ACTIVE_AGENT_CONTAINER_UNAVAILABLE
+        )
+    before = _diagnosed_agent_stop_call(
+        AgentPhaseCloseFailureReason.AGENT_PROCESS_COUNT_OBSERVATION_FAILED,
+        observe_process_count,
+        remaining_seconds,
+    )
+    if type(before) is not int or before < 0:
+        raise AgentPhaseCloseDiagnosedFailure(
+            AgentPhaseCloseFailureReason.AGENT_PROCESS_COUNT_OBSERVATION_FAILED
+        )
+    deadline = monotonic_clock() + remaining_seconds
+    _diagnosed_agent_stop_call(
+        AgentPhaseCloseFailureReason.AGENT_PROCESS_STOP_FAILED,
+        stop_processes,
+        deadline,
+        active_container_id,
+    )
+    rotation_registration = _diagnosed_agent_stop_call(
+        AgentPhaseCloseFailureReason.CREDENTIAL_ROTATION_REGISTRATION_FAILED,
+        register_credential_rotation,
+        attempt_id,
+        deadline,
+    )
+    _diagnosed_agent_stop_call(
+        AgentPhaseCloseFailureReason.TOOL_MEDIATOR_QUIESCENCE_FAILED,
+        quiesce_tool_mediator,
+        deadline,
+    )
+    _diagnosed_agent_stop_call(
+        AgentPhaseCloseFailureReason.HOOK_DISPATCH_QUIESCENCE_FAILED,
+        quiesce_hook_dispatch,
+        deadline,
+    )
+    return before, rotation_registration
+
+
+def _agent_process_terminal_activity_kind(
+    *,
+    process_error: BaseException | None,
+    progress_error: BaseException | None,
+) -> DiagnosticActivityKind:
+    """Project terminal ownership without retaining an exception or payload."""
+
+    if process_error is None and progress_error is None:
+        return DiagnosticActivityKind.AGENT_PROCESS_COMPLETED
+    if process_error is not None and progress_error is not None:
+        return DiagnosticActivityKind.AGENT_PROCESS_EXECUTION_AND_OBSERVATION_FAILED
+    if isinstance(process_error, AgentProcessOutputLimitExceeded):
+        return DiagnosticActivityKind.AGENT_PROCESS_OUTPUT_LIMIT_EXCEEDED
+    if isinstance(process_error, AgentProcessDeadlineExceeded):
+        return DiagnosticActivityKind.AGENT_PROCESS_DEADLINE_EXCEEDED
+    if process_error is not None:
+        return DiagnosticActivityKind.AGENT_PROCESS_EXECUTION_FAILED
+    return DiagnosticActivityKind.AGENT_PROCESS_OBSERVATION_FAILED
+
+
+def _agent_process_exit_activity_kind(*, exit_code: int) -> DiagnosticActivityKind:
+    """Project only whether a returned Agent process exited zero or nonzero."""
+
+    if type(exit_code) is not int:
+        raise ValueError("exit_code must be an int")
+    if exit_code == 0:
+        return DiagnosticActivityKind.AGENT_PROCESS_EXIT_ZERO_OBSERVED
+    return DiagnosticActivityKind.AGENT_PROCESS_EXIT_NONZERO_OBSERVED
+
+
+class _GatewayProgressActivityProjectionFailed(RuntimeError):
+    """A payload-bearing sink/projection failure collapsed at its source boundary."""
+
+
+def _gateway_progress_failure_activity_kind(
+    error: BaseException,
+) -> DiagnosticActivityKind:
+    """Classify one observer failure without retaining exception text or payloads."""
+
+    if isinstance(error, GatewayControlTransportError):
+        return DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_FAILED
+    if isinstance(error, GatewayControlProtocolError):
+        return DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_PROTOCOL_FAILED
+    if isinstance(error, GatewayAttemptActivationPoisoned):
+        return DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_ACTIVATION_POISONED
+    if isinstance(error, _GatewayProgressActivityProjectionFailed):
+        return DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_ACTIVITY_PROJECTION_FAILED
+    return DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVATION_UNCLASSIFIED_FAILED
+
+
+def _gateway_progress_failure_detail_activity_kind(
+    error: BaseException,
+) -> DiagnosticActivityKind | None:
+    """Project a payload-free control subtype without changing the terminal reason."""
+
+    if isinstance(error, GatewayControlTransportError):
+        return {
+            GatewayControlTransportFailureKind.TIMEOUT: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_TIMEOUT
+            ),
+            GatewayControlTransportFailureKind.INVOCATION_FAILED: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_INVOCATION_FAILED
+            ),
+            GatewayControlTransportFailureKind.NONZERO_EXIT: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_NONZERO_EXIT
+            ),
+            GatewayControlTransportFailureKind.UNCLASSIFIED: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_UNCLASSIFIED
+            ),
+        }[error.failure_kind]
+    if isinstance(error, GatewayControlProtocolError):
+        return {
+            GatewayControlProtocolFailureKind.CONTROL_OUTPUT_INVALID: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_OUTPUT_INVALID
+            ),
+            GatewayControlProtocolFailureKind.RESPONSE_SCHEMA_INVALID: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_RESPONSE_SCHEMA_INVALID
+            ),
+            GatewayControlProtocolFailureKind.PROGRESS_EVIDENCE_UNSAFE: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_PROGRESS_EVIDENCE_UNSAFE
+            ),
+            GatewayControlProtocolFailureKind.PROGRESS_EVIDENCE_INVALID: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_PROGRESS_EVIDENCE_INVALID
+            ),
+            GatewayControlProtocolFailureKind.UNCLASSIFIED: (
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_PROTOCOL_UNCLASSIFIED
+            ),
+        }[error.failure_kind]
+    return None
+
+
+def _stop_gateway_progress_observer(
+    observer: object,
+    *,
+    stop_signal: threading.Event,
+    agent_deadline_monotonic: float,
+    monotonic_clock: Callable[[], float],
+) -> bool:
+    """Stop one observer by the work deadline or its bounded close grace."""
+
+    stop_signal.set()
+    remaining = max(0.0, agent_deadline_monotonic - monotonic_clock())
+    observer.join(  # type: ignore[attr-defined]
+        timeout=max(
+            remaining,
+            _GATEWAY_PROGRESS_POST_DEADLINE_CLOSE_GRACE_SECONDS,
+        )
+    )
+    return not bool(observer.is_alive())  # type: ignore[attr-defined]
 
 
 def _run_docker_command_at_absolute_deadline(
@@ -178,8 +692,7 @@ def _run_docker_command_at_absolute_deadline(
     absolute_deadline_monotonic: float,
 ) -> subprocess.CompletedProcess[str]:
     work_deadline_monotonic = (
-        absolute_deadline_monotonic
-        - _PRODUCTION_DOCKER_COMMAND_TERMINATION_TIMEOUT_SECONDS
+        absolute_deadline_monotonic - _PRODUCTION_DOCKER_COMMAND_TERMINATION_TIMEOUT_SECONDS
     )
     remaining = work_deadline_monotonic - time.monotonic()
     if remaining <= 0:
@@ -188,9 +701,7 @@ def _run_docker_command_at_absolute_deadline(
         arguments,
         timeout_seconds=remaining,
         absolute_deadline_monotonic=work_deadline_monotonic,
-        termination_timeout_seconds=(
-            _PRODUCTION_DOCKER_COMMAND_TERMINATION_TIMEOUT_SECONDS
-        ),
+        termination_timeout_seconds=(_PRODUCTION_DOCKER_COMMAND_TERMINATION_TIMEOUT_SECONDS),
         output_limit_bytes=_PRODUCTION_DOCKER_COMMAND_OUTPUT_LIMIT_BYTES,
     )
     return subprocess.CompletedProcess(
@@ -211,7 +722,8 @@ class CredentialBootstrapExecutor(Protocol):
         arguments: tuple[str, ...],
         timeout_seconds: float,
         secret_registrar: CredentialSecretRegistrar,
-    ) -> CredentialBootstrapEvidence: ...
+    ) -> CredentialBootstrapEvidence:
+        ...
 
 
 class FailClosedCredentialBootstrapExecutor:
@@ -396,18 +908,97 @@ def _project_agent_phase_close_partial_record(
 
 
 class _ProductionGatewayAgentPhaseLease(_DockerAgentPhaseLease):
+    _PROCESS_OUTPUT_ACTIVITY_INTERVAL_SECONDS = 10.0
+    _PROCESS_RUNNING_ACTIVITY_INTERVAL_SECONDS = 60.0
+
     def __init__(
         self,
         *,
         activation: ActivatedGatewayAttempt,
         profile: ProductionGatewayProfile,
+        learning_phase: LearningWorkPhase | None,
+        probe_effort: LearningPhaseEffort | None = None,
+        gateway_runtime: ProductionDeclaredGatewayRuntime | None = None,
+        diagnostic_event_sink: object | None = None,
+        pause_signal: object | None = None,
+        public_checker_run_id: str | None = None,
         **arguments: object,
     ) -> None:
         self._activation = activation
         self._profile = profile
+        self._learning_phase = learning_phase
+        self._probe_effort = probe_effort
+        self._gateway_runtime = gateway_runtime
+        self._diagnostic_event_sink = diagnostic_event_sink
+        self._pause_signal = pause_signal
+        self._public_checker_run_id = public_checker_run_id
+        self._public_checker_dispatch_arguments = None
+        self._public_checker_stages: list[str] = []
+        self._public_checker_baseline = None
+        public_checker_process_runner = arguments.get("agent_process_runner")
+        self._progress_cursor = 0
+        self._progress_stop = threading.Event()
+        self._progress_error: BaseException | None = None
+        self._projection_condition = threading.Condition()
+        self._projection_tail_count = 0
+        self._projection_closing = False
+        self._progress_failure_lock = threading.Lock()
+        self._gateway_activity_lock = threading.Lock()
+        self._model_request_admitted_count = 0
+        self._agent_activity_lock = threading.Lock()
+        self._agent_activity_sequence = 0
+        self._last_process_output_activity_monotonic: float | None = None
+        self._last_process_stream_activity_monotonic: dict[
+            BoundedSubprocessOutputStream, float
+        ] = {}
+        self._session_projector = (
+            AgentSessionJsonlProjector(
+                protocol=(
+                    AgentSessionProtocol.CODEX_JSONL
+                    if profile.provider is AgentProvider.CODEX
+                    else AgentSessionProtocol.CLAUDE_STREAM_JSON
+                ),
+                observer=self._publish_agent_session_projection,
+            )
+            if diagnostic_event_sink is not None
+            else None
+        )
+        if (
+            diagnostic_event_sink is not None
+            and arguments.get("agent_process_runner") is _bounded_agent_process_runner
+        ):
+            arguments["agent_process_runner"] = partial(
+                _bounded_agent_process_runner,
+                output_observer=self._observe_agent_process_output,
+                output_stream_observer=self._observe_agent_process_stream,
+                process_running_observer=self._observe_agent_process_running,
+                process_running_observation_interval_seconds=(
+                    self._PROCESS_RUNNING_ACTIVITY_INTERVAL_SECONDS
+                ),
+                session_projector=self._session_projector,
+            )
         super().__init__(**arguments)  # type: ignore[arg-type]
+        native_process_runner = self._run_agent_process
+
+        def dispatch_process(arguments, *limits):
+            expected = self._public_checker_dispatch_arguments
+            if expected is not None:
+                if (not callable(public_checker_process_runner)
+                        or tuple(arguments[-len(expected):]) != expected):
+                    raise DockerExecutionError("host public-check process identity differs")
+                return public_checker_process_runner(arguments, *limits)
+            return native_process_runner(arguments, *limits)
+
+        self._run_agent_process = dispatch_process
 
     def execute_agent_process(self, request: AgentProcessRequest):
+        if getattr(self, "_public_checker_dispatch_arguments", None) is not None:
+            raise DockerExecutionError("native execution cannot overlap a host public-check batch")
+        if self._progress_error is not None:
+            raise DockerExecutionError(
+                "gateway progress observation could not be proven",
+                evidence_integrity=False,
+            ) from None
         if self._profile.provider is AgentProvider.CODEX:
             try:
                 validate_codex_declared_gateway_process_arguments(request.arguments)
@@ -415,16 +1006,450 @@ class _ProductionGatewayAgentPhaseLease(_DockerAgentPhaseLease):
                 raise DockerExecutionError(
                     "Codex process arguments violate the declared gateway profile"
                 ) from error
+            if self._probe_effort is not None:
+                gateway_arguments = build_codex_probe_gateway_global_arguments(
+                    "model", self._probe_effort,
+                )
+            elif self._learning_phase is None:
+                gateway_arguments = build_codex_declared_gateway_global_arguments("model")
+            else:
+                gateway_arguments = build_codex_learning_gateway_global_arguments(
+                    "model", self._learning_phase,
+                )
             request = AgentProcessRequest(
                 arguments=(
                     request.arguments[0],
-                    *build_codex_declared_gateway_global_arguments("model"),
+                    *gateway_arguments,
                     *request.arguments[1:],
                 ),
                 working_directory=request.working_directory,
                 environment=request.environment,
             )
-        return super().execute_agent_process(request)
+        elif self._learning_phase is not None:
+            try:
+                validate_claude_learning_process_arguments(request.arguments)
+            except ValueError as error:
+                raise DockerExecutionError(
+                    "Claude process arguments violate the learning effort profile"
+                ) from error
+            request = AgentProcessRequest(
+                arguments=(
+                    request.arguments[0],
+                    *(build_claude_probe_effort_arguments(self._probe_effort)
+                      if self._probe_effort is not None
+                      else build_claude_learning_effort_arguments(self._learning_phase)),
+                    *request.arguments[1:],
+                ),
+                working_directory=request.working_directory,
+                environment=request.environment,
+            )
+        if getattr(self._profile, "profile_contract_id", None) == "pandas-offline-minimum-v1":
+            from agent_memory_lab.experiment_orchestrator.pandas_probe_policy import apply_pandas_process_policy
+            try:
+                request = apply_pandas_process_policy(
+                    request, self._profile, self._probe_effort, self._learning_phase)
+            except ValueError as error:
+                raise DockerExecutionError("Pandas invocation policy rejected") from error
+        if self._diagnostic_event_sink is None:
+            return super().execute_agent_process(request)
+        with self._projection_condition:
+            if self._projection_closing or self._progress_error is not None:
+                raise DockerExecutionError(
+                    "Agent session projection is closing or unproven",
+                    evidence_integrity=False,
+                )
+            self._projection_tail_count += 1
+        try:
+            return self._execute_observed_process(request)
+        finally:
+            with self._projection_condition:
+                self._projection_tail_count -= 1
+                self._projection_condition.notify_all()
+
+    def execute_public_checker_challenges(self, request):
+        """One finite host batch on this existing lease, never a new grant.
+
+        The separate typed operation validates its fixed runner before using
+        the base bounded transport. Its process enters the same transcript.
+        Native argv validation remains unchanged.
+        """
+        from agent_memory_lab.execution.public_checker_challenges import (
+            PublicCheckerChallengeRequest, PublicCheckerChallengeResult,
+            build_public_checker_process_arguments, parse_public_checker_output,
+        )
+        from agent_memory_lab.models.execution import AttemptGrantState
+
+        if type(request) is not PublicCheckerChallengeRequest:
+            raise TypeError("exact host public-check request required")
+        request.__post_init__()
+        expected_stage = "baseline" if not self._public_checker_stages else "final"
+        parameters = {p.name: p.value for p in self._profile.model_runtime.model_request_parameters}
+        if (request.run_id != self._public_checker_run_id or request.attempt_id != self._attempt_id
+                or len(self._public_checker_stages) >= 2 or request.stage != expected_stage
+                or self._learning_phase is not LearningWorkPhase.DIAGNOSTIC
+                or self._probe_effort is not LearningPhaseEffort.MEDIUM
+                or self._profile.provider is not AgentProvider.CODEX
+                or self._profile.model_runtime.requested_model_id != "gpt-6.1-sol"
+                or self._profile.model_runtime.resolved_model_id != "gpt-6.1-sol"
+                or parameters != {"parallel_tool_calls": False, "reasoning_context": "all_turns", "reasoning_effort": "medium", "verbosity": "low"}
+                or self._profile.sidecar_program.server_source.count("// aml-codex01591-none-v1\n") != 1):
+            raise DockerExecutionError("host public-check execution identity differs")
+        baseline = self._public_checker_baseline
+        if request.stage == "final" and (baseline is None
+                or request.checker_sha256 != baseline["request"]["checker_sha256"]
+                or request.expected_manifest_sha256 != baseline["variant_manifest_sha256"]):
+            raise DockerExecutionError("final host public-check commitment differs")
+        with self._condition:
+            if (self._grant_state is not AttemptGrantState.ACTIVE or self._active_request_count
+                    or self._public_checker_dispatch_arguments is not None):
+                raise DockerExecutionError("host public checks require a quiescent active lease")
+            remaining = min(900.0, self.agent_deadline_monotonic - self._monotonic_clock())
+            if remaining <= 0:
+                raise DockerExecutionError("host public-check shared deadline expired")
+            arguments = build_public_checker_process_arguments(request, remaining_seconds=remaining)
+            self._public_checker_dispatch_arguments = arguments
+            # Failed or partially executed batches are never repeated.
+            self._public_checker_stages.append(request.stage)
+        try:
+            result = _DockerAgentPhaseLease.execute_agent_process(self, AgentProcessRequest(arguments))
+        finally:
+            with self._condition:
+                self._public_checker_dispatch_arguments = None
+        if result.exit_code != 0:
+            raise DockerExecutionError("host public-check runner failed to close a typed batch")
+        try:
+            parsed = parse_public_checker_output(result.stdout, request, remaining_seconds=remaining,
+                baseline_test_manifest_sha256=None if baseline is None else baseline["registered_test_paths_manifest_sha256"])
+        except (ValueError, TypeError) as error:
+            raise DockerExecutionError("host public-check batch evidence differs", evidence_integrity=False) from error
+        facts = parsed.as_dict()
+        entry = self._process_transcript[-1]
+        facts.update(host_phase_deadline_monotonic=self.agent_deadline_monotonic,
+                     host_process_sequence_number=entry.sequence_number,
+                     host_process_started_monotonic=entry.started_monotonic,
+                     host_process_ended_monotonic=entry.ended_monotonic,
+                     host_process_output_evidence=asdict(entry.output_evidence),
+                     host_process_stdout_sha256=hashlib.sha256(result.stdout.encode()).hexdigest(),
+                     host_process_stderr_sha256=hashlib.sha256(result.stderr.encode()).hexdigest(),
+                     host_process_argv_sha256=hashlib.sha256(json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                     grant_id=f"{self._attempt_id}:grant", grant_reactivated=False,
+                     native_process=False, model_requests_added_by_host=0)
+        completed = PublicCheckerChallengeResult(facts)
+        if request.stage == "baseline":
+            self._public_checker_baseline = completed.as_dict()
+        return completed
+
+    def _execute_observed_process(self, request: AgentProcessRequest):
+        progress_stop = threading.Event()
+        observer = None
+        process_result = None
+        process_error: BaseException | None = None
+        try:
+            self._publish_agent_process_activity(
+                DiagnosticActivityKind.AGENT_PROCESS_STARTED,
+            )
+            observer = threading.Thread(
+                target=self._observe_gateway_progress,
+                args=(progress_stop,),
+                name="learning-gateway-progress-observer",
+                daemon=True,
+            )
+            observer.start()
+            process_result = super().execute_agent_process(request)
+        except BaseException as error:
+            process_error = error
+        finally:
+            try:
+                observer_stopped = observer is not None and _stop_gateway_progress_observer(
+                    observer,
+                    stop_signal=progress_stop,
+                    agent_deadline_monotonic=self._activation.agent_deadline_monotonic,
+                    monotonic_clock=self._monotonic_clock,
+                )
+            except BaseException as error:
+                observer_stopped = False
+                self._record_progress_failure(
+                    error,
+                    DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_STOP_UNPROVEN,
+                )
+            if not observer_stopped:
+                self._record_progress_failure(
+                    RuntimeError("gateway progress observer did not stop"),
+                    DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_STOP_UNPROVEN,
+                )
+            if self._progress_error is None:
+                try:
+                    self._observe_gateway_progress_once_with_transport_retry()
+                except BaseException as error:
+                    self._record_progress_failure(
+                        error,
+                        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_FINAL_DRAIN_FAILED,
+                    )
+            if self._session_projector is not None:
+                try:
+                    self._session_projector.finish_stream()
+                except BaseException as error:
+                    self._record_progress_failure(
+                        error,
+                        DiagnosticActivityKind.AGENT_PROCESS_SESSION_PROJECTOR_FINISH_FAILED,
+                    )
+            if process_result is not None:
+                if self.model_request_limit_exhausted:
+                    self._publish_agent_process_activity(
+                        DiagnosticActivityKind.AGENT_PROCESS_MODEL_REQUEST_LIMIT_EXHAUSTED,
+                    )
+                self._publish_agent_process_activity(
+                    _agent_process_exit_activity_kind(
+                        exit_code=process_result.exit_code,
+                    ),
+                )
+            self._publish_agent_process_activity(
+                _agent_process_terminal_activity_kind(
+                    process_error=process_error,
+                    progress_error=self._progress_error,
+                ),
+            )
+        if self._progress_error is not None:
+            raise DockerExecutionError(
+                "gateway progress observation could not be proven",
+                evidence_integrity=False,
+            ) from None
+        if process_error is not None:
+            raise process_error
+        return process_result
+
+    def _finish_session_projection(self, timeout_seconds: float) -> None:
+        """Boundedly wait for process tails before permanently sealing projection."""
+        if self._session_projector is None:
+            return
+        try:
+            if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
+                    or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
+                raise TimeoutError("Agent session projection close budget expired")
+            deadline = self._monotonic_clock() + timeout_seconds
+            remaining = deadline - self._monotonic_clock()
+            if remaining <= 0 or not self._projection_condition.acquire(timeout=remaining):
+                raise TimeoutError("Agent session projection close lock was not acquired")
+            try:
+                self._projection_closing = True
+                while self._projection_tail_count:
+                    remaining = deadline - self._monotonic_clock()
+                    if remaining <= 0 or not self._projection_condition.wait(timeout=remaining):
+                        raise TimeoutError("Agent process observation tail did not finish")
+                if self._progress_error is not None:
+                    raise RuntimeError("Agent process observation tail is unproven")
+                if self._session_projector.buffered_byte_count:
+                    raise RuntimeError("Agent session projection has an unflushed stream tail")
+                if self._monotonic_clock() >= deadline:
+                    raise TimeoutError("Agent session projection close budget expired")
+            finally:
+                self._projection_condition.release()
+            # Closing forbids a new tail; no native run or observer callback is
+            # held under the condition lock, and all prior tails have completed.
+            self._session_projector.finish()
+            if self._monotonic_clock() >= deadline:
+                raise TimeoutError("Agent session projection seal exceeded its close budget")
+        except BaseException as error:
+            self._record_progress_failure(
+                error,
+                DiagnosticActivityKind.AGENT_PROCESS_SESSION_PROJECTOR_FINISH_FAILED,
+            )
+            raise DockerExecutionError(
+                "Agent session projection could not be sealed",
+                evidence_integrity=False,
+            ) from None
+
+    @property
+    def model_request_limit_exhausted(self) -> bool:
+        with self._gateway_activity_lock:
+            admitted = self._model_request_admitted_count
+        return admitted >= (
+            self._profile.attempt_gateway_policy.model.max_provider_requests_per_attempt
+        )
+
+    def _publish_agent_process_activity(
+        self,
+        kind: DiagnosticActivityKind,
+    ) -> bool:
+        observe = getattr(self._diagnostic_event_sink, "observe_activity", None)
+        if not callable(observe):
+            return False
+        with self._agent_activity_lock:
+            self._agent_activity_sequence += 1
+            source_sequence_number = self._agent_activity_sequence
+        return bool(
+            observe(
+                kind,
+                source_sequence_number=source_sequence_number,
+            )
+        )
+
+    def _publish_agent_session_projection(
+        self,
+        event: AgentSessionEventProjection,
+    ) -> None:
+        observe = getattr(self._diagnostic_event_sink, "observe_activity", None)
+        if not callable(observe):
+            return
+        observe(
+            _AGENT_SESSION_ACTIVITY[event.kind],
+            source_sequence_number=event.sequence_number,
+        )
+
+    def _observe_agent_process_output(self) -> None:
+        observed = self._monotonic_clock()
+        with self._agent_activity_lock:
+            previous = self._last_process_output_activity_monotonic
+            if (
+                previous is not None
+                and observed - previous < self._PROCESS_OUTPUT_ACTIVITY_INTERVAL_SECONDS
+            ):
+                return
+            self._last_process_output_activity_monotonic = observed
+        self._publish_agent_process_activity(DiagnosticActivityKind.AGENT_PROCESS_OUTPUT_OBSERVED)
+
+    def _observe_agent_process_stream(
+        self,
+        stream: BoundedSubprocessOutputStream,
+    ) -> None:
+        if type(stream) is not BoundedSubprocessOutputStream:
+            raise ValueError("stream must be a BoundedSubprocessOutputStream")
+        observed = self._monotonic_clock()
+        with self._agent_activity_lock:
+            previous = self._last_process_stream_activity_monotonic.get(stream)
+            if (
+                previous is not None
+                and observed - previous < self._PROCESS_OUTPUT_ACTIVITY_INTERVAL_SECONDS
+            ):
+                return
+            self._last_process_stream_activity_monotonic[stream] = observed
+        self._publish_agent_process_activity(
+            DiagnosticActivityKind.AGENT_PROCESS_STDOUT_OBSERVED
+            if stream is BoundedSubprocessOutputStream.STDOUT
+            else DiagnosticActivityKind.AGENT_PROCESS_STDERR_OBSERVED
+        )
+
+    def _observe_agent_process_running(self) -> None:
+        self._publish_agent_process_activity(DiagnosticActivityKind.AGENT_PROCESS_RUNNING_OBSERVED)
+
+    def _observe_gateway_progress(self, stop_signal: threading.Event | None = None) -> None:
+        try:
+            progress_stop = self._progress_stop if stop_signal is None else stop_signal
+            if not isinstance(progress_stop, threading.Event):
+                raise ValueError("stop_signal must be a threading.Event or None")
+            while not progress_stop.is_set():
+                if not self._observe_gateway_progress_once_with_transport_retry(
+                    stop_signal=progress_stop,
+                ):
+                    return
+                progress_stop.wait(_GATEWAY_PROGRESS_POLL_INTERVAL_SECONDS)
+        except BaseException as error:
+            self._record_progress_failure(
+                error,
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_LOOP_FAILED,
+            )
+            request_stop = getattr(self._pause_signal, "set", None)
+            if callable(request_stop):
+                request_stop()
+
+    def _record_progress_failure(
+        self,
+        error: BaseException,
+        kind: DiagnosticActivityKind,
+    ) -> bool:
+        allowed = (
+            DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_LOOP_FAILED,
+            DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_STOP_UNPROVEN,
+            DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_FINAL_DRAIN_FAILED,
+            DiagnosticActivityKind.AGENT_PROCESS_SESSION_PROJECTOR_FINISH_FAILED,
+        )
+        if not isinstance(error, BaseException) or kind not in allowed:
+            raise ValueError("progress failure must use an exact payload-free stage")
+        with self._progress_failure_lock:
+            if self._progress_error is not None:
+                return False
+            self._progress_error = error
+        with suppress(BaseException):
+            self._publish_agent_process_activity(kind)
+            if not isinstance(error, GatewayControlTransportError):
+                detail_kind = _gateway_progress_failure_detail_activity_kind(error)
+                if detail_kind is not None:
+                    self._publish_agent_process_activity(detail_kind)
+            self._publish_agent_process_activity(_gateway_progress_failure_activity_kind(error))
+        return True
+
+    def _observe_gateway_progress_once(self) -> bool:
+        if self._gateway_runtime is None:
+            raise RuntimeError("diagnostic gateway progress runtime is unavailable")
+        while True:
+            snapshot = self._gateway_runtime.observe_attempt_progress(
+                grant_id=self._activation.grant.grant_id,
+                after_sequence_number=self._progress_cursor,
+                control_timeout_seconds=_GATEWAY_PROGRESS_CONTROL_TIMEOUT_SECONDS,
+            )
+            for event in snapshot.events:
+                activity = _GATEWAY_PROGRESS_ACTIVITY[event.kind]
+                if not self._publish_gateway_activity(
+                    activity,
+                    source_sequence_number=event.sequence_number,
+                    gateway_request_sequence_number=event.request_sequence_number,
+                ):
+                    return False
+                self._progress_cursor = event.sequence_number
+            if self._progress_cursor >= snapshot.latest_sequence_number:
+                return True
+
+    def _observe_gateway_progress_once_with_transport_retry(
+        self,
+        *,
+        stop_signal: threading.Event | None = None,
+    ) -> bool:
+        """Retry only idempotent read transport failures within the Agent deadline."""
+
+        if stop_signal is not None and not isinstance(stop_signal, threading.Event):
+            raise ValueError("stop_signal must be a threading.Event or None")
+
+        for attempt in range(_GATEWAY_PROGRESS_CONTROL_TRANSPORT_ATTEMPTS):
+            try:
+                return self._observe_gateway_progress_once()
+            except GatewayControlTransportError as error:
+                with suppress(BaseException):
+                    detail_kind = _gateway_progress_failure_detail_activity_kind(error)
+                    if detail_kind is not None:
+                        self._publish_agent_process_activity(detail_kind)
+                if stop_signal is not None and stop_signal.is_set():
+                    return False
+                if (
+                    attempt + 1 >= _GATEWAY_PROGRESS_CONTROL_TRANSPORT_ATTEMPTS
+                    or self._monotonic_clock() >= self._activation.agent_deadline_monotonic
+                ):
+                    raise
+        raise AssertionError("gateway progress retry loop did not terminate")
+
+    def _publish_gateway_activity(
+        self,
+        kind: DiagnosticActivityKind,
+        *,
+        source_sequence_number: int,
+        gateway_request_sequence_number: int,
+    ) -> bool:
+        observe = getattr(self._diagnostic_event_sink, "observe_activity", None)
+        if not callable(observe):
+            return False
+        try:
+            accepted = bool(
+                observe(
+                    kind,
+                    source_sequence_number=source_sequence_number,
+                    gateway_request_sequence_number=gateway_request_sequence_number,
+                )
+            )
+        except BaseException:
+            raise _GatewayProgressActivityProjectionFailed() from None
+        if accepted and kind is DiagnosticActivityKind.MODEL_REQUEST_ADMITTED:
+            with self._gateway_activity_lock:
+                self._model_request_admitted_count += 1
+        return accepted
 
     def seal_authoritative_evidence(
         self,
@@ -436,9 +1461,13 @@ class _ProductionGatewayAgentPhaseLease(_DockerAgentPhaseLease):
     ) -> None:
         if self._evidence is not None:
             raise DockerExecutionError("Agent phase evidence is already sealed")
-        transitions, transcript, _unused, streams_drained, process_quiescent = (
-            self.sealed_transport_evidence()
-        )
+        (
+            transitions,
+            transcript,
+            _unused,
+            streams_drained,
+            process_quiescent,
+        ) = self.sealed_transport_evidence()
         grant = close.grant_evidence
         if (
             type(credential_rotation_registration) is not CredentialRotationRegistrationRecord
@@ -539,6 +1568,7 @@ print(
         *,
         gateway_runtime: ProductionDeclaredGatewayRuntime,
         gateway_profile: ProductionGatewayProfile,
+        learning_gateway_profiles: LearningGatewayPhaseProfiles | None = None,
         credential_bootstrap_executor: CredentialBootstrapExecutor,
         credential_rotation_registrar: DockerCredentialRotationRegistrar | None,
         project_oauth_keychain_store: ProjectOAuthKeychainStore | None,
@@ -548,6 +1578,7 @@ print(
     ) -> None:
         self._gateway_runtime = gateway_runtime
         self._gateway_profile = gateway_profile
+        self._learning_gateway_profiles = learning_gateway_profiles
         self._credential_bootstrap_executor = credential_bootstrap_executor
         self._credential_rotation_registrar = credential_rotation_registrar
         self._project_oauth_keychain_store = project_oauth_keychain_store
@@ -558,6 +1589,7 @@ print(
             ProjectOAuthCodingTaskCredentialController | None
         ) = None
         self._project_oauth_source_uncertain = False
+        self._project_oauth_release_failure_reason: str | None = None
         self._credential_bootstrap_activation: GatewayBootstrapActivatedEvidence | None = None
         self._credential_bootstrap_close: GatewayBootstrapCloseEvidence | None = None
         self._codex_seccomp_security_opt: str | None = None
@@ -662,9 +1694,7 @@ print(
         finally:
             if activation is not None:
                 try:
-                    self._credential_bootstrap_close = (
-                        self._gateway_runtime.close_oauth_bootstrap()
-                    )
+                    self._credential_bootstrap_close = self._gateway_runtime.close_oauth_bootstrap()
                 except BaseException:
                     if project_source:
                         self._project_oauth_source_uncertain = True
@@ -675,28 +1705,50 @@ print(
         self._credential_materialization = result
 
     def _container_network_arguments(
-        self, *, candidate_read_only: bool, initial_environment: bool
+        self,
+        *,
+        candidate_read_only: bool,
+        initial_environment: bool,
+        learning_capture: bool,
     ) -> tuple[str, ...]:
-        if not initial_environment or candidate_read_only:
+        if not initial_environment and not learning_capture:
             return super()._container_network_arguments(
                 candidate_read_only=candidate_read_only,
                 initial_environment=initial_environment,
+                learning_capture=learning_capture,
             )
         return ("--network", self._gateway_runtime.deployment.agent_network_id)
 
     def _container_extra_arguments(
-        self, *, candidate_read_only: bool, initial_environment: bool
+        self,
+        *,
+        candidate_read_only: bool,
+        initial_environment: bool,
+        learning_capture: bool,
     ) -> tuple[str, ...]:
-        if not initial_environment or candidate_read_only:
+        if not initial_environment and not learning_capture:
             return ()
+        credential_state = (
+            (
+                "--mount",
+                (
+                    f"type=volume,source={self._learning_credential_state_volume_name},"
+                    "destination=/credential-store"
+                ),
+            )
+            if self._learning_session
+            else (
+                "--tmpfs",
+                ("/credential-store:rw,nosuid,nodev,noexec," "uid=0,gid=0,mode=0711,size=16m"),
+            )
+        )
         credential_store = (
             *tuple(
                 argument
                 for capability in OAUTH_CREDENTIAL_STORE_ROOT_CAPABILITIES
                 for argument in ("--cap-add", capability)
             ),
-            "--tmpfs",
-            "/credential-store:rw,nosuid,nodev,noexec,uid=0,gid=0,mode=0711,size=16m",
+            *credential_state,
         )
         if self._gateway_profile.provider is AgentProvider.CLAUDE_CODE:
             return credential_store
@@ -710,10 +1762,22 @@ print(
             self._codex_seccomp_security_opt,
         )
 
+    def _container_keepalive_arguments(self, *, initial_environment: bool) -> tuple[str, ...]:
+        from agent_memory_lab.experiment_orchestrator.pandas_goal_resources import (
+            goal_pid1_command, has_goal_resource_policy,
+        )
+        if initial_environment and has_goal_resource_policy(self._gateway_profile):
+            return goal_pid1_command()
+        return super()._container_keepalive_arguments(initial_environment=initial_environment)
+
     def _container_environment_arguments(
-        self, *, candidate_read_only: bool, initial_environment: bool
+        self,
+        *,
+        candidate_read_only: bool,
+        initial_environment: bool,
+        learning_capture: bool,
     ) -> tuple[str, ...]:
-        if not initial_environment or candidate_read_only:
+        if not initial_environment and not learning_capture:
             return ()
         if self._gateway_profile.provider is AgentProvider.CLAUDE_CODE:
             values = (
@@ -744,20 +1808,166 @@ print(
         resolved_agent_timeout: int,
         resolved_close_timeout: int,
     ) -> tuple[_DockerAgentPhaseLease, float, float]:
+        learning_phase = (
+            request.learning_phase
+            if type(request) is ExternallySupervisedOpenAgentPhaseRequest
+            else None
+        )
+        probe_effort = (
+            request.probe_effort
+            if type(request) is ExternallySupervisedOpenAgentPhaseRequest
+            else None
+        )
+        profile = self._gateway_profile
+        from agent_memory_lab.experiment_orchestrator.pandas_probe_policy import require_terra_medium_phase
+        try:
+            require_terra_medium_phase(profile, learning_phase, probe_effort)
+        except ValueError as error:
+            raise DockerExecutionError("Codex Terra medium phase identity differs") from error
+        from agent_memory_lab.experiment_orchestrator.memory_probe_codex01441_context import require_context01441_phase
+        try:
+            # Validate marked identity before provider-specific profile selection.
+            from agent_memory_lab.experiment_orchestrator.memory_probe_codex01441_context import context01441_profile, context01441_diagnostic_effort
+            if context01441_profile(profile) and (learning_phase, probe_effort) not in (
+                    (LearningWorkPhase.DIAGNOSTIC, context01441_diagnostic_effort(profile)),
+                    (LearningWorkPhase.CAPTURE, LearningPhaseEffort.LOW)):
+                raise ValueError("raw0.144.1 context phase differs")
+        except ValueError as error:
+            raise DockerExecutionError("raw0.144.1 context phase identity differs") from error
+        from agent_memory_lab.experiment_orchestrator.memory_probe_codex_medium_sequence_profile import require_medium_sequence_phase
+        try:
+            medium_sequence=require_medium_sequence_phase(profile,learning_phase,probe_effort)
+        except ValueError as error:
+            raise DockerExecutionError("Codex MED sequence phase identity differs") from error
+        from agent_memory_lab.experiment_orchestrator.memory_probe_codex01591_low import require_low_none_phase
+        try:
+            low01591 = require_low_none_phase(profile, learning_phase, probe_effort)
+        except ValueError as error:
+            raise DockerExecutionError("Codex LOW01591 admits only its actual diagnostic LOW phase") from error
+        if learning_phase is not None:
+            if self._learning_gateway_profiles is None:
+                raise DockerExecutionError(
+                    "learning Agent phase requires exact phase-specific gateway profiles"
+                )
+            if medium_sequence:
+                profile_phase = learning_phase
+            elif low01591:
+                profile_phase = LearningWorkPhase.DIAGNOSTIC
+            elif probe_effort is not None and profile.provider is AgentProvider.CODEX:
+                profile_phase = (
+                    LearningWorkPhase.CAPTURE
+                    if probe_effort is LearningPhaseEffort.LOW
+                    else LearningWorkPhase.DIAGNOSTIC
+                )
+            else:
+                # Claude low/medium are explicit CLI requests. Its frozen
+                # observed wire parameters do not distinguish those settings;
+                # preserve the actual work-phase profile and observe the wire.
+                profile_phase = learning_phase
+            profile = self._learning_gateway_profiles.for_phase(profile_phase)
+        try:
+            require_terra_medium_phase(profile, learning_phase, probe_effort)
+        except ValueError as error:
+            raise DockerExecutionError("Codex Terra medium phase parameters differ") from error
+        try:
+            require_context01441_phase(profile, learning_phase, probe_effort)
+        except ValueError as error:
+            raise DockerExecutionError("raw0.144.1 context phase parameters differ") from error
+        from agent_memory_lab.experiment_orchestrator.pandas_probe_policy import sol61_max_profile, astra_max_profile
+        try:
+            astra_max = astra_max_profile(profile)
+        except ValueError as error:
+            raise DockerExecutionError("Codex Astra max profile identity differs") from error
+        if (astra_max and "// aml-codex01591-astra-max-none-v1\n" in profile.sidecar_program.server_source
+                and (learning_phase, probe_effort) not in (
+                    (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.HIGH),
+                    (LearningWorkPhase.CAPTURE, LearningPhaseEffort.LOW))):
+            raise DockerExecutionError("Astra max admits only diagnostic high or capture low")
+        try:
+            sol61_max = sol61_max_profile(profile)
+        except ValueError as error:
+            raise DockerExecutionError("Codex Sol6.1 max profile identity differs") from error
+        if sol61_max and (learning_phase, probe_effort) not in (
+                (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.HIGH),
+                (LearningWorkPhase.CAPTURE, LearningPhaseEffort.LOW)):
+            raise DockerExecutionError("Sol6.1 max admits only diagnostic high or capture low")
+        from agent_memory_lab.experiment_orchestrator.pandas_probe_policy import sol61_xhigh_profile
+        try:
+            sol61_xhigh = sol61_xhigh_profile(profile)
+        except ValueError as error:
+            raise DockerExecutionError("Codex Sol6.1 xhigh profile identity differs") from error
+        if sol61_xhigh and (learning_phase, probe_effort) not in (
+                (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.HIGH),
+                (LearningWorkPhase.CAPTURE, LearningPhaseEffort.LOW)):
+            raise DockerExecutionError("Sol6.1 xhigh admits only diagnostic high or capture low")
+        if learning_phase is not None and profile.provider is AgentProvider.CODEX:
+            expected_effort = probe_effort or (
+                LearningPhaseEffort.MEDIUM
+                if learning_phase is LearningWorkPhase.DIAGNOSTIC
+                else LearningPhaseEffort.LOW
+            )
+            from agent_memory_lab.experiment_orchestrator.pandas_probe_policy import (
+                astra_xhigh_profile, astra_max_profile,
+            )
+            from agent_memory_lab.experiment_orchestrator.pandas_probe_policy import (
+                sol61_medium_profile, sol61_high_profile,
+            )
+            from agent_memory_lab.experiment_orchestrator.memory_probe_codex01441_context import xhigh_context01441_profile
+            try:
+                raw_context_xhigh = xhigh_context01441_profile(profile)
+                sol61_high = sol61_high_profile(profile)
+                sol61_profile = sol61_medium_profile(profile) or sol61_high or sol61_xhigh or sol61_max
+                xhigh_profile = astra_xhigh_profile(profile)
+                max_profile = astra_max_profile(profile)
+            except ValueError as error:
+                raise DockerExecutionError("Codex explicit profile identity differs") from error
+            sol61_effort = LearningPhaseEffort.HIGH if sol61_high or sol61_xhigh or sol61_max else LearningPhaseEffort.MEDIUM
+            if sol61_profile and (learning_phase, probe_effort) not in (
+                    (LearningWorkPhase.DIAGNOSTIC, sol61_effort),
+                    (LearningWorkPhase.CAPTURE, LearningPhaseEffort.LOW)):
+                raise DockerExecutionError(f"Sol6.1 admits only diagnostic {sol61_effort.value} or capture low")
+            provider_effort = ("xhigh" if raw_context_xhigh and learning_phase is LearningWorkPhase.DIAGNOSTIC
+                               else "max" if sol61_max and learning_phase is LearningWorkPhase.DIAGNOSTIC
+                               else "xhigh" if sol61_xhigh and learning_phase is LearningWorkPhase.DIAGNOSTIC
+                               else expected_effort.value)
+            if xhigh_profile or max_profile:
+                if (learning_phase, probe_effort) not in (
+                        (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.HIGH),
+                        (LearningWorkPhase.CAPTURE, LearningPhaseEffort.LOW)):
+                    raise DockerExecutionError(
+                        f"Astra {'max' if max_profile else 'xhigh'} admits only diagnostic high or capture low")
+                provider_effort = (("max" if max_profile else "xhigh")
+                    if learning_phase is LearningWorkPhase.DIAGNOSTIC else "low")
+            parameters = {
+                item.name: item.value for item in profile.model_runtime.model_request_parameters
+            }
+            if parameters.get("reasoning_effort") != provider_effort:
+                raise DockerExecutionError(
+                    "Codex model runtime violates the learning effort profile"
+                )
         activation = self._gateway_runtime.activate_attempt(
             attempt_id=request.attempt_id,
             grant_id=f"{request.attempt_id}:grant",
-            model_runtime=self._gateway_profile.model_runtime,
-            attempt_gateway_policy=self._gateway_profile.attempt_gateway_policy,
+            model_runtime=profile.model_runtime,
+            attempt_gateway_policy=profile.attempt_gateway_policy,
             agent_phase_timeout_seconds=resolved_agent_timeout,
             control_timeout_seconds=float(resolved_close_timeout),
         )
         return (
             _ProductionGatewayAgentPhaseLease(
                 activation=activation,
-                profile=self._gateway_profile,
+                profile=profile,
+                learning_phase=learning_phase,
+                probe_effort=probe_effort,
+                gateway_runtime=self._gateway_runtime,
+                diagnostic_event_sink=(
+                    getattr(request, "activity_event_sink", None)
+                    or getattr(request, "diagnostic_event_sink", None)
+                ),
+                pause_signal=getattr(request, "pause_signal", None),
+                public_checker_run_id=self._production_run_id,
                 attempt_id=request.attempt_id,
-                container_id=self._agent_container_id,
+                container_id=self._active_agent_phase_container_id,
                 timeout_seconds=resolved_agent_timeout,
                 close_timeout_seconds=resolved_close_timeout,
                 command_runner=self._run_command,
@@ -770,6 +1980,16 @@ print(
             activation.agent_deadline_monotonic,
         )
 
+    def _create_learning_capture_container(self) -> str:
+        if self._gateway_profile.provider is not AgentProvider.CODEX:
+            return super()._create_learning_capture_container()
+        with staged_codex_workspace_write_seccomp_security_opt() as security_opt:
+            self._codex_seccomp_security_opt = security_opt
+            try:
+                return super()._create_learning_capture_container()
+            finally:
+                self._codex_seccomp_security_opt = None
+
     def _close_agent_phase(
         self,
         transport: _DockerAgentPhaseLease,
@@ -781,21 +2001,43 @@ print(
         if type(transport) is not _ProductionGatewayAgentPhaseLease:
             raise DockerExecutionError("production gateway requires its private Agent lease")
         rotation_registration: CredentialRotationRegistrationRecord | None = None
+
+        def current_container_id() -> str:
+            active = getattr(self, "_active_agent_phase_container_id", None)
+            if active:
+                return active
+            initial = getattr(self, "_agent_container_id", None)
+            if not initial:
+                raise DockerExecutionError("active Agent container is unavailable")
+            return initial
+
         try:
             transport.begin_revoking()
             self._state = _LeaseState.REVOKING
 
             def stop_processes(remaining: float) -> int:
                 nonlocal rotation_registration
-                before = self._observe_agent_process_count(remaining)
-                deadline = self._monotonic_clock() + remaining
-                self._stop_agent_processes(deadline)
-                rotation_registration = self._register_credential_rotation(
+                before, rotation_registration = _stop_agent_phase_processes(
                     attempt_id=transport._activation.grant.binding.attempt_id,
-                    deadline=deadline,
+                    remaining_seconds=remaining,
+                    monotonic_clock=self._monotonic_clock,
+                    resolve_active_container=current_container_id,
+                    observe_process_count=self._observe_agent_process_count,
+                    stop_processes=lambda deadline, container_id: (
+                        self._stop_agent_processes(
+                            deadline,
+                            container_id=container_id,
+                        )
+                    ),
+                    register_credential_rotation=lambda attempt_id, deadline: (
+                        self._register_credential_rotation(
+                            attempt_id=attempt_id,
+                            deadline=deadline,
+                        )
+                    ),
+                    quiesce_tool_mediator=(self._quiesce_authoritative_tool_mediator),
+                    quiesce_hook_dispatch=(self._quiesce_authoritative_hook_dispatch),
                 )
-                self._quiesce_authoritative_tool_mediator(deadline)
-                self._quiesce_authoritative_hook_dispatch(deadline)
                 return before
 
             def drain_streams(remaining: float) -> bool:
@@ -803,6 +2045,7 @@ print(
                 return transport.streams_drained
 
             def before_usage_seal(_remaining: float) -> bool:
+                transport._finish_session_projection(_remaining)
                 transport.seal_segments()
                 return transport.sealed_streams_drained
 
@@ -820,7 +2063,7 @@ print(
                     "Agent phase close omitted credential rotation registration"
                 )
             paused = self._run_command(
-                ("docker", "pause", self._agent_container_id),
+                ("docker", "pause", current_container_id()),
                 max(0.001, close.close_deadline_monotonic - self._monotonic_clock()),
             )
             if paused.returncode != 0:
@@ -907,6 +2150,14 @@ print(
                     0.001,
                     deadline - self._monotonic_clock(),
                 ),
+                active_target=ContainerCredentialStoreTarget(
+                    agent_container_id=getattr(
+                        self,
+                        "_active_agent_phase_container_id",
+                        self._agent_container_id,
+                    ),
+                    gateway_identity=plan.gateway_identity,
+                ),
             )
             if type(rotation) is not ProjectOAuthAttemptCredentialRotation:
                 with suppress(BaseException):
@@ -970,16 +2221,21 @@ print(
         self,
         *,
         agent_container_removed: bool,
+        session_state_removed: bool,
         close_deadline: float,
     ) -> bool:
         controller = self._project_oauth_credential_controller
         if controller is None:
             return not self._project_oauth_source_uncertain
-        if (
-            agent_container_removed is not True
-            or self._project_oauth_source_uncertain
-            or self._monotonic_clock() >= close_deadline
-        ):
+        if agent_container_removed is not True or session_state_removed is not True:
+            self._project_oauth_release_failure_reason = "destruction_precondition_unproven"
+        elif self._project_oauth_source_uncertain:
+            self._project_oauth_release_failure_reason = "credential_state_uncertain"
+        elif self._monotonic_clock() >= close_deadline:
+            self._project_oauth_release_failure_reason = "release_deadline_exceeded"
+        else:
+            self._project_oauth_release_failure_reason = None
+        if self._project_oauth_release_failure_reason is not None:
             with suppress(BaseException):
                 controller.abandon()
             self._project_oauth_source_uncertain = True
@@ -988,7 +2244,12 @@ print(
             controller.release_after_materialization_destroyed(
                 destruction_proven=True,
             )
+        except ProjectOAuthCodingTaskCredentialControllerFailed as error:
+            self._project_oauth_release_failure_reason = error.reason
+            self._project_oauth_source_uncertain = True
+            return False
         except BaseException:
+            self._project_oauth_release_failure_reason = "unexpected_release_failure"
             self._project_oauth_source_uncertain = True
             return False
         return self._monotonic_clock() <= close_deadline
@@ -1000,7 +2261,7 @@ print(
                 "exec",
                 "--user",
                 "0:0",
-                self._agent_container_id,
+                self._active_agent_phase_container_id,
                 "python3",
                 "-c",
                 self._OBSERVE_AGENT_PROCESS_COUNT_SCRIPT,
@@ -1048,6 +2309,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         agent_process_runner: AgentProcessRunner | None = None,
         monotonic_clock: Callable[[], float] | None = None,
         gateway_profile: ProductionGatewayProfile | None = None,
+        learning_gateway_profiles: LearningGatewayPhaseProfiles | None = None,
         credential_materializer: CredentialMaterializer | None = None,
         credential_bootstrap_executor: CredentialBootstrapExecutor | None = None,
         credential_rotation_registrar: DockerCredentialRotationRegistrar | None = None,
@@ -1067,18 +2329,25 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                     "catalog routes require one evaluator and no default evaluator image"
                 )
             if any(
-                type(route) is not FormalEvaluatorCatalogRoute
-                for route in evaluator_catalog_routes
+                type(route) is not FormalEvaluatorCatalogRoute for route in evaluator_catalog_routes
             ):
                 raise ValueError(
                     "evaluator_catalog_routes must contain FormalEvaluatorCatalogRoute values"
                 )
-        elif (
-            type(evaluator_image) is not TrustedContainerImageAdmission
-            or not isinstance(evaluator, Evaluator)
+        elif type(evaluator_image) is not TrustedContainerImageAdmission or not isinstance(
+            evaluator, Evaluator
         ):
             raise ValueError("a default admitted evaluator image and evaluator are required")
+        if learning_gateway_profiles is not None:
+            if type(learning_gateway_profiles) is not LearningGatewayPhaseProfiles:
+                raise ValueError(
+                    "learning_gateway_profiles must be LearningGatewayPhaseProfiles or None"
+                )
+            if gateway_profile is not None:
+                raise ValueError("learning phase profiles replace the single gateway profile")
+            gateway_profile = learning_gateway_profiles.diagnostic
         self._gateway_profile = gateway_profile
+        self._learning_gateway_profiles = learning_gateway_profiles
         self._credential_materializer = (
             credential_materializer or FailClosedCredentialMaterializer()
         )
@@ -1091,9 +2360,8 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         self._register_secret_values = register_secret_values
         self._register_owned_secret_values = register_owned_secret_values
         self._secret_registry = secret_registry
-        if (
-            absolute_deadline_command_runner is not None
-            and not callable(absolute_deadline_command_runner)
+        if absolute_deadline_command_runner is not None and not callable(
+            absolute_deadline_command_runner
         ):
             raise ValueError("absolute_deadline_command_runner must be callable or None")
         if gateway_profile is not None:
@@ -1118,6 +2386,9 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         arguments: dict[str, object] = {
             "agent_image": agent_image.image_content_id,
             "production_run_id": run_id,
+            "agent_process_output_limit_bytes": (
+                LEARNING_PRODUCTION_AGENT_PROCESS_OUTPUT_LIMIT_BYTES
+            ),
         }
         if evaluator_catalog_routes:
             arguments["evaluator_bindings"] = tuple(
@@ -1144,11 +2415,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         self._absolute_deadline_command_runner = (
             absolute_deadline_command_runner
             if absolute_deadline_command_runner is not None
-            else (
-                _run_docker_command_at_absolute_deadline
-                if command_runner is None
-                else None
-            )
+            else (_run_docker_command_at_absolute_deadline if command_runner is None else None)
         )
 
     @staticmethod
@@ -1208,12 +2475,20 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         return completed
 
     def open_coding_task_environment(self, request: OpenCodingTaskEnvironmentRequest):
+        learning_session = getattr(request, "learning_session", False)
+        if learning_session is not (self._learning_gateway_profiles is not None):
+            raise CodingTaskEnvironmentOpenError(
+                "learning session request differs from phase-specific gateway admission",
+                resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                safe_reason_code="learning_session_admission_mismatch",
+            )
         try:
             self._require_credential_source_ready()
         except BaseException as error:
             raise CodingTaskEnvironmentOpenError(
                 "credential materializer readiness is not proven",
                 resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                safe_reason_code="credential_source_not_ready",
             ) from error
         try:
             self._require_admitted_tool_descriptors(request.authoritative_tool_descriptors)
@@ -1222,8 +2497,19 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
             raise CodingTaskEnvironmentOpenError(
                 str(error),
                 resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                safe_reason_code="tool_or_hook_admission_failed",
             ) from error
-        return super().open_coding_task_environment(request)
+        try:
+            return super().open_coding_task_environment(request)
+        except CodingTaskEnvironmentOpenError as error:
+            if error.safe_reason_code is not None:
+                raise
+            raise CodingTaskEnvironmentOpenError(
+                str(error),
+                resource_disposition=error.resource_disposition,
+                close_result=error.close_result,
+                safe_reason_code="docker_environment_open_failed",
+            ) from error
 
     def _require_credential_source_ready(self) -> None:
         profile = self._gateway_profile
@@ -1253,6 +2539,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
         memory_mount_bindings,
         bind_source_seals,
     ):
+        learning_session = getattr(request, "learning_session", False)
         if self._gateway_profile is None:
             return super()._create_coding_task_environment(
                 request=request,
@@ -1266,6 +2553,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
             raise CodingTaskEnvironmentOpenError(
                 "declared gateway requires an exact coding_task_id",
                 resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
+                safe_reason_code="gateway_identity_invalid",
             )
         name_digest = hashlib.sha256(
             f"{self._run_id}\0{request.coding_task_id}\0{profile.provider.value}".encode()
@@ -1295,9 +2583,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 cleanup_identity_id=f"cleanup-{name_digest}",
                 production_run_id=self._run_id,
                 command_runner=self._run_command,
-                absolute_deadline_command_runner=(
-                    self._run_gateway_command_at_deadline
-                ),
+                absolute_deadline_command_runner=(self._run_gateway_command_at_deadline),
                 monotonic_clock=self._monotonic_clock,
                 operation_timeout_seconds=cleanup_timeout,
                 cleanup_timeout_seconds=cleanup_timeout,
@@ -1311,6 +2597,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 "declared gateway cleanup is unproven after partial deployment",
                 resource_disposition=EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN,
                 close_result=close_result,
+                safe_reason_code="gateway_deployment_cleanup_unproven",
             ) from error
         except GatewayDeploymentOpenError as error:
             close_result = self._gateway_open_cleanup_result(
@@ -1321,6 +2608,11 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 "declared gateway deployment failed before Agent creation",
                 resource_disposition=close_result.close_evidence.resource_disposition,
                 close_result=close_result,
+                safe_reason_code=(
+                    "gateway_deployment_failed"
+                    if close_result.close_evidence.evidence_integrity
+                    else "gateway_deployment_cleanup_unproven"
+                ),
             ) from error
         except Exception as error:
             close_result = self._gateway_open_cleanup_unproven_result(request)
@@ -1328,11 +2620,13 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 "declared gateway deployment failed before Agent creation",
                 resource_disposition=EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN,
                 close_result=close_result,
+                safe_reason_code="gateway_deployment_cleanup_unproven",
             ) from error
         try:
             task_environment = _ProductionGatewayCodingTaskEnvironment(
                 gateway_runtime=gateway_runtime,
                 gateway_profile=profile,
+                learning_gateway_profiles=self._learning_gateway_profiles,
                 credential_bootstrap_executor=self._credential_bootstrap_executor,
                 credential_rotation_registrar=self._credential_rotation_registrar,
                 project_oauth_keychain_store=self._project_oauth_keychain_store,
@@ -1354,6 +2648,9 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 production_run_id=self._production_run_id,
                 authoritative_tool_mediator_enabled=bool(request.authoritative_tool_descriptors),
                 authoritative_hook_handlers=request.authoritative_hook_handlers,
+                learning_session=learning_session,
+                new_five_native_build_scope=self._new_five_native_build_scope,
+                matplotlib_diagnostic_artifact_preparation=self._matplotlib_artifact_preparation(request, candidate_source, memory_mount_bindings),
             )
         except BaseException as error:
             cleanup_proven = gateway_runtime.deployment_closed
@@ -1380,6 +2677,11 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                     if cleanup_proven
                     else EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
                 ),
+                safe_reason_code=(
+                    "agent_environment_construction_failed"
+                    if cleanup_proven
+                    else "agent_environment_construction_cleanup_unproven"
+                ),
             ) from error
         try:
             task_environment.materialize_credentials(self._credential_materializer)
@@ -1394,6 +2696,7 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
                 "credential materialization failed",
                 resource_disposition=disposition,
                 close_result=close_result,
+                safe_reason_code="credential_materialization_failed",
             ) from error
         return task_environment
 
@@ -1543,6 +2846,60 @@ class ProductionDockerExecutionEnvironment(DockerExecutionEnvironment):
             is not ToolMediatorDenialPolicy.EXACT_ARGV_PREFIX_FAIL_CLOSED
         ):
             raise ValueError("tool descriptor differs from the admitted production image profile")
+
+
+@dataclass(frozen=True)
+class LearningRunEnvironmentRequest:
+    """Exact inputs for a non-interactive frozen-image learning environment."""
+
+    run_id: str
+    coding_agent_id: str
+    scenario: RepositoryScenario
+    agent_image: TrustedContainerImageAdmission
+    evaluator_catalog: FormalEvaluatorCatalog
+    learning_gateway_profiles: LearningGatewayPhaseProfiles
+    register_secret_values: Callable[[tuple[str, ...]], None] = field(
+        repr=False,
+        compare=False,
+    )
+    register_owned_secret_values: Callable[[tuple[memoryview, ...]], None] = field(
+        repr=False,
+        compare=False,
+    )
+    secret_registry: OwnedSecretRegistryCapability = field(
+        repr=False,
+        compare=False,
+    )
+    register_environment_cleanup: Callable[[EnvironmentCleanupCommand], None] = field(
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        validate_stable_identifier("run_id", self.run_id)
+        validate_stable_identifier("coding_agent_id", self.coding_agent_id)
+        if not isinstance(self.scenario, RepositoryScenario):
+            raise ValueError("scenario must be a RepositoryScenario")
+        if type(self.agent_image) is not TrustedContainerImageAdmission:
+            raise ValueError("agent_image must be an exact admission")
+        if type(self.evaluator_catalog) is not FormalEvaluatorCatalog:
+            raise ValueError("evaluator_catalog must be an exact catalog")
+        if type(self.learning_gateway_profiles) is not LearningGatewayPhaseProfiles:
+            raise ValueError("learning_gateway_profiles must be exact phase profiles")
+        if (
+            self.learning_gateway_profiles.diagnostic.coding_agent_id != self.coding_agent_id
+            or self.learning_gateway_profiles.capture.coding_agent_id != self.coding_agent_id
+        ):
+            raise ValueError("learning phase profiles differ from the CodingAgent")
+        for callback in (
+            self.register_secret_values,
+            self.register_owned_secret_values,
+            self.register_environment_cleanup,
+        ):
+            if not callable(callback):
+                raise ValueError("learning environment callbacks must be callable")
+        if type(self.secret_registry) is not OwnedSecretRegistryCapability:
+            raise ValueError("secret_registry must be an exact capability")
 
 
 @dataclass(frozen=True)
@@ -1745,7 +3102,10 @@ class ProductionDockerExecutionEnvironmentRuntime:
             selected_evaluator_image = evaluator.image
             selected_catalog_routes: tuple[FormalEvaluatorCatalogRoute, ...] = ()
         elif type(evaluator) is ExecutionEvaluatorCatalogBinding:
-            if request.evaluator_image is not None or request.evaluator_catalog != evaluator.catalog:
+            if (
+                request.evaluator_image is not None
+                or request.evaluator_catalog != evaluator.catalog
+            ):
                 raise ValueError("request evaluator catalog differs from construction spec")
             selected_catalog_routes = tuple(
                 route
@@ -1789,6 +3149,50 @@ class ProductionDockerExecutionEnvironmentRuntime:
             register_secret_values=request.register_run_record_secret_values,
             register_owned_secret_values=request.register_run_record_secret_owner,
             secret_registry=request.run_record_secret_registry,
+        )
+
+    def create_learning(
+        self,
+        request: LearningRunEnvironmentRequest,
+    ) -> ProductionDockerExecutionEnvironment:
+        """Reuse frozen images and an existing project credential; never enroll."""
+
+        if type(request) is not LearningRunEnvironmentRequest:
+            raise TypeError("request must be a LearningRunEnvironmentRequest")
+        try:
+            selected_agent_image = next(
+                binding.image
+                for binding in self.construction_spec.agent_images
+                if binding.coding_agent_id == request.coding_agent_id
+            )
+        except StopIteration as error:
+            raise ValueError("learning CodingAgent has no admitted production image") from error
+        if request.agent_image != selected_agent_image:
+            raise ValueError("learning request agent image differs from construction spec")
+        evaluator = self.construction_spec.evaluator
+        if type(evaluator) is not ExecutionEvaluatorCatalogBinding:
+            raise ValueError("learning-v1 requires the frozen evaluator catalog")
+        if request.evaluator_catalog != evaluator.catalog:
+            raise ValueError("learning request evaluator catalog differs from construction spec")
+        selected_routes = tuple(
+            route
+            for route in evaluator.catalog.routes
+            if route.scenario_id == request.scenario.scenario_id
+        )
+        if not selected_routes:
+            raise ValueError("learning scenario has no admitted evaluator routes")
+        request.register_environment_cleanup(_run_cleanup_command(request.run_id))
+        return ProductionDockerExecutionEnvironment(
+            run_id=request.run_id,
+            agent_image=selected_agent_image,
+            evaluator=evaluator.evaluator,
+            evaluator_catalog_routes=selected_routes,
+            learning_gateway_profiles=request.learning_gateway_profiles,
+            project_oauth_keychain_store=self._build_project_oauth_keychain_store(),
+            reusable_oauth_transport=SubprocessDockerReusableOAuthTransport(),
+            register_secret_values=request.register_secret_values,
+            register_owned_secret_values=request.register_owned_secret_values,
+            secret_registry=request.secret_registry,
         )
 
     def _build_project_oauth_keychain_store(

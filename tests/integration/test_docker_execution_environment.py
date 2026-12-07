@@ -88,8 +88,13 @@ def docker_is_ready() -> bool:
 pytestmark = pytest.mark.skipif(not docker_is_ready(), reason="cached pytest Docker image absent")
 
 
-def deadlines(*, invocation: int = 2, phase: int = 6) -> PhaseDeadlinePolicy:
-    return PhaseDeadlinePolicy(2, 2, invocation, phase, 2, 2, 2, 2)
+def deadlines(
+    *,
+    invocation: int = 2,
+    phase: int = 6,
+    environment: int = 2,
+) -> PhaseDeadlinePolicy:
+    return PhaseDeadlinePolicy(2, 2, invocation, phase, 2, 2, 2, environment)
 
 
 def resolved_policies(
@@ -247,8 +252,14 @@ def test_candidate_timeout_is_typed_and_hidden_partition_still_runs(tmp_path: Pa
         evaluator=PytestEvaluator(),
     )
 
+    # Keep the 30-second candidate hang distinct from Docker create/start
+    # latency so the second partition tests continuation, not daemon speed.
     result = evaluate(
-        environment, candidate, scenario, (visible, hidden), deadlines(invocation=1, phase=4)
+        environment,
+        candidate,
+        scenario,
+        (visible, hidden),
+        deadlines(invocation=10, phase=25),
     )
 
     assert [observation.outcome for observation in result.snapshot.observations] == [
@@ -293,8 +304,14 @@ def test_candidate_collection_timeout_is_typed_and_hidden_partition_still_runs(
         evaluator=PytestEvaluator(),
     )
 
+    # Keep the 30-second candidate hang distinct from Docker create/start
+    # latency so the second partition tests continuation, not daemon speed.
     result = evaluate(
-        environment, candidate, scenario, (visible, hidden), deadlines(invocation=1, phase=4)
+        environment,
+        candidate,
+        scenario,
+        (visible, hidden),
+        deadlines(invocation=10, phase=25),
     )
 
     assert [observation.outcome for observation in result.snapshot.observations] == [
@@ -335,8 +352,14 @@ def test_candidate_test_invocation_timeout_is_typed_and_hidden_partition_still_r
         evaluator=PytestEvaluator(),
     )
 
+    # Keep the 30-second candidate hang distinct from Docker create/start
+    # latency so the second partition tests continuation, not daemon speed.
     result = evaluate(
-        environment, candidate, scenario, (visible, hidden), deadlines(invocation=1, phase=4)
+        environment,
+        candidate,
+        scenario,
+        (visible, hidden),
+        deadlines(invocation=10, phase=25),
     )
 
     assert [observation.outcome for observation in result.snapshot.observations] == [
@@ -549,6 +572,7 @@ def test_nested_agent_setup_binding_is_reserved_readonly_and_fully_cleaned(
     ).open_coding_task_environment(
         coding_task_request(
             materialized.candidate_source,
+            phase_deadline_policy=deadlines(environment=10),
             memory_mount_bindings=(
                 HarnessMemoryMountBinding(
                     binding.source_path,
@@ -562,7 +586,11 @@ def test_nested_agent_setup_binding_is_reserved_readonly_and_fully_cleaned(
 
     try:
         with environment.agent_phase(
-            OpenAgentPhaseRequest("attempt-1", AttemptPolicy(1, 5), deadlines())
+            OpenAgentPhaseRequest(
+                "attempt-1",
+                AttemptPolicy(1, 5),
+                deadlines(environment=10),
+            )
         ) as transport:
             read = transport.execute_agent_process(
                 AgentProcessRequest(

@@ -5,8 +5,10 @@ import hashlib
 import json
 import multiprocessing
 import subprocess
+import threading
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +19,7 @@ from agent_memory_lab.authentication import (
     CredentialBootstrapMethod,
     CredentialMaterializationResult,
     CredentialSecretGeneration,
+    CredentialSecretRegistrar,
     DestroyableCredentialSecretOwner,
     build_provider_credential_plan,
     credential_registration_context_sha256,
@@ -24,6 +27,12 @@ from agent_memory_lab.authentication import (
 from agent_memory_lab.authentication.official_oauth import (
     CredentialRotationObservationPoint,
     CredentialRotationRegistrationRecord,
+)
+from agent_memory_lab.authentication.project_oauth_keychain_store import (
+    CLAUDE_PROJECT_OAUTH_KEYCHAIN_LOCATION,
+    CODEX_PROJECT_OAUTH_KEYCHAIN_LOCATION,
+    ProjectOAuthKeychainState,
+    ProjectOAuthRotationCommitReceipt,
 )
 from agent_memory_lab.cli.build_application import (
     ExecutionAgentImageBinding,
@@ -34,7 +43,14 @@ from agent_memory_lab.cli.build_application import (
 from agent_memory_lab.cli.production_runtime import (
     build_production_official_oauth_materialization_contract,
 )
-from agent_memory_lab.execution.bounded_subprocess import BoundedSubprocessResult
+from agent_memory_lab.execution.agent_session_trace import (
+    AgentSessionJsonlProjector,
+    AgentSessionProtocol,
+)
+from agent_memory_lab.execution.bounded_subprocess import (
+    BoundedSubprocessOutputStream,
+    BoundedSubprocessResult,
+)
 from agent_memory_lab.execution.codex_workspace_write_seccomp import (
     CodexWorkspaceWriteSeccompError,
 )
@@ -48,11 +64,31 @@ from agent_memory_lab.execution.hook_dispatch_relay import (
     HARNESS_HOOK_RELAY_IMPLEMENTATION_ID,
     HARNESS_HOOK_RELAY_PROFILE_CONTENT_SHA256,
 )
+from agent_memory_lab.execution.learning_diagnostic_supervisor import (
+    DiagnosticActivityKind,
+    DiagnosticActivitySource,
+    activity_source_for_kind,
+    trusted_progress_kind_for_activity,
+)
+from agent_memory_lab.execution.learning_operation_supervisor import (
+    LearningOperationCompleted,
+    LearningOperationPhase,
+    LearningOperationSupervisor,
+)
+from agent_memory_lab.execution.learning_production_adapters import (
+    ProductionLearningSessionCloseOperation,
+)
 from agent_memory_lab.execution.tool_mediator import build_authoritative_tool_descriptor
 from agent_memory_lab.experiment_orchestrator.execute_run import FormalRunEnvironmentRequest
 from agent_memory_lab.experiment_orchestrator.formal_admission import (
     FormalEvaluatorCatalog,
     FormalEvaluatorCatalogRoute,
+)
+from agent_memory_lab.experiment_orchestrator.learning_production_runtime import (
+    build_learning_gateway_phase_profiles,
+)
+from agent_memory_lab.implementations.authentication.project_oauth_coding_task_credentials import (
+    ProjectOAuthAttemptCredentialRotation,
 )
 from agent_memory_lab.implementations.evaluators.pytest_evaluator import PytestEvaluator
 from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBenchEvaluator
@@ -66,13 +102,18 @@ from agent_memory_lab.implementations.execution.production_docker import (
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhasePauseRequested,
+    AgentProcessDeadlineExceeded,
+    AgentProcessOutputLimitExceeded,
     CodingTaskEnvironmentOpenError,
 )
 from agent_memory_lab.model_gateway import (
     FixedWindowRatePolicy,
     GatewayDeploymentCleanupEvidence,
     GatewayDeploymentOpenError,
+    GatewayProgressEvent,
+    GatewayProgressKind,
     GatewaySidecarProgram,
+    LearningGatewayPhaseProfiles,
     ModelRuntimeDeclaration,
     OAuthBootstrapGatewayPolicy,
     ProductionGatewayProfile,
@@ -80,6 +121,11 @@ from agent_memory_lab.model_gateway import (
     build_declared_gateway_bundle,
     build_subscription_attempt_gateway_policy,
     production_gateway_profile_content_sha256,
+    runtime as gateway_runtime,
+)
+from agent_memory_lab.model_gateway.attempt_grant import (
+    AgentPhaseCloseDiagnosedFailure,
+    AgentPhaseCloseFailureReason,
 )
 from agent_memory_lab.model_gateway.runtime import GatewayDeploymentCleanupUnproven
 from agent_memory_lab.models.agent import AgentProcessRequest
@@ -98,10 +144,12 @@ from agent_memory_lab.models.execution import (
     HarnessSourceFileSeal,
     OpenAgentPhaseRequest,
     OpenCodingTaskEnvironmentRequest,
+    OpenFinalizationPhaseRequest,
 )
 from agent_memory_lab.models.experiment import (
     ExecutionEnvironmentRuntimeDeclaration,
     ExecutionNetworkMode,
+    ModelRequestParameter,
     RuntimeContractPin,
     ScheduledBenchmarkRun,
 )
@@ -114,6 +162,11 @@ from agent_memory_lab.models.hook_dispatch import (
     HookEffectPolicy,
     HookEventIdentitySource,
 )
+from agent_memory_lab.models.learning_production import (
+    ExternallySupervisedOpenAgentPhaseRequest,
+    LearningOpenCodingTaskEnvironmentRequest,
+)
+from agent_memory_lab.models.learning_runtime import LearningWorkPhase
 from agent_memory_lab.models.lifecycle import LifecycleTerminationReason
 from agent_memory_lab.models.policies import (
     AttemptPolicy,
@@ -256,6 +309,7 @@ def _gateway_profile(
     *,
     provider: AgentProvider = AgentProvider.CODEX,
     credential_materialization_contract=None,
+    learning_phase: LearningWorkPhase | None = None,
 ) -> ProductionGatewayProfile:
     source = "setInterval(() => {}, 1000);"
     identity = CodingTaskGatewayIdentity(
@@ -292,7 +346,29 @@ def _gateway_profile(
             resolved_model_id=(
                 "gpt-5.4" if provider is AgentProvider.CODEX else "claude-sonnet-4-5-20250929"
             ),
-            model_request_parameters=(),
+            model_request_parameters=(
+                (
+                    ModelRequestParameter(
+                        "reasoning_effort",
+                        "medium" if learning_phase is LearningWorkPhase.DIAGNOSTIC else "low",
+                    ),
+                )
+                if provider is AgentProvider.CODEX and learning_phase is not None
+                else (
+                    (
+                        ModelRequestParameter(
+                            "max_tokens",
+                            32000,
+                        ),
+                        ModelRequestParameter(
+                            "thinking_budget_tokens",
+                            31999,
+                        ),
+                    )
+                    if provider is AgentProvider.CLAUDE_CODE and learning_phase is not None
+                    else ()
+                )
+            ),
         ),
         "attempt_gateway_policy": build_subscription_attempt_gateway_policy(
             policy_id=f"{provider.value}-subscription-attempt-policy-v1",
@@ -341,6 +417,677 @@ def _gateway_profile(
         **values,
         profile_content_sha256=production_gateway_profile_content_sha256(**values),
     )
+
+
+def test_learning_gateway_profile_derivation_changes_only_phase_model_runtime(
+    tmp_path: Path,
+) -> None:
+    claude = build_learning_gateway_phase_profiles(
+        _gateway_profile(
+            tmp_path,
+            provider=AgentProvider.CLAUDE_CODE,
+            learning_phase=LearningWorkPhase.DIAGNOSTIC,
+        )
+    )
+    codex = build_learning_gateway_phase_profiles(
+        _gateway_profile(
+            tmp_path,
+            provider=AgentProvider.CODEX,
+            learning_phase=LearningWorkPhase.DIAGNOSTIC,
+        )
+    )
+
+    assert claude.diagnostic.model_runtime == claude.capture.model_runtime
+    assert {
+        item.name: item.value for item in codex.diagnostic.model_runtime.model_request_parameters
+    }["reasoning_effort"] == "medium"
+    assert {item.name: item.value for item in codex.capture.model_runtime.model_request_parameters}[
+        "reasoning_effort"
+    ] == "low"
+    assert codex.diagnostic.gateway_image == codex.capture.gateway_image
+    assert codex.diagnostic.attempt_gateway_policy == codex.capture.attempt_gateway_policy
+
+
+def test_learning_gateway_progress_bridge_forwards_safe_ordered_activity() -> None:
+    observed = []
+
+    class Sink:
+        def observe_activity(self, kind, *, source_sequence_number, gateway_request_sequence_number):
+            observed.append((kind, source_sequence_number, gateway_request_sequence_number))
+            return True
+
+    class Runtime:
+        def observe_attempt_progress(self, **arguments):
+            assert arguments == {
+                "grant_id": "grant-1",
+                "after_sequence_number": 0,
+                "control_timeout_seconds": 30.0,
+            }
+            return SimpleNamespace(
+                events=(
+                    GatewayProgressEvent(
+                        1,
+                        1,
+                        GatewayProgressKind.MODEL_REQUEST_ADMITTED,
+                    ),
+                    GatewayProgressEvent(
+                        2,
+                        1,
+                        GatewayProgressKind.MODEL_RESPONSE_STARTED,
+                    ),
+                    GatewayProgressEvent(
+                        3,
+                        1,
+                        GatewayProgressKind.MODEL_RESPONSE_ACTIVITY,
+                    ),
+                    GatewayProgressEvent(
+                        4,
+                        1,
+                        GatewayProgressKind.MODEL_RESPONSE_COMPLETED,
+                    ),
+                ),
+                latest_sequence_number=4,
+            )
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._gateway_runtime = Runtime()
+    lease._activation = SimpleNamespace(grant=SimpleNamespace(grant_id="grant-1"))
+    lease._diagnostic_event_sink = Sink()
+    lease._progress_cursor = 0
+    lease._gateway_activity_lock = threading.Lock()
+    lease._model_request_admitted_count = 0
+
+    assert lease._observe_gateway_progress_once() is True
+    assert observed == [
+        (DiagnosticActivityKind.MODEL_REQUEST_ADMITTED, 1, 1),
+        (DiagnosticActivityKind.MODEL_RESPONSE_STARTED, 2, 1),
+        (DiagnosticActivityKind.MODEL_RESPONSE_ACTIVITY, 3, 1),
+        (DiagnosticActivityKind.MODEL_RESPONSE_COMPLETED, 4, 1),
+    ]
+    assert lease._progress_cursor == 4
+
+
+def test_learning_process_output_activity_is_rate_limited_and_ordered() -> None:
+    observed = []
+    clock = iter((10.0, 15.0, 20.0))
+
+    class Sink:
+        def observe_activity(self, kind, *, source_sequence_number):
+            observed.append((kind, source_sequence_number))
+            return True
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._diagnostic_event_sink = Sink()
+    lease._monotonic_clock = lambda: next(clock)
+    lease._agent_activity_lock = threading.Lock()
+    lease._agent_activity_sequence = 0
+    lease._last_process_output_activity_monotonic = None
+
+    assert (
+        lease._publish_agent_process_activity(DiagnosticActivityKind.AGENT_PROCESS_STARTED) is True
+    )
+    lease._observe_agent_process_running()
+    lease._observe_agent_process_output()
+    lease._observe_agent_process_output()
+    lease._observe_agent_process_output()
+    assert (
+        lease._publish_agent_process_activity(DiagnosticActivityKind.AGENT_PROCESS_COMPLETED)
+        is True
+    )
+    assert (
+        lease._publish_agent_process_activity(DiagnosticActivityKind.AGENT_PROCESS_FAILED) is True
+    )
+
+    assert observed == [
+        (DiagnosticActivityKind.AGENT_PROCESS_STARTED, 1),
+        (DiagnosticActivityKind.AGENT_PROCESS_RUNNING_OBSERVED, 2),
+        (DiagnosticActivityKind.AGENT_PROCESS_OUTPUT_OBSERVED, 3),
+        (DiagnosticActivityKind.AGENT_PROCESS_OUTPUT_OBSERVED, 4),
+        (DiagnosticActivityKind.AGENT_PROCESS_COMPLETED, 5),
+        (DiagnosticActivityKind.AGENT_PROCESS_FAILED, 6),
+    ]
+
+
+def test_learning_process_stream_activity_is_typed_and_rate_limited() -> None:
+    observed = []
+    clock = iter((10.0, 15.0, 20.0, 25.0))
+
+    class Sink:
+        def observe_activity(self, kind, *, source_sequence_number):
+            observed.append((kind, source_sequence_number))
+            return False
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._diagnostic_event_sink = Sink()
+    lease._monotonic_clock = lambda: next(clock)
+    lease._agent_activity_lock = threading.Lock()
+    lease._agent_activity_sequence = 0
+    lease._last_process_stream_activity_monotonic = {}
+
+    lease._observe_agent_process_stream(BoundedSubprocessOutputStream.STDOUT)
+    lease._observe_agent_process_stream(BoundedSubprocessOutputStream.STDOUT)
+    lease._observe_agent_process_stream(BoundedSubprocessOutputStream.STDERR)
+    lease._observe_agent_process_stream(BoundedSubprocessOutputStream.STDOUT)
+
+    assert observed == [
+        (DiagnosticActivityKind.AGENT_PROCESS_STDOUT_OBSERVED, 1),
+        (DiagnosticActivityKind.AGENT_PROCESS_STDERR_OBSERVED, 2),
+        (DiagnosticActivityKind.AGENT_PROCESS_STDOUT_OBSERVED, 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("process_error", "progress_error", "expected"),
+    (
+        (None, None, "agent_process_completed"),
+        (RuntimeError("process"), None, "agent_process_execution_failed"),
+        (None, RuntimeError("observer"), "agent_process_observation_failed"),
+        (
+            RuntimeError("process"),
+            RuntimeError("observer"),
+            "agent_process_execution_and_observation_failed",
+        ),
+    ),
+)
+def test_learning_process_terminal_activity_has_payload_free_failure_category(
+    process_error,
+    progress_error,
+    expected: str,
+) -> None:
+    kind = production_docker._agent_process_terminal_activity_kind(
+        process_error=process_error,
+        progress_error=progress_error,
+    )
+
+    assert kind.value == expected
+
+
+def test_gateway_observation_failure_stages_are_payload_free_untrusted_events() -> None:
+    expected = (
+        "agent_process_gateway_observer_loop_failed",
+        "agent_process_gateway_observer_stop_unproven",
+        "agent_process_gateway_final_drain_failed",
+        "agent_process_session_projector_finish_failed",
+    )
+
+    for value in expected:
+        kind = DiagnosticActivityKind(value)
+        assert activity_source_for_kind(kind) is DiagnosticActivitySource.AGENT_PROCESS
+        assert trusted_progress_kind_for_activity(kind) is None
+
+
+def test_gateway_control_failure_subtypes_are_payload_free_untrusted_events() -> None:
+    expected = (
+        "agent_process_gateway_control_transport_timeout",
+        "agent_process_gateway_control_transport_invocation_failed",
+        "agent_process_gateway_control_transport_nonzero_exit",
+        "agent_process_gateway_control_transport_unclassified",
+        "agent_process_gateway_control_output_invalid",
+        "agent_process_gateway_response_schema_invalid",
+        "agent_process_gateway_progress_evidence_unsafe",
+        "agent_process_gateway_progress_evidence_invalid",
+        "agent_process_gateway_control_protocol_unclassified",
+    )
+
+    for value in expected:
+        kind = DiagnosticActivityKind(value)
+        assert activity_source_for_kind(kind) is DiagnosticActivitySource.AGENT_PROCESS
+        assert trusted_progress_kind_for_activity(kind) is None
+
+
+def test_gateway_model_failure_categories_are_payload_free_untrusted_events() -> None:
+    expected = (
+        "model_response_failed_authentication",
+        "model_response_failed_rate_limited",
+        "model_response_failed_client",
+        "model_response_failed_server",
+        "model_response_failed_upstream_transport",
+        "model_response_failed_stream_incomplete",
+        "model_response_failed_stream_incomplete_agent_closed",
+        "model_response_failed_stream_incomplete_provider_error",
+        "model_response_failed_stream_incomplete_provider_closed",
+        "model_response_failed_stream_incomplete_unclassified",
+        "model_response_failed_provider_stream",
+        "model_response_failed_contract_incomplete",
+        "model_response_transport_error_connection_reset",
+        "model_response_transport_error_connection_timeout",
+        "model_response_transport_error_connection_refused",
+        "model_response_transport_error_network_unreachable",
+        "model_response_transport_error_dns_failed",
+        "model_response_transport_error_tls_failed",
+        "model_response_transport_error_stream_premature_close",
+        "model_response_transport_error_request_aborted",
+        "model_response_transport_error_unclassified",
+        "model_response_contract_incomplete_empty",
+        "model_response_contract_incomplete_unrecognized",
+        "model_response_failed_other",
+    )
+
+    for value in expected:
+        kind = DiagnosticActivityKind(value)
+        assert activity_source_for_kind(kind) is DiagnosticActivitySource.MODEL_GATEWAY
+        assert trusted_progress_kind_for_activity(kind) is None
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    (
+        (
+            gateway_runtime.GatewayControlTransportError("private transport detail"),
+            "agent_process_gateway_control_transport_failed",
+        ),
+        (
+            gateway_runtime.GatewayControlProtocolError("private protocol detail"),
+            "agent_process_gateway_control_protocol_failed",
+        ),
+        (
+            gateway_runtime.GatewayAttemptActivationPoisoned(),
+            "agent_process_gateway_activation_poisoned",
+        ),
+        (
+            RuntimeError("private unexpected detail"),
+            "agent_process_gateway_observation_unclassified_failed",
+        ),
+    ),
+)
+def test_gateway_progress_failure_reason_is_payload_free_untrusted_activity(
+    error: BaseException,
+    expected: str,
+) -> None:
+    kind = production_docker._gateway_progress_failure_activity_kind(error)
+
+    assert kind.value == expected
+    assert activity_source_for_kind(kind) is DiagnosticActivitySource.AGENT_PROCESS
+    assert trusted_progress_kind_for_activity(kind) is None
+
+
+def test_gateway_progress_failure_records_only_first_payload_free_stage() -> None:
+    observed = []
+    first = RuntimeError("private first failure")
+    later = RuntimeError("private later failure")
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._progress_failure_lock = threading.Lock()
+    lease._progress_error = None
+    lease._publish_agent_process_activity = lambda kind: observed.append(kind) or True
+
+    assert lease._record_progress_failure(
+        first,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_LOOP_FAILED,
+    )
+    assert not lease._record_progress_failure(
+        later,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_FINAL_DRAIN_FAILED,
+    )
+    assert lease._progress_error is first
+    assert observed == [
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_LOOP_FAILED,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVATION_UNCLASSIFIED_FAILED,
+    ]
+
+
+def test_gateway_protocol_failure_records_safe_detail_before_aggregate_reason() -> None:
+    observed = []
+    error = gateway_runtime.GatewayControlProtocolError(
+        "private protocol detail",
+        failure_kind=(
+            gateway_runtime.GatewayControlProtocolFailureKind.PROGRESS_EVIDENCE_UNSAFE
+        ),
+    )
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._progress_failure_lock = threading.Lock()
+    lease._progress_error = None
+    lease._publish_agent_process_activity = lambda kind: observed.append(kind) or True
+
+    assert lease._record_progress_failure(
+        error,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_LOOP_FAILED,
+    )
+    assert observed == [
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_OBSERVER_LOOP_FAILED,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_PROGRESS_EVIDENCE_UNSAFE,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_PROTOCOL_FAILED,
+    ]
+
+
+def test_gateway_activity_sink_failure_is_classified_without_its_payload() -> None:
+    class Sink:
+        def observe_activity(self, *_args, **_kwargs):
+            raise RuntimeError("private sink failure")
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._diagnostic_event_sink = Sink()
+    lease._gateway_activity_lock = threading.Lock()
+    lease._model_request_admitted_count = 0
+
+    with pytest.raises(production_docker._GatewayProgressActivityProjectionFailed) as raised:
+        lease._publish_gateway_activity(
+            DiagnosticActivityKind.MODEL_RESPONSE_COMPLETED,
+            source_sequence_number=1,
+            gateway_request_sequence_number=1,
+        )
+
+    kind = production_docker._gateway_progress_failure_activity_kind(raised.value)
+    assert kind is (DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_ACTIVITY_PROJECTION_FAILED)
+    assert "private" not in str(raised.value)
+
+
+def test_gateway_progress_read_retries_only_bounded_transport_failures() -> None:
+    transport_error_type = getattr(gateway_runtime, "GatewayControlTransportError", None)
+    assert transport_error_type is not None
+    calls = 0
+    observed = []
+    control_timeouts = []
+
+    class Runtime:
+        def observe_attempt_progress(self, **arguments):
+            nonlocal calls
+            calls += 1
+            control_timeouts.append(arguments["control_timeout_seconds"])
+            if calls < 3:
+                raise transport_error_type(
+                    "private transport detail",
+                    failure_kind=gateway_runtime.GatewayControlTransportFailureKind.TIMEOUT,
+                )
+            return SimpleNamespace(events=(), latest_sequence_number=0)
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._gateway_runtime = Runtime()
+    lease._activation = SimpleNamespace(
+        grant=SimpleNamespace(grant_id="grant-1"),
+        agent_deadline_monotonic=20.0,
+    )
+    lease._progress_cursor = 0
+    lease._monotonic_clock = lambda: 10.0
+    lease._publish_agent_process_activity = lambda kind: observed.append(kind) or True
+
+    assert lease._observe_gateway_progress_once_with_transport_retry() is True
+    assert calls == 3
+    assert control_timeouts == [30.0, 30.0, 30.0]
+    assert observed == [
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_TIMEOUT,
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_TIMEOUT,
+    ]
+
+
+def test_gateway_progress_retry_stops_after_current_call_when_observer_stops() -> None:
+    stop_signal = threading.Event()
+    calls = 0
+    observed = []
+
+    class Runtime:
+        def observe_attempt_progress(self, **arguments):
+            nonlocal calls
+            calls += 1
+            stop_signal.set()
+            raise gateway_runtime.GatewayControlTransportError(
+                "private transport detail",
+                failure_kind=gateway_runtime.GatewayControlTransportFailureKind.TIMEOUT,
+            )
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._gateway_runtime = Runtime()
+    lease._activation = SimpleNamespace(
+        grant=SimpleNamespace(grant_id="grant-1"),
+        agent_deadline_monotonic=20.0,
+    )
+    lease._progress_cursor = 0
+    lease._monotonic_clock = lambda: 10.0
+    lease._publish_agent_process_activity = lambda kind: observed.append(kind) or True
+
+    assert (
+        lease._observe_gateway_progress_once_with_transport_retry(
+            stop_signal=stop_signal,
+        )
+        is False
+    )
+    assert calls == 1
+    assert observed == [
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_TIMEOUT,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error_factory", "clock", "expected_calls"),
+    (
+        (
+            lambda: gateway_runtime.GatewayControlProtocolError("private evidence detail"),
+            lambda: 10.0,
+            1,
+        ),
+        (
+            lambda: gateway_runtime.GatewayControlTransportError("private transport detail"),
+            lambda: 10.0,
+            3,
+        ),
+        (
+            lambda: gateway_runtime.GatewayControlTransportError("private deadline detail"),
+            lambda: 20.0,
+            1,
+        ),
+    ),
+)
+def test_gateway_progress_read_fails_closed_outside_bounded_transport_retry(
+    error_factory,
+    clock,
+    expected_calls: int,
+) -> None:
+    calls = 0
+
+    class Runtime:
+        def observe_attempt_progress(self, **arguments):
+            nonlocal calls
+            calls += 1
+            raise error_factory()
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._gateway_runtime = Runtime()
+    lease._activation = SimpleNamespace(
+        grant=SimpleNamespace(grant_id="grant-1"),
+        agent_deadline_monotonic=20.0,
+    )
+    lease._progress_cursor = 0
+    lease._monotonic_clock = clock
+
+    with pytest.raises(gateway_runtime.GatewayControlProtocolError):
+        lease._observe_gateway_progress_once_with_transport_retry()
+    assert calls == expected_calls
+
+
+def test_learning_process_terminal_activity_distinguishes_bounded_resource_stops() -> None:
+    empty_sha256 = hashlib.sha256(b"").hexdigest()
+    output_evidence = AgentProcessOutputEvidence(
+        output_limit_bytes=1,
+        stdout=AgentProcessStreamCaptureEvidence(1, 0, empty_sha256, True),
+        stderr=AgentProcessStreamCaptureEvidence(0, 0, empty_sha256, False),
+        output_limit_exceeded=True,
+        termination_requested=True,
+        process_reaped=True,
+        streams_drained=True,
+        process_group_quiescent=True,
+    )
+    output_limit = AgentProcessOutputLimitExceeded(
+        "private output detail",
+        partial_stdout="private stdout",
+        partial_stderr="private stderr",
+        output_evidence=output_evidence,
+    )
+    deadline = AgentProcessDeadlineExceeded(
+        "private deadline detail",
+        partial_stdout="private stdout",
+    )
+
+    assert (
+        production_docker._agent_process_terminal_activity_kind(
+            process_error=output_limit,
+            progress_error=None,
+        ).value
+        == "agent_process_output_limit_exceeded"
+    )
+    assert (
+        production_docker._agent_process_terminal_activity_kind(
+            process_error=deadline,
+            progress_error=None,
+        ).value
+        == "agent_process_deadline_exceeded"
+    )
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "expected"),
+    (
+        (0, "agent_process_exit_zero_observed"),
+        (1, "agent_process_exit_nonzero_observed"),
+        (137, "agent_process_exit_nonzero_observed"),
+    ),
+)
+def test_learning_process_exit_class_is_payload_free(
+    exit_code: int,
+    expected: str,
+) -> None:
+    kind = production_docker._agent_process_exit_activity_kind(exit_code=exit_code)
+
+    assert kind.value == expected
+
+
+def test_gateway_progress_observer_shutdown_uses_bounded_independent_close_grace() -> None:
+    """A slow bounded control read may finish within the separate close plane."""
+
+    class Observer:
+        def __init__(self) -> None:
+            self.join_timeout = None
+
+        def join(self, timeout=None) -> None:
+            self.join_timeout = timeout
+
+        def is_alive(self) -> bool:
+            return self.join_timeout is None or self.join_timeout < 7.0
+
+    observer = Observer()
+
+    stopped = production_docker._stop_gateway_progress_observer(
+        observer,
+        stop_signal=threading.Event(),
+        agent_deadline_monotonic=17.0,
+        monotonic_clock=lambda: 10.0,
+    )
+
+    assert stopped is True
+    assert observer.join_timeout == pytest.approx(30.2)
+    assert observer.join_timeout < 120.0
+
+
+def test_gateway_progress_observer_can_stop_just_after_agent_deadline() -> None:
+    """An expired work clock must not collapse the independent close grace to zero."""
+
+    stop_signal = threading.Event()
+
+    def stop_after_observing_signal() -> None:
+        assert stop_signal.wait(1.0)
+        threading.Event().wait(0.05)
+
+    observer = threading.Thread(target=stop_after_observing_signal, daemon=True)
+    observer.start()
+    try:
+        stopped = production_docker._stop_gateway_progress_observer(
+            observer,
+            stop_signal=stop_signal,
+            agent_deadline_monotonic=10.0,
+            monotonic_clock=lambda: 10.0,
+        )
+
+        assert stopped is True
+    finally:
+        stop_signal.set()
+        observer.join(1.0)
+
+
+def test_learning_gateway_bridge_proves_exact_model_request_limit_exhaustion() -> None:
+    observed = []
+
+    class Sink:
+        def observe_activity(self, kind, *, source_sequence_number, gateway_request_sequence_number):
+            observed.append((kind, source_sequence_number, gateway_request_sequence_number))
+            return True
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._diagnostic_event_sink = Sink()
+    lease._profile = SimpleNamespace(
+        attempt_gateway_policy=SimpleNamespace(
+            model=SimpleNamespace(max_provider_requests_per_attempt=2)
+        )
+    )
+    lease._gateway_activity_lock = threading.Lock()
+    lease._model_request_admitted_count = 0
+
+    assert lease.model_request_limit_exhausted is False
+    lease._publish_gateway_activity(
+        DiagnosticActivityKind.MODEL_REQUEST_ADMITTED,
+        source_sequence_number=1,
+        gateway_request_sequence_number=1,
+    )
+    assert lease.model_request_limit_exhausted is False
+    lease._publish_gateway_activity(
+        DiagnosticActivityKind.MODEL_REQUEST_ADMITTED,
+        source_sequence_number=2,
+        gateway_request_sequence_number=2,
+    )
+
+    assert lease.model_request_limit_exhausted is True
+    assert observed == [
+        (DiagnosticActivityKind.MODEL_REQUEST_ADMITTED, 1, 1),
+        (DiagnosticActivityKind.MODEL_REQUEST_ADMITTED, 2, 2),
+    ]
+
+
+def test_learning_production_agent_jsonl_has_bounded_coding_workload_headroom() -> None:
+    assert (
+        production_docker.LEARNING_PRODUCTION_AGENT_PROCESS_OUTPUT_LIMIT_BYTES == 64 * 1024 * 1024
+    )
+
+
+def test_learning_session_jsonl_is_projected_to_payload_free_untrusted_activity() -> None:
+    canary = "PRIVATE_SESSION_CONTENT_MUST_NOT_CROSS"
+    observed = []
+
+    class Sink:
+        def observe_activity(self, kind, *, source_sequence_number):
+            observed.append((kind, source_sequence_number))
+            return True
+
+    lease = object.__new__(production_docker._ProductionGatewayAgentPhaseLease)
+    lease._diagnostic_event_sink = Sink()
+    projector = AgentSessionJsonlProjector(
+        protocol=AgentSessionProtocol.CODEX_JSONL,
+        observer=lease._publish_agent_session_projection,
+    )
+
+    projector.observe_stdout_chunk(
+        (
+            json.dumps({"type": "thread.started", "thread_id": canary})
+            + "\n"
+            + json.dumps(
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "type": "command_execution",
+                        "id": canary,
+                        "output": canary,
+                    },
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "turn.completed", "private": canary})
+            + "\n"
+        ).encode()
+    )
+    projector.finish()
+
+    assert observed == [
+        (DiagnosticActivityKind.AGENT_SESSION_INITIALIZED, 1),
+        (DiagnosticActivityKind.AGENT_SESSION_TOOL_ITEM_COMPLETED, 2),
+        (DiagnosticActivityKind.AGENT_SESSION_TURN_COMPLETED, 3),
+    ]
+    assert canary not in repr(observed)
 
 
 def test_gateway_profile_hash_binds_the_exact_attempt_gateway_policy(
@@ -900,6 +1647,7 @@ def test_descriptor_drift_is_rejected_before_any_docker_resource_is_created(
         )
 
     assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert raised.value.safe_reason_code == "tool_or_hook_admission_failed"
     assert docker_calls == []
 
 
@@ -946,6 +1694,7 @@ def test_declared_gateway_missing_materializer_evidence_fails_before_docker(
         )
 
     assert raised.value.resource_disposition is EnvironmentResourceDisposition.NOT_CREATED
+    assert raised.value.safe_reason_code == "credential_source_not_ready"
     assert calls == []
 
 
@@ -1007,6 +1756,7 @@ def test_declared_gateway_partial_open_cleanup_unproven_is_not_marked_destroyed(
         )
 
     assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+    assert raised.value.safe_reason_code == "gateway_deployment_cleanup_unproven"
     assert raised.value.close_result is not None
     assert raised.value.close_result.close_evidence.environment_closed is False
     assert raised.value.close_result.close_evidence.credential_state_destroyed is True
@@ -1077,6 +1827,7 @@ def test_declared_gateway_partial_open_proven_cleanup_retains_the_bounded_interv
         )
 
     assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTROYED
+    assert raised.value.safe_reason_code == "gateway_deployment_failed"
     assert raised.value.close_result is not None
     assert raised.value.close_result.close_evidence.environment_closed is True
     assert raised.value.close_result.close_evidence.credential_state_destroyed is True
@@ -1090,13 +1841,92 @@ def test_declared_gateway_partial_open_proven_cleanup_retains_the_bounded_interv
     )
 
 
-@pytest.mark.parametrize("provider", (AgentProvider.CODEX, AgentProvider.CLAUDE_CODE))
+@pytest.mark.parametrize(
+    ("failing_stage", "expected_reason"),
+    (
+        (
+            "active_container",
+            AgentPhaseCloseFailureReason.ACTIVE_AGENT_CONTAINER_UNAVAILABLE,
+        ),
+        (
+            "process_count",
+            AgentPhaseCloseFailureReason.AGENT_PROCESS_COUNT_OBSERVATION_FAILED,
+        ),
+        (
+            "process_stop",
+            AgentPhaseCloseFailureReason.AGENT_PROCESS_STOP_FAILED,
+        ),
+        (
+            "credential_rotation",
+            AgentPhaseCloseFailureReason.CREDENTIAL_ROTATION_REGISTRATION_FAILED,
+        ),
+        (
+            "tool_mediator",
+            AgentPhaseCloseFailureReason.TOOL_MEDIATOR_QUIESCENCE_FAILED,
+        ),
+        (
+            "hook_dispatch",
+            AgentPhaseCloseFailureReason.HOOK_DISPATCH_QUIESCENCE_FAILED,
+        ),
+    ),
+)
+def test_agent_stop_boundary_projects_exact_payload_free_suboperation_reason(
+    failing_stage: str,
+    expected_reason: AgentPhaseCloseFailureReason,
+) -> None:
+    calls: list[str] = []
+
+    def stage(name: str, result):
+        calls.append(name)
+        if name == failing_stage:
+            raise RuntimeError("private diagnostic detail")
+        return result
+
+    with pytest.raises(AgentPhaseCloseDiagnosedFailure) as captured:
+        production_docker._stop_agent_phase_processes(
+            attempt_id="attempt-1",
+            remaining_seconds=30.0,
+            monotonic_clock=lambda: 10.0,
+            resolve_active_container=lambda: stage("active_container", "container-1"),
+            observe_process_count=lambda remaining: stage("process_count", 1),
+            stop_processes=lambda deadline, container_id: stage("process_stop", None),
+            register_credential_rotation=lambda attempt_id, deadline: stage(
+                "credential_rotation",
+                object(),
+            ),
+            quiesce_tool_mediator=lambda deadline: stage("tool_mediator", None),
+            quiesce_hook_dispatch=lambda deadline: stage("hook_dispatch", None),
+        )
+
+    assert captured.value.reason is expected_reason
+    assert "private diagnostic detail" not in str(captured.value)
+
+
+@pytest.mark.parametrize(
+    ("provider", "probe_effort_value"),
+    ((AgentProvider.CODEX, None), (AgentProvider.CLAUDE_CODE, None),
+     (AgentProvider.CODEX, "low"), (AgentProvider.CODEX, "medium"),
+     (AgentProvider.CODEX, "high"), (AgentProvider.CODEX, "max"),
+     (AgentProvider.CODEX, "sol61-medium"), (AgentProvider.CODEX, "sol61-high"),
+     (AgentProvider.CODEX, "sol61-xhigh"),
+     # Fake shared phase/argv boundary only: this does not qualify a native image/client or capture.
+     (AgentProvider.CODEX, "sol61-xhigh-cli01591"),
+     (AgentProvider.CODEX, "sol61-max-cli01591"),
+     (AgentProvider.CODEX, "astra-max-cli01591"),
+     (AgentProvider.CODEX, "terra-medium-cli01591"),
+     (AgentProvider.CODEX, "pinned-medium-context01441"),
+     (AgentProvider.CODEX, "pinned-high-context01441"),
+     (AgentProvider.CODEX, "pinned-xhigh-context01441"),
+     (AgentProvider.CLAUDE_CODE, "low"), (AgentProvider.CLAUDE_CODE, "medium")),
+)
 @pytest.mark.parametrize("pause_requested", (False, True))
-def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
+def test_declared_gateway_learning_session_switches_to_readonly_capture_container(
     tmp_path: Path,
     provider: AgentProvider,
+    probe_effort_value: str | None,
     pause_requested: bool,
 ) -> None:
+    from agent_memory_lab.models.learning_protocol import LearningPhaseEffort
     from tests.unit.test_production_gateway_runtime import FakeGatewayControlRunner
 
     class Runner(FakeGatewayControlRunner):
@@ -1104,6 +1934,7 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
             super().__init__()
             self.labels: dict[str, dict[str, str]] = {}
             self.codex_seccomp_path_during_create: Path | None = None
+            self.agent_container_ids: list[str] = []
 
         @staticmethod
         def _labels(arguments: tuple[str, ...]) -> dict[str, str]:
@@ -1119,7 +1950,7 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
             request: dict[str, object],
         ) -> dict[str, object]:
             common = {
-                "schema_version": "agent-memory-lab.declared-gateway-control/v1",
+                "schema_version": "agent-memory-lab.declared-gateway-control/v2",
                 "command": command,
             }
             binding = request.get("binding")
@@ -1169,7 +2000,7 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
                     "oauth_bootstrap_policy_sha256": (
                         self.attempt_policy_sha256
                         if self.attempt_policy_sha256 is not None
-                        else profile.oauth_bootstrap_gateway_policy.canonical_sha256
+                        else diagnostic_profile.oauth_bootstrap_gateway_policy.canonical_sha256
                     ),
                     "state_transitions": [
                         "bootstrap",
@@ -1215,10 +2046,27 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
             return response
 
         def __call__(self, arguments, timeout):
+            if arguments[1:3] == ("volume", "create"):
+                self.calls.append((arguments, timeout))
+                return subprocess.CompletedProcess(arguments, 0, arguments[-1] + "\n", "")
+            if arguments[1:3] == ("volume", "rm"):
+                self.calls.append((arguments, timeout))
+                self.removed_resources.add(arguments[-1])
+                return subprocess.CompletedProcess(arguments, 0, arguments[-1] + "\n", "")
+            if arguments[1:3] == ("volume", "inspect"):
+                self.calls.append((arguments, timeout))
+                missing = arguments[-1] in self.removed_resources
+                return subprocess.CompletedProcess(
+                    arguments,
+                    1 if missing else 0,
+                    "[]\n" if missing else "",
+                    "Error: no such volume" if missing else "",
+                )
             if (
                 provider is AgentProvider.CODEX
                 and arguments[1] == "create"
                 and "agent-memory-lab.resource-role=agent" in arguments
+                and len(self.agent_container_ids) < 2
             ):
                 security_options = tuple(
                     arguments[index + 1]
@@ -1232,6 +2080,16 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
                 )
                 assert staged.is_file()
                 self.codex_seccomp_path_during_create = staged
+            if arguments[1] == "create" and "agent-memory-lab.resource-role=agent" in arguments:
+                self.calls.append((arguments, timeout))
+                container_id = ("b" if not self.agent_container_ids else "c") * 64
+                self.agent_container_ids.append(container_id)
+                return subprocess.CompletedProcess(
+                    arguments,
+                    0,
+                    container_id + "\n",
+                    "",
+                )
             if arguments[1] == "exec" and not arguments[-1].startswith("{"):
                 self.calls.append((arguments, timeout))
                 output = "0\n" if "Path('/proc')" in arguments[-1] else ""
@@ -1264,7 +2122,40 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
                 )
             return super().__call__(arguments, timeout)
 
-    profile = _gateway_profile(tmp_path, provider=provider)
+    diagnostic_profile = _gateway_profile(
+        tmp_path,
+        provider=provider,
+        learning_phase=LearningWorkPhase.DIAGNOSTIC,
+    )
+    capture_profile = _gateway_profile(
+        tmp_path,
+        provider=provider,
+        learning_phase=LearningWorkPhase.CAPTURE,
+    )
+    if provider is AgentProvider.CODEX and probe_effort_value in ("high", "max", "sol61-medium", "sol61-high", "sol61-xhigh", "sol61-xhigh-cli01591", "sol61-max-cli01591", "astra-max-cli01591", "pinned-medium-context01441", "pinned-high-context01441", "pinned-xhigh-context01441", "terra-medium-cli01591"):
+        from tests.unit.test_rsi_memory_profiles import _base
+        from tools.rsi_memory_study.profiles import build_rsi_profile
+        from agent_memory_lab.experiment_orchestrator.learning_production_runtime import (
+            build_learning_gateway_phase_profiles,
+        )
+        extended_id = ("codex-terra-medium-cli01591" if probe_effort_value == "terra-medium-cli01591"
+                       else "codex-pinned-xhigh-context01441" if probe_effort_value == "pinned-xhigh-context01441"
+                       else "codex-pinned-high-context01441" if probe_effort_value == "pinned-high-context01441"
+                       else "codex-pinned-medium-context01441" if probe_effort_value == "pinned-medium-context01441"
+                       else "codex-astra-max-cli01591" if probe_effort_value == "astra-max-cli01591"
+                       else "codex-sol61-max-cli01591" if probe_effort_value == "sol61-max-cli01591"
+                       else "codex-sol61-xhigh-cli01591" if probe_effort_value == "sol61-xhigh-cli01591"
+                       else "codex-sol61-xhigh" if probe_effort_value == "sol61-xhigh"
+                       else "codex-sol61-high" if probe_effort_value in ("sol61-high", "pinned-high-context01441", "pinned-xhigh-context01441")
+                       else "codex-sol61-medium" if probe_effort_value in ("sol61-medium", "pinned-medium-context01441")
+                       else "codex-astra-max" if probe_effort_value == "max" else "codex-astra-xhigh")
+        extended = build_rsi_profile(_base(tmp_path, "codex-pinned-low"), extended_id)
+        phases = build_learning_gateway_phase_profiles(extended.gateway_profile)
+        diagnostic_profile, capture_profile = phases.diagnostic, phases.capture
+    learning_profiles = LearningGatewayPhaseProfiles(
+        diagnostic=diagnostic_profile,
+        capture=capture_profile,
+    )
     runner = Runner()
     agent_process_calls: list[tuple[str, ...]] = []
 
@@ -1324,9 +2215,9 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
         command_runner=runner,
         agent_process_runner=run_agent_process,
         monotonic_clock=lambda: 0.0,
-        gateway_profile=profile,
+        learning_gateway_profiles=learning_profiles,
         credential_materializer=_ReadyMaterializer(),
-        credential_bootstrap_executor=_SafeBootstrapExecutor(profile),
+        credential_bootstrap_executor=_SafeBootstrapExecutor(diagnostic_profile),
         credential_rotation_registrar=rotation_registrar,
         register_secret_values=lambda _: None,
         register_owned_secret_values=secret_filter.register_owned_secret_values,
@@ -1334,7 +2225,7 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
     )
 
     task = execution.open_coding_task_environment(
-        OpenCodingTaskEnvironmentRequest(
+        LearningOpenCodingTaskEnvironmentRequest(
             candidate_source=candidate,
             task_position=1,
             policy_resolution_id="policy-1",
@@ -1343,138 +2234,511 @@ def test_declared_gateway_agent_uses_only_internal_network_and_rootless_tmpfs(
         )
     )
 
-    agent_create = next(
+    plan = task._credential_materialization.plan
+    project_rotation_registrar = _SafeRotationRegistrar()
+
+    class LearningProjectCredentialController:
+        def __init__(self) -> None:
+            self.persisted_generation = 1
+            self.active_target_ids: list[str] = []
+            self.released = False
+
+        def register_and_persist_attempt_rotation(
+            self,
+            *,
+            attempt_id,
+            observation_point,
+            timeout_seconds,
+            active_target,
+        ):
+            self.active_target_ids.append(active_target.agent_container_id)
+            record = project_rotation_registrar.register_current_generation(
+                plan=plan,
+                secret_registrar=CredentialSecretRegistrar(
+                    secret_filter.credential_secret_registry_capability(),
+                    registration_context_sha256=(credential_registration_context_sha256(plan)),
+                ),
+                generation_id=f"{attempt_id}:oauth-rotation",
+                observation_point=observation_point,
+                timeout_seconds=timeout_seconds,
+            )
+            self.persisted_generation += 1
+            location = (
+                CODEX_PROJECT_OAUTH_KEYCHAIN_LOCATION
+                if provider is AgentProvider.CODEX
+                else CLAUDE_PROJECT_OAUTH_KEYCHAIN_LOCATION
+            )
+            return ProjectOAuthAttemptCredentialRotation(
+                registration_record=record,
+                writeback_commit=ProjectOAuthRotationCommitReceipt(
+                    provider=provider,
+                    location=location,
+                    state=ProjectOAuthKeychainState.IN_USE,
+                    generation=self.persisted_generation,
+                    rotation_writeback_completed=True,
+                ),
+            )
+
+        def release_after_materialization_destroyed(self, *, destruction_proven):
+            assert destruction_proven is True
+            self.released = True
+
+        def abandon(self) -> None:
+            pytest.fail("the healthy learning credential source must not be abandoned")
+
+    learning_project_controller = LearningProjectCredentialController()
+    task._project_oauth_credential_controller = learning_project_controller
+
+    initial_create = next(
         call
         for call, _ in runner.calls
         if call[1] == "create" and "agent-memory-lab.resource-role=agent" in call
     )
-    assert agent_create[agent_create.index("--network") + 1] == "1" * 64
-    assert "/credential-store:rw,nosuid,nodev,noexec,uid=0,gid=0,mode=0711,size=16m" in agent_create
-    assert agent_create[agent_create.index("--cap-drop") + 1] == "ALL"
+    assert initial_create[initial_create.index("--network") + 1] == "1" * 64
+    initial_mounts = tuple(
+        initial_create[index + 1]
+        for index, value in enumerate(initial_create[:-1])
+        if value == "--mount"
+    )
+    assert (
+        next(value for value in initial_mounts if "dst=/workspace" in value).endswith(",readonly")
+        is False
+    )
+    home_mount = next(value for value in initial_mounts if "destination=/home/agent" in value)
+    credential_mount = next(
+        value for value in initial_mounts if "destination=/credential-store" in value
+    )
+    assert home_mount.startswith("type=volume,source=agent-memory-lab-learning-home-state-")
+    assert credential_mount.startswith(
+        "type=volume,source=agent-memory-lab-learning-credential-state-"
+    )
+    assert initial_create[initial_create.index("--cap-drop") + 1] == "ALL"
     assert tuple(
-        agent_create[index + 1]
-        for index, value in enumerate(agent_create[:-1])
+        initial_create[index + 1]
+        for index, value in enumerate(initial_create[:-1])
         if value == "--cap-add"
     ) == ("CHOWN", "DAC_READ_SEARCH", "KILL", "SETGID", "SETUID")
-    assert "--privileged" not in agent_create
-    assert agent_create[agent_create.index("--user") + 1] == "10001:10001"
-    security_opts = tuple(
-        agent_create[index + 1]
-        for index, value in enumerate(agent_create[:-1])
-        if value == "--security-opt"
-    )
-    if provider is AgentProvider.CLAUDE_CODE:
-        assert security_opts == ("no-new-privileges",)
-        assert "CLAUDE_CONFIG_DIR=/credential-store/.claude" in agent_create
-        assert "CLAUDE_SECURESTORAGE_CONFIG_DIR=/credential-store/.claude" in agent_create
-        assert "CODEX_HOME=/credential-store/.codex" not in agent_create
-    else:
-        assert runner.codex_seccomp_path_during_create is not None
-        assert security_opts == (
-            f"seccomp={runner.codex_seccomp_path_during_create}",
-            "no-new-privileges",
+    assert "--privileged" not in initial_create
+    assert initial_create[initial_create.index("--user") + 1] == "10001:10001"
+
+    def assert_provider_security(create: tuple[str, ...]) -> None:
+        security_opts = tuple(
+            create[index + 1]
+            for index, value in enumerate(create[:-1])
+            if value == "--security-opt"
         )
-        assert not runner.codex_seccomp_path_during_create.exists()
-        assert "seccomp=unconfined" not in security_opts
-        assert "ANTHROPIC_BASE_URL=http://model:8080" not in agent_create
-        assert "CODEX_HOME=/credential-store/.codex" in agent_create
+        if provider is AgentProvider.CLAUDE_CODE:
+            assert security_opts == ("no-new-privileges",)
+            assert "CLAUDE_CONFIG_DIR=/credential-store/.claude" in create
+            assert "CLAUDE_SECURESTORAGE_CONFIG_DIR=/credential-store/.claude" in create
+        else:
+            assert runner.codex_seccomp_path_during_create is not None
+            assert security_opts[0].startswith("seccomp=")
+            assert security_opts[-1] == "no-new-privileges"
+            assert "seccomp=unconfined" not in security_opts
+            assert "CODEX_HOME=/credential-store/.codex" in create
+
+    assert_provider_security(initial_create)
     policies = _resolved_policies()
-    pause_signal = multiprocessing.get_context("fork").Event()
-    phase_request = PausableOpenAgentPhaseRequest(
-        attempt_id="attempt-1",
-        attempt_policy=policies.attempt_policy,
-        phase_deadline_policy=policies.phase_deadline_policy,
-        pause_signal=pause_signal,
-    )
-    if pause_requested:
-        pause_signal.set()
-        with pytest.raises(AgentPhasePauseRequested) as raised:
-            with task.agent_phase(phase_request):
-                pytest.fail("an already-requested pause must close before yielding")
-        phase_evidence = raised.value.evidence
-    else:
-        with task.agent_phase(phase_request) as lease:
-            if provider is AgentProvider.CODEX:
-                with pytest.raises(
-                    production_docker.DockerExecutionError,
-                    match="declared gateway profile",
-                ):
-                    lease.execute_agent_process(
-                        AgentProcessRequest(
-                            arguments=(
-                                "/usr/local/bin/codex",
-                                "--config",
-                                'model_provider="other"',
-                                "exec",
-                                "--model",
-                                "gpt-5.6-sol",
-                                "--",
-                                "prompt",
-                            ),
-                        )
-                    )
-                lease.execute_agent_process(
-                    AgentProcessRequest(
-                        arguments=(
-                            "/usr/local/bin/codex",
-                            "--ask-for-approval",
-                            "never",
-                            "--sandbox",
-                            "workspace-write",
-                            "exec",
-                            "--json",
-                            "--ignore-user-config",
-                            "--skip-git-repo-check",
-                            "--model",
-                            "gpt-5.6-sol",
-                            "--",
-                            "prompt",
-                        ),
-                    )
-                )
-        phase_evidence = lease.evidence
-    if provider is AgentProvider.CODEX:
-        assert len(agent_process_calls) == (0 if pause_requested else 1)
-    if provider is AgentProvider.CODEX and not pause_requested:
-        codex_exec = agent_process_calls[0]
-        codex_index = codex_exec.index("/usr/local/bin/codex")
-        assert codex_exec[codex_index + 1 : codex_index + 21] == (
-            "--disable",
-            "plugins",
-            "--disable",
-            "remote_plugin",
-            "--disable",
-            "apps",
-            "--config",
-            'model_provider="aml_local"',
-            "--config",
-            'model_providers.aml_local.name="AML Local"',
-            "--config",
-            ('model_providers.aml_local.base_url="http://model:8080/backend-api/codex"'),
-            "--config",
-            'model_providers.aml_local.wire_api="responses"',
-            "--config",
-            "model_providers.aml_local.requires_openai_auth=true",
-            "--config",
-            "model_providers.aml_local.supports_websockets=false",
-            "--config",
-            'model_reasoning_effort="high"',
+
+    def phase_request(
+        attempt_id: str,
+        phase: LearningWorkPhase,
+        pause_signal,
+    ) -> ExternallySupervisedOpenAgentPhaseRequest:
+        return ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id=attempt_id,
+            attempt_policy=policies.attempt_policy,
+            phase_deadline_policy=policies.phase_deadline_policy,
+            learning_phase=phase,
+            pause_signal=pause_signal,
+            probe_effort=(
+                LearningPhaseEffort.HIGH
+                if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-xhigh", "sol61-xhigh-cli01591", "sol61-max-cli01591", "astra-max-cli01591")
+                and phase is LearningWorkPhase.DIAGNOSTIC
+                else LearningPhaseEffort.LOW
+                if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-xhigh", "sol61-xhigh-cli01591", "sol61-max-cli01591", "astra-max-cli01591")
+                and phase is LearningWorkPhase.CAPTURE
+                else LearningPhaseEffort.HIGH
+                if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-high", "pinned-high-context01441", "pinned-xhigh-context01441")
+                and phase is LearningWorkPhase.DIAGNOSTIC
+                else LearningPhaseEffort.LOW
+                if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-high", "pinned-high-context01441", "pinned-xhigh-context01441")
+                and phase is LearningWorkPhase.CAPTURE
+                else LearningPhaseEffort.MEDIUM
+                if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-medium", "pinned-medium-context01441", "terra-medium-cli01591")
+                and phase is LearningWorkPhase.DIAGNOSTIC
+                else LearningPhaseEffort.LOW
+                if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-medium", "pinned-medium-context01441", "terra-medium-cli01591")
+                and phase is LearningWorkPhase.CAPTURE
+                else LearningPhaseEffort.LOW
+                if provider is AgentProvider.CODEX and probe_effort_value in ("high", "max")
+                and phase is LearningWorkPhase.CAPTURE
+                else LearningPhaseEffort.HIGH if provider is AgentProvider.CODEX and probe_effort_value == "max"
+                else LearningPhaseEffort(probe_effort_value) if probe_effort_value is not None else None
+            ),
         )
-        assert all("chatgpt_base_url" not in argument for argument in codex_exec)
-    assert len(rotation_registrar.records) == 1
-    rotation = phase_evidence.credential_rotation_registration
-    assert rotation == rotation_registrar.records[0]
-    assert rotation.coding_task_id == "task-1"
-    assert rotation.secret_registration.generation_id == "attempt-1:oauth-rotation"
-    assert phase_evidence.exit_reason is (
+
+    def execute_valid_process(lease) -> None:
+        if provider is AgentProvider.CODEX:
+            lease.execute_agent_process(
+                AgentProcessRequest(
+                    arguments=(
+                        "/usr/local/bin/codex",
+                        "--ask-for-approval",
+                        "never",
+                        "--sandbox",
+                        "workspace-write",
+                        "exec",
+                        "--json",
+                        "--ignore-user-config",
+                        "--skip-git-repo-check",
+                        "--model",
+                        "gpt-5.6-sol",
+                        "--",
+                        "prompt",
+                    ),
+                )
+            )
+        else:
+            lease.execute_agent_process(
+                AgentProcessRequest(
+                    arguments=("/usr/local/bin/claude", "--print", "--", "prompt"),
+                )
+            )
+
+    if provider is AgentProvider.CODEX and probe_effort_value in ("high", "max"):
+        for index, invalid in enumerate((None, LearningPhaseEffort.LOW, LearningPhaseEffort.MEDIUM)):
+            before = len(runner.calls)
+            invalid_request = phase_request("invalid-xhigh-" + str(index),
+                LearningWorkPhase.DIAGNOSTIC, multiprocessing.get_context("fork").Event())
+            invalid_request = replace(invalid_request, probe_effort=invalid)
+            with pytest.raises(production_docker.DockerExecutionError, match="diagnostic high or capture low"):
+                with task.agent_phase(invalid_request):
+                    pytest.fail("an invalid xhigh phase must be rejected before activation")
+            assert len(runner.calls) == before
+
+    if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-medium", "pinned-medium-context01441"):
+        for index, invalid in enumerate((None, LearningPhaseEffort.LOW, LearningPhaseEffort.HIGH)):
+            before_calls = len(runner.calls)
+            before_processes = len(agent_process_calls)
+            invalid_request = phase_request("invalid-sol61-diagnostic-" + str(index),
+                LearningWorkPhase.DIAGNOSTIC, multiprocessing.get_context("fork").Event())
+            invalid_request = replace(invalid_request, probe_effort=invalid)
+            with pytest.raises(production_docker.DockerExecutionError,
+                               match=("raw0.144.1 context phase" if probe_effort_value == "pinned-medium-context01441"
+                                      else "diagnostic medium or capture low")):
+                with task.agent_phase(invalid_request):
+                    pytest.fail("an invalid Sol6.1 phase must be rejected before gateway activation")
+            assert len(runner.calls) == before_calls
+            assert len(agent_process_calls) == before_processes
+
+    if provider is AgentProvider.CODEX and probe_effort_value in ("pinned-high-context01441", "pinned-xhigh-context01441"):
+        invalid_pairs = ((LearningWorkPhase.DIAGNOSTIC, None),
+            (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.LOW),
+            (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.MEDIUM),
+            (LearningWorkPhase.CAPTURE, LearningPhaseEffort.HIGH))
+        for index, (invalid_phase, invalid_effort) in enumerate(invalid_pairs):
+            before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+            invalid_request = replace(phase_request("invalid-context-high-" + str(index),
+                invalid_phase, multiprocessing.get_context("fork").Event()), probe_effort=invalid_effort)
+            with pytest.raises(production_docker.DockerExecutionError, match=(
+                    "learning capture requires a completed diagnostic" if invalid_phase is LearningWorkPhase.CAPTURE
+                    else "raw0.144.1 context phase")):
+                with task.agent_phase(invalid_request):
+                    pytest.fail("invalid HIGH context reached gateway activation")
+            assert len(runner.calls) == before_calls and len(agent_process_calls) == before_processes
+
+    if provider is AgentProvider.CODEX and probe_effort_value == "pinned-medium-context01441":
+        before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+        premature_capture = replace(phase_request("invalid-context-premature-capture",
+            LearningWorkPhase.CAPTURE, multiprocessing.get_context("fork").Event()),
+            probe_effort=LearningPhaseEffort.HIGH)
+        with pytest.raises(production_docker.DockerExecutionError,
+                           match="learning capture requires a completed diagnostic"):
+            with task.agent_phase(premature_capture):
+                pytest.fail("context capture bypassed lifecycle guard")
+        assert len(runner.calls) == before_calls and len(agent_process_calls) == before_processes
+
+    if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-high", "sol61-xhigh", "sol61-xhigh-cli01591", "sol61-max-cli01591", "astra-max-cli01591"):
+        invalid_pairs = (
+            (LearningWorkPhase.DIAGNOSTIC, None),
+            (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.LOW),
+            (LearningWorkPhase.DIAGNOSTIC, LearningPhaseEffort.MEDIUM),
+        )
+        if probe_effort_value in ("sol61-xhigh-cli01591", "sol61-max-cli01591", "astra-max-cli01591"):
+            invalid_pairs += ((LearningWorkPhase.CAPTURE, LearningPhaseEffort.HIGH),)
+        for index, (invalid_phase, invalid_effort) in enumerate(invalid_pairs):
+            before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+            invalid_request = phase_request("invalid-sol61-high-" + str(index),
+                invalid_phase, multiprocessing.get_context("fork").Event())
+            invalid_request = replace(invalid_request, probe_effort=invalid_effort)
+            expected_error = (
+                "learning capture requires a completed diagnostic"
+                if invalid_phase is LearningWorkPhase.CAPTURE
+                else "diagnostic high or capture low"
+            )
+            with pytest.raises(production_docker.DockerExecutionError,
+                               match=expected_error):
+                with task.agent_phase(invalid_request):
+                    pytest.fail("invalid Sol6.1 HIGH phase reached gateway activation")
+            assert len(runner.calls) == before_calls
+            assert len(agent_process_calls) == before_processes
+
+    if provider is AgentProvider.CODEX and probe_effort_value == "astra-max-cli01591":
+        before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+        with pytest.raises(production_docker.DockerExecutionError, match="diagnostic high or capture low"):
+            with task.agent_phase(OpenAgentPhaseRequest(
+                attempt_id="invalid-astra-absent-phase",
+                attempt_policy=policies.attempt_policy,
+                phase_deadline_policy=policies.phase_deadline_policy,
+            )):
+                pytest.fail("an absent Astra client phase reached gateway activation")
+        assert len(runner.calls) == before_calls
+        assert len(agent_process_calls) == before_processes
+
+    if provider is AgentProvider.CODEX and probe_effort_value == "terra-medium-cli01591":
+        for index, invalid in enumerate((None, LearningPhaseEffort.LOW, LearningPhaseEffort.HIGH)):
+            before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+            invalid_request = replace(phase_request("invalid-terra-diagnostic-" + str(index),
+                LearningWorkPhase.DIAGNOSTIC, multiprocessing.get_context("fork").Event()),
+                probe_effort=invalid)
+            with pytest.raises(production_docker.DockerExecutionError, match="Terra medium phase"):
+                with task.agent_phase(invalid_request):
+                    pytest.fail("invalid Terra effort reached gateway activation")
+            assert len(runner.calls) == before_calls and len(agent_process_calls) == before_processes
+        before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+        with pytest.raises(production_docker.DockerExecutionError, match="Terra medium phase"):
+            with task.agent_phase(OpenAgentPhaseRequest(attempt_id="invalid-terra-absent-phase",
+                attempt_policy=policies.attempt_policy, phase_deadline_policy=policies.phase_deadline_policy)):
+                pytest.fail("absent Terra phase reached gateway activation")
+        assert len(runner.calls) == before_calls and len(agent_process_calls) == before_processes
+
+    diagnostic_pause = multiprocessing.get_context("fork").Event()
+    with task.agent_phase(
+        phase_request(
+            "diagnostic-1",
+            LearningWorkPhase.DIAGNOSTIC,
+            diagnostic_pause,
+        )
+    ) as diagnostic_lease:
+        execute_valid_process(diagnostic_lease)
+    assert diagnostic_lease.evidence.exit_reason is AgentPhaseExitReason.NORMAL
+
+    if provider is AgentProvider.CODEX and probe_effort_value == "terra-medium-cli01591":
+        # Exercise the actual production transport guard directly. The outer
+        # lifecycle allocates capture resources first; this check claims only
+        # rejection before attempt activation. Backend NONE execution separately
+        # rejects capture/source scope before opening the workspace.
+        for index, invalid in enumerate((LearningPhaseEffort.LOW, LearningPhaseEffort.HIGH)):
+            before_calls, before_processes = len(runner.calls), len(agent_process_calls)
+            invalid_request = replace(phase_request("invalid-terra-capture-" + str(index),
+                LearningWorkPhase.CAPTURE, multiprocessing.get_context("fork").Event()),
+                probe_effort=invalid)
+            with pytest.raises(production_docker.DockerExecutionError, match="Terra medium phase"):
+                task._open_agent_phase_transport(request=invalid_request,
+                    resolved_agent_timeout=policies.attempt_policy.agent_phase_timeout_seconds,
+                    resolved_close_timeout=policies.phase_deadline_policy.agent_phase_close_timeout_seconds)
+            assert len(runner.calls) == before_calls and len(agent_process_calls) == before_processes
+        # The public lifecycle may create a read-only capture container before
+        # entering the finite transport guard. Verify rejection and cleanup;
+        # preparatory Docker calls are allowed and are not activation evidence.
+        activations_before = runner.commands.count("activate")
+        processes_before = len(agent_process_calls)
+        containers_before = len(runner.agent_container_ids)
+        calls_before_public_capture = len(runner.calls)
+        public_capture = replace(phase_request("invalid-terra-public-capture-low",
+            LearningWorkPhase.CAPTURE, multiprocessing.get_context("fork").Event()),
+            probe_effort=LearningPhaseEffort.LOW)
+        with pytest.raises(production_docker.DockerExecutionError, match="Terra medium phase"):
+            with task.agent_phase(public_capture):
+                pytest.fail("public Terra capture reached native execution")
+        assert runner.commands.count("activate") == activations_before
+        assert len(agent_process_calls) == processes_before
+        assert len(runner.agent_container_ids) == containers_before + 1
+        capture_creates = [
+            arguments
+            for arguments, _timeout in runner.calls[calls_before_public_capture:]
+            if arguments[1] == "create"
+            and "agent-memory-lab.resource-role=agent" in arguments
+        ]
+        assert len(capture_creates) == 1
+        capture_name = capture_creates[0][capture_creates[0].index("--name") + 1]
+        assert capture_name in runner.removed_resources
+        assert any(
+            arguments == ("docker", "rm", "-f", capture_name)
+            for arguments, _timeout in runner.calls[calls_before_public_capture:]
+        )
+        capture_workspace = task.last_learning_capture_workspace_evidence
+        assert capture_workspace.candidate_bind_read_only is True
+        assert capture_workspace.capture_container_removed is True
+        assert capture_workspace.capture_container_id_sha256 == hashlib.sha256(
+            capture_name.encode("utf-8")
+        ).hexdigest()
+
+        assert len(agent_process_calls) == 1
+        invocation = agent_process_calls[0]
+        native = invocation[invocation.index("/usr/local/bin/codex"):]
+        head = native[:native.index("--")]
+        assert head.count("--model") == 1 and head[head.index("--model") + 1] == "gpt-6.1-terra"
+        assert head.count('model_reasoning_effort="medium"') == 1
+        assert native[-2:] == ("--", "prompt")
+        assert len(project_rotation_registrar.records) == 1
+
+        def finalize_terra_in_supervised_close() -> bool:
+            with task.finalization_phase(OpenFinalizationPhaseRequest(
+                coding_task_id="task-1", task_position=1,
+                policy_resolution_id="policy-1", policies=policies)) as finalization_lease:
+                finalization_lease.quiesce()
+            return True
+
+        finalization = LearningOperationSupervisor().supervise(
+            ProductionLearningSessionCloseOperation(
+                close_session=finalize_terra_in_supervised_close,
+                cancel_session=lambda: True,
+                stop_session=lambda timeout_seconds: timeout_seconds > 0,
+                session_quiescent=lambda: True),
+            phase=LearningOperationPhase.SESSION_CLOSE,
+            absolute_timeout_seconds=policies.phase_deadline_policy.finalization_timeout_seconds,
+            control_operation_timeout_seconds=0.5,
+            stop_lifecycle_evidence_id="learning-finalization-background-thread")
+        assert type(finalization) is LearningOperationCompleted and finalization.value is True
+        assert task.close().close_evidence.environment_closed is True
+        assert learning_project_controller.released is True
+        return
+
+    capture_pause = multiprocessing.get_context("fork").Event()
+    if pause_requested:
+        capture_pause.set()
+        with pytest.raises(AgentPhasePauseRequested) as raised:
+            with task.agent_phase(
+                phase_request("capture-1", LearningWorkPhase.CAPTURE, capture_pause)
+            ):
+                pytest.fail("an already-requested pause must close before yielding")
+        capture_evidence = raised.value.evidence
+    else:
+        with task.agent_phase(
+            phase_request("capture-1", LearningWorkPhase.CAPTURE, capture_pause)
+        ) as capture_lease:
+            execute_valid_process(capture_lease)
+        capture_evidence = capture_lease.evidence
+
+    agent_creates = tuple(
+        call
+        for call, _ in runner.calls
+        if call[1] == "create" and "agent-memory-lab.resource-role=agent" in call
+    )
+    assert len(agent_creates) == 2
+    capture_create = agent_creates[1]
+    capture_mounts = tuple(
+        capture_create[index + 1]
+        for index, value in enumerate(capture_create[:-1])
+        if value == "--mount"
+    )
+    assert next(value for value in capture_mounts if "dst=/workspace" in value).endswith(
+        ",readonly"
+    )
+    assert home_mount in capture_mounts
+    assert credential_mount in capture_mounts
+    assert capture_create[capture_create.index("--network") + 1] == "1" * 64
+    assert_provider_security(capture_create)
+
+    assert len(agent_process_calls) == (1 if pause_requested else 2)
+    expected_efforts = (
+        (probe_effort_value or "medium",)
+        if pause_requested
+        else (probe_effort_value or "medium", probe_effort_value or "low")
+    )
+    if provider is AgentProvider.CODEX and probe_effort_value in ("high", "max"):
+        provider_effort = "max" if probe_effort_value == "max" else "xhigh"
+        expected_efforts = (provider_effort,) if pause_requested else (provider_effort, "low")
+    if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-medium", "pinned-medium-context01441"):
+        expected_efforts = ("medium",) if pause_requested else ("medium", "low")
+    if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-high", "pinned-high-context01441", "pinned-xhigh-context01441"):
+        expected_efforts = ("high",) if pause_requested else ("high", "low")
+    if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-xhigh", "sol61-xhigh-cli01591"):
+        expected_efforts = ("xhigh",) if pause_requested else ("xhigh", "low")
+    if provider is AgentProvider.CODEX and probe_effort_value in ("sol61-max-cli01591", "astra-max-cli01591"):
+        expected_efforts = ("max",) if pause_requested else ("max", "low")
+    if provider is AgentProvider.CODEX and probe_effort_value == "pinned-xhigh-context01441":
+        # Regression for the separate late neutral-HIGH versus actual-xhigh guard.
+        expected_efforts = ("xhigh",) if pause_requested else ("xhigh", "low")
+    for invocation, effort in zip(agent_process_calls, expected_efforts, strict=True):
+        executable = (
+            "/usr/local/bin/codex" if provider is AgentProvider.CODEX else "/usr/local/bin/claude"
+        )
+        index = invocation.index(executable)
+        if provider is AgentProvider.CODEX:
+            assert f'model_reasoning_effort="{effort}"' in invocation[index:]
+            if probe_effort_value in ("pinned-medium-context01441", "pinned-high-context01441", "pinned-xhigh-context01441"):
+                native_head = invocation[index:invocation.index("--", index)]
+                assert native_head.count("--model") == 1
+                assert native_head[native_head.index("--model") + 1] == "gpt-5.6-sol"
+                assert native_head.count(f'model_reasoning_effort="{effort}"') == 1
+                assert invocation[-2:] == ("--", "prompt")
+            if probe_effort_value in ("sol61-medium", "sol61-high", "sol61-xhigh", "sol61-xhigh-cli01591", "sol61-max-cli01591", "astra-max-cli01591"):
+                cli_arguments = invocation[index:]
+                head = cli_arguments[:cli_arguments.index("--")]
+                assert head.count("--model") == 1
+                assert head[head.index("--model") + 1] == (
+                    "gpt-6-astra" if probe_effort_value == "astra-max-cli01591" else "gpt-6.1-sol")
+                assert head.count(f'model_reasoning_effort="{effort}"') == 1
+                assert cli_arguments[-2:] == ("--", "prompt")
+        else:
+            assert invocation[index + 1 : index + 3] == ("--effort", effort)
+
+    assert len(project_rotation_registrar.records) == 2
+    assert tuple(
+        record.secret_registration.generation_id for record in project_rotation_registrar.records
+    ) == ("diagnostic-1:oauth-rotation", "capture-1:oauth-rotation")
+    assert learning_project_controller.active_target_ids == [
+        create[create.index("--name") + 1] for create in agent_creates
+    ]
+    assert capture_evidence.exit_reason is (
         AgentPhaseExitReason.EXCEPTION if pause_requested else AgentPhaseExitReason.NORMAL
     )
-    assert task._credential_materialization is not None
-    assert (
-        rotation.secret_registration.registration_context_sha256
-        == credential_registration_context_sha256(task._credential_materialization.plan)
+    workspace_evidence = task.last_learning_capture_workspace_evidence
+    assert workspace_evidence.candidate_bind_read_only is True
+    assert workspace_evidence.capture_container_removed is True
+    credential_volume = next(
+        part.removeprefix("source=")
+        for part in credential_mount.split(",")
+        if part.startswith("source=")
     )
+
+    def finalize_in_supervised_close() -> bool:
+        with task.finalization_phase(
+            OpenFinalizationPhaseRequest(
+                coding_task_id="task-1",
+                task_position=1,
+                policy_resolution_id="policy-1",
+                policies=policies,
+            )
+        ) as finalization_lease:
+            finalization_lease.quiesce()
+        return True
+
+    finalization = LearningOperationSupervisor().supervise(
+        ProductionLearningSessionCloseOperation(
+            close_session=finalize_in_supervised_close,
+            cancel_session=lambda: True,
+            stop_session=lambda timeout_seconds: timeout_seconds > 0,
+            session_quiescent=lambda: True,
+        ),
+        phase=LearningOperationPhase.SESSION_CLOSE,
+        absolute_timeout_seconds=(policies.phase_deadline_policy.finalization_timeout_seconds),
+        control_operation_timeout_seconds=0.5,
+        stop_lifecycle_evidence_id="learning-finalization-background-thread",
+    )
+    assert type(finalization) is LearningOperationCompleted
+    assert finalization.value is True
+
     assert task.close().close_evidence.environment_closed is True
+    assert learning_project_controller.released is True
+    assert any(
+        call[:4] == ("docker", "volume", "rm", "--force") and call[-1] == credential_volume
+        for call, _timeout in runner.calls
+    )
 
 
 def test_exact_descriptor_opens_mediator_sidecar_and_masked_agent_then_cleans_both(

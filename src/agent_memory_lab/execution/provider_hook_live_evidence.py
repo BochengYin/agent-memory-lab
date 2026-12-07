@@ -759,7 +759,13 @@ def expected_provider_hook_cadence(
     return event_order, event_counts
 
 
-def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEvidenceSet:
+def parse_provider_hook_live_result(
+    serialized: bytes,
+    *,
+    expected_production_gateway_sidecar_source_sha256: str = (
+        PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+    ),
+) -> ProviderHookLiveEvidenceSet:
     """Validate fixed schema, pins, and record integrity after nonce destruction.
 
     Dynamic marker authenticity is checked earlier by the request-bound capture
@@ -768,6 +774,9 @@ def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEviden
     """
 
     try:
+        expected_sidecar_sha256 = _sha256(
+            expected_production_gateway_sidecar_source_sha256
+        )
         if (
             type(serialized) is not bytes
             or not serialized
@@ -797,7 +806,7 @@ def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEviden
             or value["cleanup_proven"] is not True
             or value["contract_sha256"] != PROVIDER_HOOK_LIVE_CONTRACT_SHA256
             or value["production_gateway_sidecar_source_sha256"]
-            != PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+            != expected_sidecar_sha256
         ):
             raise ValueError
         raw_strategies = value["provider_evidence"]
@@ -842,7 +851,7 @@ def parse_provider_hook_live_result(serialized: bytes) -> ProviderHookLiveEviden
     return ProviderHookLiveEvidenceSet(
         contract_sha256=PROVIDER_HOOK_LIVE_CONTRACT_SHA256,
         production_gateway_sidecar_source_sha256=(
-            PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+            expected_sidecar_sha256
         ),
         strategies=strategies,
         project_oauth_sources=project_oauth_sources,

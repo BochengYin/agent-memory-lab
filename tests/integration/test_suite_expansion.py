@@ -186,7 +186,7 @@ def write_learning_suite(path: Path, content_sha256: str) -> None:
             "max_diagnostic_attempts_per_coding_task": 3,
             "diagnostic": {
                 "effort": "medium",
-                "absolute_timeout_seconds": 1200,
+                "absolute_timeout_seconds": 1800,
                 "no_progress_timeout_seconds": 600,
             },
             "capture": {

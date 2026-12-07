@@ -32,7 +32,7 @@ PINNED_NODE_IMAGE = (
 _FIXTURE_SERVER = r"""
 const http = require('http');
 
-const schema = 'agent-memory-lab.declared-gateway-control/v1';
+const schema = 'agent-memory-lab.declared-gateway-control/v2';
 const taskId = process.env.AML_CODING_TASK_ID;
 const gatewayIdentityId = process.env.AML_GATEWAY_IDENTITY_ID;
 if (

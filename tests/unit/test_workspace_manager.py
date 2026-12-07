@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -161,11 +162,33 @@ def test_materialization_creates_a_clean_git_baseline_without_host_config(
         text=True,
         timeout=10,
     )
+    gc_auto = subprocess.run(
+        ["git", "config", "--local", "--get", "gc.auto"],
+        cwd=materialized.candidate_source,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    maintenance_auto = subprocess.run(
+        ["git", "config", "--local", "--get", "maintenance.auto"],
+        cwd=materialized.candidate_source,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
 
     assert status.returncode == 0
     assert status.stdout == ""
     assert author.returncode == 0
     assert author.stdout.strip() == ("Agent Memory Lab <benchmark-agent@agent-memory-lab.invalid>")
+    assert gc_auto.returncode == 0
+    assert gc_auto.stdout.strip() == "0"
+    assert maintenance_auto.returncode == 0
+    assert maintenance_auto.stdout.strip() == "false"
     assert "must-not-be-copied" not in (materialized.candidate_source / ".git/config").read_text(
         encoding="utf-8"
     )
@@ -286,13 +309,16 @@ def test_reset_materialization_uses_each_tasks_hash_pinned_bundle_revision(
 
     assert (first.candidate_source / "product.py").read_text(encoding="utf-8") == "VALUE = 11\n"
     assert (second.candidate_source / "product.py").read_text(encoding="utf-8") == "VALUE = 22\n"
-    assert subprocess.run(
-        ["git", "status", "--short"],
-        cwd=second.candidate_source,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout == ""
+    assert (
+        subprocess.run(
+            ["git", "status", "--short"],
+            cwd=second.candidate_source,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        == ""
+    )
 
 
 def test_materialization_exposes_only_visible_guards_active_for_the_coding_task(
@@ -741,6 +767,253 @@ def test_memory_state_mount_placeholder_install_and_remove_are_owned_by_the_mana
 
     assert not mount_point.exists()
     assert not (materialized.candidate_source / ".memory").exists()
+
+
+def test_memory_state_mount_cleanup_recovers_owned_parent_write_permission(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath(".memory/repo")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="repo-memory-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    mount_point = materialized.candidate_source / relative_path
+    owned_parent = mount_point.parent
+    original_parent_mode = stat.S_IMODE(owned_parent.stat().st_mode)
+    owned_parent.chmod(original_parent_mode & ~0o222)
+
+    try:
+        manager.remove_memory_state_mount(plan, was_applied=True)
+    finally:
+        if owned_parent.exists():
+            owned_parent.chmod(original_parent_mode)
+
+    assert not mount_point.exists()
+    assert not owned_parent.exists()
+
+
+def test_memory_state_mount_cleanup_recovers_candidate_root_write_permission(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath(".learnings")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="top-level-state-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    candidate_root = materialized.candidate_source
+    original_root_mode = stat.S_IMODE(candidate_root.stat().st_mode)
+    readonly_root_mode = original_root_mode & ~0o222
+    candidate_root.chmod(readonly_root_mode)
+
+    try:
+        manager.remove_memory_state_mount(plan, was_applied=True)
+        assert not (candidate_root / relative_path).exists()
+        assert stat.S_IMODE(candidate_root.stat().st_mode) == readonly_root_mode
+    finally:
+        candidate_root.chmod(original_root_mode)
+
+
+def test_memory_state_mount_cleanup_retries_transient_owned_parent_permission_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath(".learnings")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="top-level-state-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    mount_point = materialized.candidate_source / relative_path
+    original_rmdir = Path.rmdir
+    attempts = 0
+
+    def fail_once(path: Path) -> None:
+        nonlocal attempts
+        if path == mount_point:
+            attempts += 1
+            if attempts == 1:
+                raise OSError(errno.EACCES, "transient detached bind permission")
+        original_rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", fail_once)
+
+    manager.remove_memory_state_mount(plan, was_applied=True)
+
+    assert attempts == 2
+    assert not mount_point.exists()
+    assert manager.unresolved_task_surface_ids == ()
+
+
+def test_memory_state_mount_cleanup_bounded_retry_spans_detach_release_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath(".learnings")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="top-level-state-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    mount_point = materialized.candidate_source / relative_path
+    original_rmdir = Path.rmdir
+    attempts = 0
+    waits: list[float] = []
+
+    def fail_twice(path: Path) -> None:
+        nonlocal attempts
+        if path == mount_point:
+            attempts += 1
+            if attempts <= 2:
+                raise OSError(errno.EACCES, "transient detached bind permission")
+        original_rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", fail_twice)
+    monkeypatch.setattr(workspace_manager_module.time, "sleep", waits.append)
+
+    manager.remove_memory_state_mount(plan, was_applied=True)
+
+    assert attempts == 3
+    assert waits == [0.05, 0.1]
+    assert not mount_point.exists()
+    assert manager.unresolved_task_surface_ids == ()
+
+
+def test_memory_state_mount_cleanup_retry_is_strictly_bounded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    relative_path = PurePosixPath(".learnings")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="top-level-state-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    mount_point = materialized.candidate_source / relative_path
+    attempts = 0
+    waits: list[float] = []
+
+    def always_fail(path: Path) -> None:
+        nonlocal attempts
+        if path == mount_point:
+            attempts += 1
+            raise OSError(errno.EACCES, "persistent permission failure")
+        Path.rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", always_fail)
+    monkeypatch.setattr(workspace_manager_module.time, "sleep", waits.append)
+
+    with pytest.raises(Exception) as raised:
+        manager.remove_memory_state_mount(plan, was_applied=True)
+
+    assert raised.value.operation.value == "mount_point_remove"
+    assert attempts == 4
+    assert waits == [0.05, 0.1, 0.2]
+
+
+def test_memory_state_mount_cleanup_recovers_shared_owned_parent_write_permission(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    overlay_path = PurePosixPath(".memory/overlay.txt")
+    staged_source = tmp_path / "staging/overlay.txt"
+    staged_source.parent.mkdir()
+    staged_source.write_bytes(b"content\n")
+    staged_source.chmod(0o444)
+    overlay_plan = manager.prepare_workspace_overlay(
+        contribution_id="shared-parent-overlay",
+        target_paths=(overlay_path,),
+    )
+    overlay_binding = WorkspaceOverlayBinding(
+        contribution_id=overlay_plan.contribution_id,
+        source_path=staged_source,
+        workspace_relative_target=overlay_path,
+        content_sha256=hashlib.sha256(staged_source.read_bytes()).hexdigest(),
+    )
+    manager.install_workspace_overlay(overlay_plan, bindings=(overlay_binding,))
+
+    relative_path = PurePosixPath(".memory/repo")
+    state_plan = manager.prepare_memory_state_mount(
+        contribution_id="shared-parent-state-mount",
+        target_path=relative_path,
+    )
+    assert state_plan.created_parent_paths == ()
+    manager.install_memory_state_mount(state_plan)
+    mount_point = materialized.candidate_source / relative_path
+    shared_parent = mount_point.parent
+    original_parent_mode = stat.S_IMODE(shared_parent.stat().st_mode)
+    readonly_parent_mode = original_parent_mode & ~0o222
+    shared_parent.chmod(readonly_parent_mode)
+
+    try:
+        manager.remove_memory_state_mount(state_plan, was_applied=True)
+        assert not mount_point.exists()
+        assert shared_parent.is_dir()
+        assert stat.S_IMODE(shared_parent.stat().st_mode) == readonly_parent_mode
+    finally:
+        if shared_parent.exists():
+            shared_parent.chmod(original_parent_mode)
+
+    manager.remove_workspace_overlay(overlay_plan, was_applied=True)
+    assert not shared_parent.exists()
+
+
+def test_memory_state_mount_cleanup_does_not_chmod_a_preexisting_parent(
+    tmp_path: Path,
+) -> None:
+    scenario = load_repository_scenario(
+        _write_two_task_scenario(tmp_path / "scenario", code_state_policy="reset")
+    )
+    manager = WorkspaceManager(scenario=scenario, work_root=tmp_path / "run")
+    materialized = manager.materialize_coding_task(task_position=1)
+    preexisting_parent = materialized.candidate_source / ".memory"
+    preexisting_parent.mkdir()
+    relative_path = PurePosixPath(".memory/repo")
+    plan = manager.prepare_memory_state_mount(
+        contribution_id="repo-memory-mount",
+        target_path=relative_path,
+    )
+    manager.install_memory_state_mount(plan)
+    original_parent_mode = stat.S_IMODE(preexisting_parent.stat().st_mode)
+    preexisting_parent.chmod(original_parent_mode & ~0o222)
+
+    try:
+        with pytest.raises(OSError, match="mount_point_remove"):
+            manager.remove_memory_state_mount(plan, was_applied=True)
+    finally:
+        preexisting_parent.chmod(original_parent_mode)
+
+    assert (preexisting_parent / "repo").is_dir()
 
 
 def test_applied_state_mount_cleanup_fails_before_removing_parent_when_target_is_missing(

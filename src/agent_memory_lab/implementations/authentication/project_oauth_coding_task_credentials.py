@@ -6,11 +6,12 @@ import math
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from agent_memory_lab.authentication import (
     AgentProvider,
+    ContainerCredentialStoreTarget,
     CredentialBootstrapEvidence,
     CredentialBootstrapMethod,
     CredentialMaterializationPlan,
@@ -198,6 +199,7 @@ class ProjectOAuthCodingTaskCredentialController:
         self._initial_materialization: ProjectOAuthInitialCredentialMaterialization | None = None
         self._initial_materialization_phase: (ProjectOAuthInitialMaterializationPhase | None) = None
         self._attempt_rotation_records: dict[str, ProjectOAuthAttemptCredentialRotation] = {}
+        self._attempt_rotation_targets: dict[str, ContainerCredentialStoreTarget] = {}
         self._release_receipt: ProjectOAuthReleaseReceipt | None = None
 
     @property
@@ -329,6 +331,7 @@ class ProjectOAuthCodingTaskCredentialController:
         attempt_id: str,
         observation_point: CredentialRotationObservationPoint,
         timeout_seconds: float,
+        active_target: ContainerCredentialStoreTarget | None = None,
     ) -> ProjectOAuthAttemptCredentialRotation:
         """Persist one stopped Attempt's current credential before phase seal."""
 
@@ -343,10 +346,21 @@ class ProjectOAuthCodingTaskCredentialController:
                 "credential rotation must be observed after Agent stop and before seal"
             )
         _require_timeout_seconds(timeout_seconds)
+        selected_target = self._plan.target if active_target is None else active_target
+        if type(selected_target) is not ContainerCredentialStoreTarget:
+            raise TypeError("active_target must be a ContainerCredentialStoreTarget")
+        if (
+            selected_target.gateway_identity != self._plan.gateway_identity
+            or selected_target.container_credential_root
+            != self._plan.container_credential_root
+        ):
+            raise ValueError("active OAuth target differs from the CodingTask plan")
         if self._state is ProjectOAuthCodingTaskCredentialState.UNCERTAIN:
             raise ProjectOAuthCodingTaskCredentialControllerFailed("credential_state_uncertain")
         prior = self._attempt_rotation_records.get(attempt_id)
         if prior is not None:
+            if self._attempt_rotation_targets[attempt_id] != selected_target:
+                raise ValueError("attempt rotation target cannot change")
             return prior
         if self._state is not ProjectOAuthCodingTaskCredentialState.ACTIVE:
             raise ProjectOAuthCodingTaskCredentialControllerFailed("operation_not_admitted")
@@ -356,6 +370,7 @@ class ProjectOAuthCodingTaskCredentialController:
             registration, commit = self._register_and_commit_current_generation(
                 generation_id=f"{attempt_id}:oauth-rotation",
                 absolute_work_deadline_monotonic=deadline,
+                active_target=selected_target,
             )
             record = ProjectOAuthAttemptCredentialRotation(
                 registration_record=CredentialRotationRegistrationRecord(
@@ -370,6 +385,7 @@ class ProjectOAuthCodingTaskCredentialController:
                 writeback_commit=commit,
             )
             self._attempt_rotation_records[attempt_id] = record
+            self._attempt_rotation_targets[attempt_id] = selected_target
             return record
         except BaseException:
             self._mark_uncertain(absolute_deadline_monotonic=deadline)
@@ -431,9 +447,15 @@ class ProjectOAuthCodingTaskCredentialController:
         timeout_seconds: float | None = None,
         absolute_work_deadline_monotonic: float | None = None,
         initial_materialization: bool = False,
+        active_target: ContainerCredentialStoreTarget | None = None,
     ) -> tuple[CredentialSecretRegistrationEvidence, ProjectOAuthRotationCommitReceipt,]:
         exported: ReusableOAuthRotationExport | None = None
         transferred_payload: bytearray | None = None
+        export_plan = (
+            self._plan
+            if active_target is None
+            else replace(self._plan, target=active_target)
+        )
         try:
             if type(initial_materialization) is not bool:
                 raise TypeError("initial_materialization must be a boolean")
@@ -445,13 +467,13 @@ class ProjectOAuthCodingTaskCredentialController:
                 raise ValueError("provide exactly one rotation timeout or absolute work deadline")
             if absolute_work_deadline_monotonic is None:
                 exported = self._transport.export_rotation_payload(
-                    plan=self._plan,
+                    plan=export_plan,
                     timeout_seconds=timeout_seconds,
                 )
             else:
                 self._remaining(absolute_work_deadline_monotonic)
                 exported = self._transport.export_rotation_payload(
-                    plan=self._plan,
+                    plan=export_plan,
                     absolute_work_deadline_monotonic=(absolute_work_deadline_monotonic),
                 )
             if type(exported) is not ReusableOAuthRotationExport:

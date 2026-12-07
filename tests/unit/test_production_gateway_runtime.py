@@ -15,7 +15,10 @@ from agent_memory_lab.model_gateway import (
     GatewayAttemptActivationPoisoned,
     GatewayBootstrapControlError,
     GatewayBootstrapState,
+    GatewayControlProtocolError,
+    GatewayControlTransportError,
     GatewayControlTransport,
+    GatewayProgressKind,
     GatewayDeploymentCleanupEvidence,
     GatewayDeploymentCleanupUnproven,
     GatewayDeploymentCloseError,
@@ -152,7 +155,7 @@ class FakeGatewayControlRunner:
     def _response(self, command: str, request: dict[str, object]) -> dict[str, object]:
         binding = request.get("binding")
         common = {
-            "schema_version": "agent-memory-lab.declared-gateway-control/v1",
+            "schema_version": "agent-memory-lab.declared-gateway-control/v2",
             "command": command,
         }
         if command == "ready":
@@ -241,6 +244,39 @@ class FakeGatewayControlRunner:
                 "oauth_grant_state": "active",
                 "surfaces_activated_atomically": True,
                 "policy_activated_atomically": True,
+                "raw_request_or_response_bodies_persisted": False,
+                "raw_authorization_material_persisted": False,
+            }
+        if command == "observe_progress":
+            return {
+                **common,
+                "binding": binding,
+                "after_sequence_number": request["after_sequence_number"],
+                "latest_sequence_number": 4,
+                "history_complete": True,
+                "events": [
+                    {
+                        "sequence_number": 1,
+                        "request_sequence_number": 1,
+                        "kind": "model_request_admitted",
+                    },
+                    {
+                        "sequence_number": 2,
+                        "request_sequence_number": 1,
+                        "kind": "model_response_started",
+                    },
+                    {
+                        "sequence_number": 3,
+                        "request_sequence_number": 1,
+                        "kind": "model_response_activity",
+                    },
+                    {
+                        "sequence_number": 4,
+                        "request_sequence_number": 1,
+                        "kind": "model_response_completed",
+                    },
+                ],
+                "model_active_request_count": 0,
                 "raw_request_or_response_bodies_persisted": False,
                 "raw_authorization_material_persisted": False,
             }
@@ -616,6 +652,99 @@ def test_runtime_owns_the_exact_shared_deployment_and_bounded_cleanup() -> None:
     assert runner.removed_resources == {"a" * 64, "1" * 64, "2" * 64}
     with pytest.raises(FrozenInstanceError):
         runtime.deployment.sidecar_source_sha256 = "0" * 64
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_failure_kind"),
+    (("exception", "timeout"), ("nonzero", "nonzero_exit")),
+)
+def test_control_transport_failures_have_a_retryable_typed_boundary(
+    mode: str,
+    expected_failure_kind: str,
+) -> None:
+    runner = FakeGatewayControlRunner()
+    runtime = build_runtime(runner, FakeClock())
+
+    def fail_control(arguments: tuple[str, ...], timeout: float | None):
+        if mode == "exception":
+            raise subprocess.TimeoutExpired(arguments, timeout=timeout)
+        return subprocess.CompletedProcess(arguments, 1, "", "private control detail")
+
+    runtime._command_runner = fail_control
+
+    with pytest.raises(GatewayControlTransportError) as raised:
+        runtime._request_control(
+            {"schema_version": "test", "command": "read-only-test"},
+            timeout=1.0,
+        )
+
+    assert raised.value.failure_kind.value == expected_failure_kind
+    assert "private" not in str(raised.value)
+
+
+def test_control_output_failure_has_a_payload_free_protocol_subtype() -> None:
+    runner = FakeGatewayControlRunner()
+    runtime = build_runtime(runner, FakeClock())
+
+    runtime._command_runner = lambda arguments, timeout: subprocess.CompletedProcess(
+        arguments,
+        0,
+        "not-json private control output",
+        "",
+    )
+
+    with pytest.raises(GatewayControlProtocolError) as raised:
+        runtime._request_control(
+            {"schema_version": "test", "command": "read-only-test"},
+            timeout=1.0,
+        )
+
+    assert raised.value.failure_kind.value == "control_output_invalid"
+    assert "private" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_failure_kind"),
+    (
+        (lambda response: response.update(unexpected=True), "response_schema_invalid"),
+        (
+            lambda response: response.update(
+                raw_request_or_response_bodies_persisted=True
+            ),
+            "progress_evidence_unsafe",
+        ),
+        (
+            lambda response: response.update(events=[{"private": "payload"}]),
+            "progress_evidence_invalid",
+        ),
+    ),
+)
+def test_progress_protocol_failures_have_payload_free_subtypes(
+    mutation,
+    expected_failure_kind: str,
+) -> None:
+    runner = FakeGatewayControlRunner()
+    runtime = build_runtime(runner, FakeClock())
+    complete_oauth_bootstrap(runtime, runner)
+    runtime.activate_attempt(
+        attempt_id="attempt-1",
+        grant_id="grant-1",
+        model_runtime=model_runtime(),
+        attempt_gateway_policy=attempt_gateway_policy(),
+        agent_phase_timeout_seconds=7200,
+        control_timeout_seconds=5.0,
+    )
+    runner.mutate_response = mutation
+
+    with pytest.raises(GatewayControlProtocolError) as raised:
+        runtime.observe_attempt_progress(
+            grant_id="grant-1",
+            after_sequence_number=0,
+            control_timeout_seconds=1.0,
+        )
+
+    assert raised.value.failure_kind.value == expected_failure_kind
+    assert "private" not in str(raised.value)
 
 
 def test_open_failure_proves_every_known_partial_resource_absent() -> None:
@@ -1096,7 +1225,7 @@ def test_activation_is_exactly_bound_and_starts_the_agent_clock_after_typed_ack(
             "requested_model_id": "gpt-5.4",
             "resolved_model_id": "gpt-5.4",
         },
-        "schema_version": "agent-memory-lab.declared-gateway-control/v1",
+        "schema_version": "agent-memory-lab.declared-gateway-control/v2",
     }
     assert activate_timeout == 7.0
     assert activated.grant.state is AttemptGrantState.ACTIVE
@@ -1140,6 +1269,44 @@ def test_model_parameter_wire_encoding_is_lossless_across_json_runtimes() -> Non
         {"name": "profile", "value": "exact", "value_type": "string"},
     ]
     assert activated.grant.model_runtime == declared
+
+
+def test_active_attempt_progress_is_observed_as_payload_free_ordered_events() -> None:
+    runner = FakeGatewayControlRunner()
+    runtime = build_runtime(runner, FakeClock())
+    complete_oauth_bootstrap(runtime, runner)
+    runtime.activate_attempt(
+        attempt_id="attempt-1",
+        grant_id="grant-1",
+        model_runtime=model_runtime(),
+        attempt_gateway_policy=attempt_gateway_policy(),
+        agent_phase_timeout_seconds=7200,
+        control_timeout_seconds=5.0,
+    )
+
+    snapshot = runtime.observe_attempt_progress(
+        grant_id="grant-1",
+        after_sequence_number=0,
+        control_timeout_seconds=2.0,
+    )
+
+    assert tuple(item.kind for item in snapshot.events) == (
+        GatewayProgressKind.MODEL_REQUEST_ADMITTED,
+        GatewayProgressKind.MODEL_RESPONSE_STARTED,
+        GatewayProgressKind.MODEL_RESPONSE_ACTIVITY,
+        GatewayProgressKind.MODEL_RESPONSE_COMPLETED,
+    )
+    assert tuple(item.sequence_number for item in snapshot.events) == (1, 2, 3, 4)
+    assert snapshot.latest_sequence_number == 4
+    assert snapshot.history_complete is True
+    assert snapshot.model_active_request_count == 0
+    call = next(
+        call
+        for call, _ in runner.calls
+        if call[1:3] == ("exec", "a" * 64)
+        and json.loads(call[-1])["command"] == "observe_progress"
+    )
+    assert json.loads(call[-1])["after_sequence_number"] == 0
 
 
 def test_close_uses_an_independent_clock_and_revokes_before_process_stop() -> None:

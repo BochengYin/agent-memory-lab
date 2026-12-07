@@ -10,10 +10,13 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
+from agent_memory_lab.execution.agent_session_trace import AgentSessionJsonlProjector
 from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
 from agent_memory_lab.models.execution import (
     AgentProcessOutputEvidence,
@@ -29,6 +32,13 @@ class BoundedSubprocessResult:
     stdout: str
     stderr: str
     output_evidence: AgentProcessOutputEvidence
+
+
+class BoundedSubprocessOutputStream(str, Enum):
+    """Payload-free identity of one observed subprocess output stream."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
 
 
 class BoundedSubprocessOutputLimitExceeded(RuntimeError):
@@ -115,6 +125,11 @@ def run_bounded_subprocess(
     input_limit_bytes: int = 64 * 1024,
     environment: dict[str, str] | None = None,
     working_directory: Path | None = None,
+    output_observer: Callable[[], None] | None = None,
+    output_stream_observer: Callable[[BoundedSubprocessOutputStream], None] | None = None,
+    process_running_observer: Callable[[], None] | None = None,
+    process_running_observation_interval_seconds: float = 60.0,
+    session_projector: AgentSessionJsonlProjector | None = None,
 ) -> BoundedSubprocessResult:
     """Run a process while retaining at most one aggregate stdout/stderr quota."""
 
@@ -162,6 +177,28 @@ def run_bounded_subprocess(
         not isinstance(working_directory, Path) or not working_directory.is_absolute()
     ):
         raise ValueError("working_directory must be an absolute Path or None")
+    if output_observer is not None and not callable(output_observer):
+        raise ValueError("output_observer must be callable or None")
+    if output_stream_observer is not None and not callable(output_stream_observer):
+        raise ValueError("output_stream_observer must be callable or None")
+    if process_running_observer is not None and not callable(
+        process_running_observer
+    ):
+        raise ValueError("process_running_observer must be callable or None")
+    if (
+        isinstance(process_running_observation_interval_seconds, bool)
+        or not isinstance(
+            process_running_observation_interval_seconds,
+            (int, float),
+        )
+        or not math.isfinite(process_running_observation_interval_seconds)
+        or process_running_observation_interval_seconds <= 0
+    ):
+        raise ValueError(
+            "process_running_observation_interval_seconds must be positive and finite"
+        )
+    if session_projector is not None and type(session_projector) is not AgentSessionJsonlProjector:
+        raise ValueError("session_projector must be an exact AgentSessionJsonlProjector or None")
     started_monotonic = time.monotonic()
     relative_deadline_monotonic = started_monotonic + timeout_seconds
     deadline_monotonic = (
@@ -213,6 +250,12 @@ def run_bounded_subprocess(
     process_group_quiescent = False
     termination_deadline_monotonic: float | None = None
     selector = selectors.DefaultSelector()
+    next_process_running_observation = (
+        None
+        if process_running_observer is None
+        else started_monotonic
+        + float(process_running_observation_interval_seconds)
+    )
     try:
         for descriptor in captures:
             os.set_blocking(descriptor, False)
@@ -222,8 +265,35 @@ def run_bounded_subprocess(
             if remaining_seconds <= 0:
                 timed_out = True
                 break
-            events = selector.select(remaining_seconds)
+            observation_wait = (
+                remaining_seconds
+                if next_process_running_observation is None
+                else max(
+                    0.0,
+                    min(
+                        remaining_seconds,
+                        next_process_running_observation - time.monotonic(),
+                    ),
+                )
+            )
+            events = selector.select(observation_wait)
             if not events:
+                observed_now = time.monotonic()
+                if (
+                    next_process_running_observation is not None
+                    and observed_now >= next_process_running_observation
+                ):
+                    if process.poll() is None:
+                        assert process_running_observer is not None
+                        process_running_observer()
+                        interval = float(
+                            process_running_observation_interval_seconds
+                        )
+                        while next_process_running_observation <= observed_now:
+                            next_process_running_observation += interval
+                    else:
+                        next_process_running_observation = None
+                    continue
                 timed_out = True
                 break
             for key, _ in events:
@@ -238,6 +308,9 @@ def run_bounded_subprocess(
                     stderr_capture=stderr_capture,
                     output_limit_bytes=output_limit_bytes,
                     read_size=read_size,
+                    output_observer=output_observer,
+                    output_stream_observer=output_stream_observer,
+                    session_projector=session_projector,
                 ):
                     output_limit_exceeded = True
                     break
@@ -288,6 +361,9 @@ def run_bounded_subprocess(
                 stderr_capture=stderr_capture,
                 output_limit_bytes=output_limit_bytes,
                 deadline_monotonic=termination_deadline_monotonic,
+                output_observer=output_observer,
+                output_stream_observer=output_stream_observer,
+                session_projector=session_projector,
             )
         output_evidence = _output_evidence(
             output_limit_bytes=output_limit_bytes,
@@ -349,6 +425,9 @@ def run_bounded_subprocess(
             stderr_capture=stderr_capture,
             output_limit_bytes=output_limit_bytes,
             deadline_monotonic=termination_deadline_monotonic,
+            output_observer=output_observer,
+            output_stream_observer=output_stream_observer,
+            session_projector=session_projector,
         )
         output_evidence = _output_evidence(
             output_limit_bytes=output_limit_bytes,
@@ -393,6 +472,9 @@ def run_bounded_subprocess(
                     stderr_capture=stderr_capture,
                     output_limit_bytes=output_limit_bytes,
                     deadline_monotonic=termination_deadline_monotonic,
+                    output_observer=output_observer,
+                    output_stream_observer=output_stream_observer,
+                    session_projector=session_projector,
                 )
             with suppress(BaseException):
                 process_reaped = _reap_process(
@@ -420,6 +502,9 @@ def _read_stream_descriptor(
     stderr_capture: _StreamCapture,
     output_limit_bytes: int,
     read_size: int,
+    output_observer: Callable[[], None] | None = None,
+    output_stream_observer: Callable[[BoundedSubprocessOutputStream], None] | None = None,
+    session_projector: AgentSessionJsonlProjector | None = None,
 ) -> bool:
     try:
         chunk = os.read(descriptor, read_size)
@@ -433,6 +518,16 @@ def _read_stream_descriptor(
         chunk,
         retain_at_most=max(0, output_limit_bytes - retained_total),
     )
+    if output_observer is not None:
+        output_observer()
+    if output_stream_observer is not None:
+        output_stream_observer(
+            BoundedSubprocessOutputStream.STDOUT
+            if captures[descriptor] is stdout_capture
+            else BoundedSubprocessOutputStream.STDERR
+        )
+    if session_projector is not None and captures[descriptor] is stdout_capture:
+        session_projector.observe_stdout_chunk(chunk)
     return stdout_capture.observed_bytes + stderr_capture.observed_bytes > output_limit_bytes
 
 
@@ -444,6 +539,9 @@ def _drain_registered_streams(
     stderr_capture: _StreamCapture,
     output_limit_bytes: int,
     deadline_monotonic: float,
+    output_observer: Callable[[], None] | None = None,
+    output_stream_observer: Callable[[BoundedSubprocessOutputStream], None] | None = None,
+    session_projector: AgentSessionJsonlProjector | None = None,
 ) -> bool:
     """Hash every remaining byte and observe EOF for both nonblocking pipes."""
 
@@ -463,6 +561,9 @@ def _drain_registered_streams(
                 stderr_capture=stderr_capture,
                 output_limit_bytes=output_limit_bytes,
                 read_size=_READ_CHUNK_SIZE,
+                output_observer=output_observer,
+                output_stream_observer=output_stream_observer,
+                session_projector=session_projector,
             )
     return True
 
@@ -493,6 +594,9 @@ def _collect_termination_proof(
     stderr_capture: _StreamCapture,
     output_limit_bytes: int,
     deadline_monotonic: float,
+    output_observer: Callable[[], None] | None = None,
+    output_stream_observer: Callable[[BoundedSubprocessOutputStream], None] | None = None,
+    session_projector: AgentSessionJsonlProjector | None = None,
 ) -> tuple[bool, bool, bool]:
     streams_drained = _drain_registered_streams(
         selector,
@@ -501,6 +605,9 @@ def _collect_termination_proof(
         stderr_capture=stderr_capture,
         output_limit_bytes=output_limit_bytes,
         deadline_monotonic=deadline_monotonic,
+        output_observer=output_observer,
+        output_stream_observer=output_stream_observer,
+        session_projector=session_projector,
     )
     process_reaped = _reap_process(process, deadline_monotonic=deadline_monotonic)
     process_group_quiescent = _wait_for_process_group_quiescence(

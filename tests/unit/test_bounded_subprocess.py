@@ -10,10 +10,16 @@ from agent_memory_lab.execution import bounded_subprocess
 from agent_memory_lab.execution.bounded_subprocess import (
     BoundedSubprocessEvidenceUnproven,
     BoundedSubprocessOutputLimitExceeded,
+    BoundedSubprocessOutputStream,
     BoundedSubprocessTimeoutExpired,
     run_bounded_subprocess,
 )
 from agent_memory_lab.execution.host_deadline import HostDeadlineExpired
+from agent_memory_lab.execution.agent_session_trace import (
+    AgentSessionEventKind,
+    AgentSessionJsonlProjector,
+    AgentSessionProtocol,
+)
 
 
 def test_completed_process_records_exact_stream_evidence() -> None:
@@ -44,6 +50,80 @@ def test_completed_process_records_exact_stream_evidence() -> None:
     assert result.output_evidence.process_reaped
     assert result.output_evidence.streams_drained
     assert result.output_evidence.process_group_quiescent
+
+
+def test_completed_process_reports_payload_free_stream_activity() -> None:
+    observations: list[None] = []
+    streams: list[BoundedSubprocessOutputStream] = []
+
+    result = run_bounded_subprocess(
+        (
+            sys.executable,
+            "-c",
+            "import os; os.write(1, b'private-output'); os.write(2, b'private-error')",
+        ),
+        timeout_seconds=2.0,
+        termination_timeout_seconds=1.0,
+        output_limit_bytes=64,
+        output_observer=lambda: observations.append(None),
+        output_stream_observer=streams.append,
+    )
+
+    assert result.returncode == 0
+    assert observations
+    assert all(item is None for item in observations)
+    assert sorted(stream.value for stream in streams) == ["stderr", "stdout"]
+
+
+def test_silent_running_process_reports_payload_free_health_activity() -> None:
+    observations: list[None] = []
+
+    result = run_bounded_subprocess(
+        (
+            sys.executable,
+            "-c",
+            "import time; time.sleep(0.12)",
+        ),
+        timeout_seconds=2.0,
+        termination_timeout_seconds=1.0,
+        output_limit_bytes=64,
+        process_running_observer=lambda: observations.append(None),
+        process_running_observation_interval_seconds=0.02,
+    )
+
+    assert result.returncode == 0
+    assert len(observations) >= 2
+    assert all(item is None for item in observations)
+
+
+def test_completed_process_streams_stdout_only_to_exact_safe_session_projector() -> None:
+    canary = "PRIVATE_SESSION_PAYLOAD_MUST_NOT_CROSS"
+    observations: list[AgentSessionEventKind] = []
+    projector = AgentSessionJsonlProjector(
+        protocol=AgentSessionProtocol.CODEX_JSONL,
+        observer=lambda event: observations.append(event.kind),
+    )
+
+    result = run_bounded_subprocess(
+        (
+            sys.executable,
+            "-c",
+            (
+                "import json,sys;"
+                f"print(json.dumps({{'type':'thread.started','thread_id':{canary!r}}}));"
+                f"sys.stderr.write({canary!r})"
+            ),
+        ),
+        timeout_seconds=2.0,
+        termination_timeout_seconds=1.0,
+        output_limit_bytes=4_096,
+        session_projector=projector,
+    )
+    projector.finish()
+
+    assert result.returncode == 0
+    assert observations == [AgentSessionEventKind.SESSION_INITIALIZED]
+    assert canary not in repr(observations)
 
 
 def test_completed_process_receives_only_bounded_immutable_stdin() -> None:

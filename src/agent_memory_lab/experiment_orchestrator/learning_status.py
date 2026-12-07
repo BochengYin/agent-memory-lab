@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from math import isclose
+from math import isclose, isfinite
 from typing import Any
 
 from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
@@ -16,6 +16,7 @@ from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     LearningSequenceFinished,
     LearningSequencePartial,
     LearningSequenceResult,
+    LearningSignalObservation,
 )
 from agent_memory_lab.experiment_orchestrator.learning_evidence_encoder import (
     seal_learning_position_result,
@@ -26,9 +27,15 @@ from agent_memory_lab.experiment_orchestrator.learning_manifest import (
     LearningProtocolManifest,
     decode_learning_protocol_manifest,
 )
+from agent_memory_lab.execution.learning_liveness import AgentPhaseStopReason
+from agent_memory_lab.model_gateway import AgentPhaseCloseFailureReason
 from agent_memory_lab.models.learning_evidence import (
     EvaluationSemanticCommitment,
     MeasuredTiming,
+    NotRunReasonCode,
+    NotRunTiming,
+    ReusedTiming,
+    TimingEvidence,
 )
 from agent_memory_lab.models.learning_execution import (
     LearningArtifactSeal,
@@ -39,7 +46,10 @@ from agent_memory_lab.models.learning_execution import (
     LearningNotStartedRunSuffix,
     LearningPartialReason,
     LearningPartialRunCommitment,
+    LearningPartialSubreason,
     LearningPositionCommitment,
+    LearningRunObservabilityProjection,
+    LearningTimingProjection,
 )
 from agent_memory_lab.models.learning_plan import LearningRunPlan, learning_run_plan_sha256
 from agent_memory_lab.models.learning_protocol import (
@@ -48,9 +58,9 @@ from agent_memory_lab.models.learning_protocol import (
 )
 from agent_memory_lab.models.policies import PhaseDeadlinePolicy
 
-LEARNING_EXECUTION_STATUS_SCHEMA_VERSION = (
-    "agent-memory-lab.learning-execution-status/v1"
-)
+LEARNING_EXECUTION_STATUS_SCHEMA_VERSION = "agent-memory-lab.learning-execution-status/v3"
+_LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1 = "agent-memory-lab.learning-execution-status/v1"
+_LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V2 = "agent-memory-lab.learning-execution-status/v2"
 LEARNING_EXECUTION_WORKFLOW = "evaluation_driven_learning"
 _MAX_CANONICAL_ARTIFACT_BYTES = 1024 * 1024
 
@@ -117,6 +127,7 @@ def build_learning_completed_run_commitment(
             build_learning_position_commitment(position) for position in result.positions
         ),
         evidence=seal_learning_sequence_finished(result),
+        observability=build_learning_run_observability_projection(result),
     )
 
 
@@ -141,9 +152,10 @@ def build_learning_partial_run_commitment(
             "partial learning result active position is absent from the manifest"
         )
     expected_completed = plan.task_positions[: result.active_task_position - 1]
-    if tuple(
-        position.task_position for position in result.completed_positions
-    ) != expected_completed:
+    if (
+        tuple(position.task_position for position in result.completed_positions)
+        != expected_completed
+    ):
         raise LearningStatusWireError(
             "partial learning result does not match the manifest position prefix"
         )
@@ -158,9 +170,7 @@ def build_learning_partial_run_commitment(
             learning_policy=learning_policy,
             phase_deadline_policy=phase_deadline_policy,
         )
-    active_semantics = plan.position(
-        result.active_task_position
-    ).evaluation_semantic_commitment
+    active_semantics = plan.position(result.active_task_position).evaluation_semantic_commitment
     for attempt in result.active_position_evidence.attempts:
         if attempt.candidate.semantic_commitment != active_semantics:
             raise LearningStatusWireError(
@@ -172,10 +182,7 @@ def build_learning_partial_run_commitment(
             phase_deadline_policy=phase_deadline_policy,
         )
     active_candidate = result.active_position_evidence.active_candidate
-    if (
-        active_candidate is not None
-        and active_candidate.semantic_commitment != active_semantics
-    ):
+    if active_candidate is not None and active_candidate.semantic_commitment != active_semantics:
         raise LearningStatusWireError(
             "partial active candidate evaluator semantics drift from the manifest"
         )
@@ -197,9 +204,7 @@ def build_learning_partial_run_commitment(
         or diagnostic_stop.no_progress_timeout_seconds
         != learning_policy.diagnostic.no_progress_timeout_seconds
     ):
-        raise LearningStatusWireError(
-            "diagnostic stop policy drifted from the manifest"
-        )
+        raise LearningStatusWireError("diagnostic stop policy drifted from the manifest")
     if result.close_evidence is not None:
         _validate_close_manifest_deadlines(
             result.close_evidence,
@@ -207,10 +212,7 @@ def build_learning_partial_run_commitment(
         )
     stop_lifecycle = result.active_position_evidence.diagnostic_stop_lifecycle
     if stop_lifecycle is not None and not isclose(
-        (
-            stop_lifecycle.aggregate_deadline_monotonic
-            - stop_lifecycle.aggregate_started_monotonic
-        ),
+        (stop_lifecycle.aggregate_deadline_monotonic - stop_lifecycle.aggregate_started_monotonic),
         phase_deadline_policy.agent_phase_close_timeout_seconds,
         rel_tol=0.0,
         abs_tol=1e-9,
@@ -223,11 +225,216 @@ def build_learning_partial_run_commitment(
         manifest_ordinal=plan.planned_ordinal,
         active_task_position=result.active_task_position,
         completed_positions=tuple(
-            build_learning_position_commitment(position)
-            for position in result.completed_positions
+            build_learning_position_commitment(position) for position in result.completed_positions
         ),
         evidence=seal_learning_sequence_partial(result),
+        observability=build_learning_run_observability_projection(result),
     )
+
+
+def build_learning_run_observability_projection(
+    result: LearningSequenceResult,
+) -> LearningRunObservabilityProjection:
+    """Reduce one sequence to payload-free counts and typed timing aggregates."""
+
+    if type(result) not in (LearningSequenceFinished, LearningSequencePartial):
+        raise TypeError("result must be an exact LearningSequenceResult")
+    positions = (
+        result.positions if type(result) is LearningSequenceFinished else result.completed_positions
+    )
+    active = None if type(result) is LearningSequenceFinished else result.active_position_evidence
+    attempts = tuple(attempt for position in positions for attempt in position.attempts) + (
+        () if active is None else active.attempts
+    )
+    candidates = tuple(attempt.candidate for attempt in attempts)
+    if active is not None and active.active_candidate is not None:
+        candidates += (active.active_candidate,)
+
+    active_attempt_id = None
+    if active is not None:
+        if active.diagnostic_failure is not None:
+            active_attempt_id = active.diagnostic_failure.attempt_id
+        elif active.diagnostic_stop_identity is not None:
+            active_attempt_id = active.diagnostic_stop_identity.attempt_id
+        elif active.active_candidate is not None:
+            active_attempt_id = active.active_candidate.attempt_id
+
+    agent_seconds = tuple(candidate.timing.duration_seconds for candidate in candidates)
+    if active is not None and active.diagnostic_stop is not None:
+        agent_seconds += (
+            active.diagnostic_stop.stopped_monotonic - active.diagnostic_stop.started_monotonic,
+        )
+    if active is not None and active.diagnostic_failure is not None:
+        agent_seconds += (active.diagnostic_failure.timing.duration_seconds,)
+
+    evaluation_timings: tuple[TimingEvidence, ...] = tuple(
+        attempt.evaluation.timing
+        if attempt.evaluation is not None
+        else attempt.evaluation_reuse.timing
+        for attempt in attempts
+        if attempt.evaluation is not None or attempt.evaluation_reuse is not None
+    )
+    if active is not None and active.evaluation_failure_timing is not None:
+        evaluation_timings += (active.evaluation_failure_timing,)
+    elif active_attempt_id is not None:
+        evaluation_timings += (
+            NotRunTiming(
+                evidence_id=f"evaluation-not-run:{active_attempt_id}",
+                reason_code=NotRunReasonCode.INFRASTRUCTURE_FAILURE,
+            ),
+        )
+    capture_timings: tuple[TimingEvidence, ...] = tuple(
+        position.capture_timing for position in positions
+    )
+    captures = tuple(position.capture for position in positions if position.capture is not None)
+    if active is not None:
+        if active.capture is not None:
+            capture_timings += (active.capture.timing,)
+            captures += (active.capture,)
+        elif active.capture_failure is not None:
+            capture_timings += (active.capture_failure.timing,)
+
+    closes = tuple(position.close_evidence for position in positions)
+    if type(result) is LearningSequencePartial and result.close_evidence is not None:
+        closes += (result.close_evidence,)
+    cleanup_timings: tuple[TimingEvidence, ...] = tuple(
+        timing
+        for close in closes
+        for timing in (
+            close.agent_phase_close_timing,
+            close.finalization_timing,
+            close.memory_cleanup_timing,
+            close.environment_close_timing,
+        )
+    )
+
+    recall_opportunities, recall_observed, application_observed = _learning_signal_counts(
+        result, captures
+    )
+    return LearningRunObservabilityProjection(
+        diagnostic_attempt_count=len(attempts) + (active_attempt_id is not None),
+        fresh_evaluation_count=sum(attempt.evaluation is not None for attempt in attempts)
+        + (active is not None and active.evaluation_failure_timing is not None),
+        reused_evaluation_count=sum(attempt.evaluation_reuse is not None for attempt in attempts),
+        capture_attempt_count=sum(type(timing) is MeasuredTiming for timing in capture_timings),
+        memory_write_observed_count=sum(capture.memory_write_observed for capture in captures),
+        n_plus_1_recall_opportunity_count=recall_opportunities,
+        n_plus_1_recall_observed_count=recall_observed,
+        n_plus_1_application_opportunity_count=recall_opportunities,
+        n_plus_1_application_observed_count=application_observed,
+        agent_timing=LearningTimingProjection(
+            measured_count=len(agent_seconds),
+            measured_seconds=float(sum(agent_seconds)),
+            reused_count=0,
+            not_run_count=0,
+        ),
+        evaluation_timing=_timing_projection(evaluation_timings),
+        capture_timing=_timing_projection(capture_timings),
+        cleanup_timing=_timing_projection(cleanup_timings),
+        partial_reason=(None if type(result) is LearningSequenceFinished else result.failure_code),
+        partial_subreason=(
+            None
+            if type(result) is LearningSequenceFinished
+            else _learning_partial_subreason(result)
+        ),
+    )
+
+
+def _learning_partial_subreason(
+    result: LearningSequencePartial,
+) -> LearningPartialSubreason | None:
+    active = result.active_position_evidence
+    close = result.close_evidence
+    if (
+        result.failure_code is LearningPartialReason.POSITION_CLOSE_UNPROVEN
+        and close is not None
+        and close.memory_cleanup_failure_reasons
+    ):
+        return LearningPartialSubreason(close.memory_cleanup_failure_reasons[0].value)
+    if (
+        result.failure_code is LearningPartialReason.POSITION_CLOSE_UNPROVEN
+        and close is not None
+        and close.agent_phase_close_failure_reason
+        is AgentPhaseCloseFailureReason.RESPONSE_STREAM_INCOMPLETE
+    ):
+        return LearningPartialSubreason.AGENT_PHASE_CLOSE_RESPONSE_STREAM_INCOMPLETE
+    if (
+        active.diagnostic_failure is not None
+        and active.diagnostic_failure.agent_failure_reason is not None
+    ):
+        return active.diagnostic_failure.agent_failure_reason
+    if active.diagnostic_stop is not None:
+        if active.diagnostic_stop.reason is AgentPhaseStopReason.NO_PROGRESS_TIMEOUT:
+            return LearningPartialSubreason.DIAGNOSTIC_NO_PROGRESS_TIMEOUT
+        if active.diagnostic_stop.reason is AgentPhaseStopReason.ABSOLUTE_TIMEOUT:
+            return LearningPartialSubreason.DIAGNOSTIC_ABSOLUTE_TIMEOUT
+    if active.position_environment_open_failure_reason is not None:
+        return active.position_environment_open_failure_reason
+    if active.candidate_snapshot_failure_reason is not None:
+        return LearningPartialSubreason(active.candidate_snapshot_failure_reason.value)
+    return None
+
+
+def _timing_projection(
+    timings: tuple[TimingEvidence, ...],
+) -> LearningTimingProjection:
+    return LearningTimingProjection(
+        measured_count=sum(type(timing) is MeasuredTiming for timing in timings),
+        measured_seconds=sum(
+            timing.duration_seconds for timing in timings if type(timing) is MeasuredTiming
+        )
+        + 0.0,
+        reused_count=sum(type(timing) is ReusedTiming for timing in timings),
+        not_run_count=sum(type(timing) is NotRunTiming for timing in timings),
+    )
+
+
+def _learning_signal_counts(
+    result: LearningSequenceResult,
+    captures: tuple[LearningCaptureEvidence, ...],
+) -> tuple[int, int, int]:
+    written_captures = tuple(capture for capture in captures if capture.memory_write_observed)
+    if type(result) is LearningSequenceFinished:
+        return (
+            sum(trace.observed_task_position is not None for trace in result.learning_traces),
+            sum(
+                trace.recalled_at_next_position is LearningSignalObservation.OBSERVED
+                for trace in result.learning_traces
+            ),
+            sum(
+                trace.applied_at_next_position is LearningSignalObservation.OBSERVED
+                for trace in result.learning_traces
+            ),
+        )
+
+    candidates_by_position = {
+        position.task_position: tuple(attempt.candidate for attempt in position.attempts)
+        for position in result.completed_positions
+    }
+    active_candidates = tuple(
+        attempt.candidate for attempt in result.active_position_evidence.attempts
+    ) + (
+        (result.active_position_evidence.active_candidate,)
+        if result.active_position_evidence.active_candidate is not None
+        else ()
+    )
+    if active_candidates:
+        candidates_by_position[result.active_task_position] = active_candidates
+    opportunities = 0
+    recalled = 0
+    applied = 0
+    for capture in written_captures:
+        candidates = candidates_by_position.get(capture.task_position + 1, ())
+        if not candidates:
+            continue
+        opportunities += 1
+        recalled += any(
+            capture.capture_id in candidate.recalled_capture_ids for candidate in candidates
+        )
+        applied += any(
+            capture.capture_id in candidate.applied_capture_ids for candidate in candidates
+        )
+    return opportunities, recalled, applied
 
 
 def build_learning_execution_status(
@@ -257,9 +464,7 @@ def build_learning_execution_status(
     results_by_id: dict[str, LearningSequenceResult] = {}
     for result in results:
         if result.run_id not in plans_by_id:
-            raise LearningStatusWireError(
-                "learning result run id is not present in the manifest"
-            )
+            raise LearningStatusWireError("learning result run id is not present in the manifest")
         if result.run_id in results_by_id:
             raise LearningStatusWireError("learning result run ids must be unique")
         results_by_id[result.run_id] = result
@@ -314,9 +519,7 @@ def build_learning_execution_status(
         )
     else:
         partial_results = tuple(
-            result
-            for result in results_by_id.values()
-            if type(result) is LearningSequencePartial
+            result for result in results_by_id.values() if type(result) is LearningSequencePartial
         )
         status = LearningExecutionPartial(
             manifest_source=manifest_source,
@@ -356,8 +559,7 @@ def _validate_position_manifest_evidence(
     phase_deadline_policy: PhaseDeadlinePolicy,
 ) -> None:
     if any(
-        attempt.candidate.semantic_commitment != expected_semantics
-        for attempt in position.attempts
+        attempt.candidate.semantic_commitment != expected_semantics for attempt in position.attempts
     ):
         raise LearningStatusWireError(
             "completed position evaluator semantics drift from the manifest"
@@ -391,9 +593,7 @@ def _validate_attempt_manifest_policy(
         and attempt.evaluation.timing.duration_seconds
         > phase_deadline_policy.evaluation_phase_timeout_seconds
     ):
-        raise LearningStatusWireError(
-            "evaluation timing exceeds the manifest phase deadline"
-        )
+        raise LearningStatusWireError("evaluation timing exceeds the manifest phase deadline")
 
 
 def _validate_candidate_manifest_policy(
@@ -405,9 +605,7 @@ def _validate_candidate_manifest_policy(
         or candidate.absolute_timeout_seconds != policy.absolute_timeout_seconds
         or candidate.no_progress_timeout_seconds != policy.no_progress_timeout_seconds
     ):
-        raise LearningStatusWireError(
-            "diagnostic candidate policy drifted from the manifest"
-        )
+        raise LearningStatusWireError("diagnostic candidate policy drifted from the manifest")
 
 
 def _validate_capture_manifest_policy(
@@ -420,9 +618,7 @@ def _validate_capture_manifest_policy(
     ):
         raise LearningStatusWireError("capture policy drifted from the manifest")
     if capture.timing.duration_seconds > policy.absolute_timeout_seconds:
-        raise LearningStatusWireError(
-            "capture timing exceeds the manifest absolute timeout"
-        )
+        raise LearningStatusWireError("capture timing exceeds the manifest absolute timeout")
 
 
 def _validate_close_manifest_deadlines(
@@ -435,11 +631,10 @@ def _validate_close_manifest_deadlines(
         (close.environment_close_timing, policy.environment_close_timeout_seconds),
     )
     aggregate_deadline = sum(deadline for _, deadline in phase_deadlines)
-    if not close.diagnostic_stop_lifecycle_reused:
-        if type(close.agent_phase_close_timing) is not MeasuredTiming:
-            raise LearningStatusWireError(
-                "normal Agent close timing drifted from the manifest"
-            )
+    if (
+        not close.diagnostic_stop_lifecycle_reused
+        and type(close.agent_phase_close_timing) is MeasuredTiming
+    ):
         phase_deadlines = (
             (
                 close.agent_phase_close_timing,
@@ -449,12 +644,8 @@ def _validate_close_manifest_deadlines(
         )
         aggregate_deadline += policy.agent_phase_close_timeout_seconds
     if close.timing.duration_seconds > aggregate_deadline:
-        raise LearningStatusWireError(
-            "position close timing exceeds manifest lifecycle deadlines"
-        )
-    if any(
-        timing.duration_seconds > deadline for timing, deadline in phase_deadlines
-    ):
+        raise LearningStatusWireError("position close timing exceeds manifest lifecycle deadlines")
+    if any(timing.duration_seconds > deadline for timing, deadline in phase_deadlines):
         raise LearningStatusWireError(
             "position lifecycle phase timing exceeds its manifest deadline"
         )
@@ -465,10 +656,11 @@ def encode_learning_execution_status(status: LearningExecutionStatus) -> bytes:
 
     if type(status) not in (LearningExecutionCompleted, LearningExecutionPartial):
         raise TypeError("status must be an exact LearningExecutionStatus")
+    schema_version = _status_schema_version(status)
     payload = (
-        _completed_payload(status)
+        _completed_payload(status, schema_version=schema_version)
         if type(status) is LearningExecutionCompleted
-        else _partial_payload(status)
+        else _partial_payload(status, schema_version=schema_version)
     )
     return _canonical_bytes(payload)
 
@@ -482,16 +674,26 @@ def decode_learning_execution_status(
 
     try:
         raw = _strict_canonical_json(encoded)
+        schema_version = _require_string(raw.get("schema_version"), "schema_version")
+        if schema_version not in (
+            _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1,
+            _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V2,
+            LEARNING_EXECUTION_STATUS_SCHEMA_VERSION,
+        ):
+            raise LearningStatusWireError("learning status schema_version is invalid")
         status_name = _require_string(raw.get("status"), "status")
         if status_name == "completed":
-            status = _decode_completed(raw)
+            status = _decode_completed(raw, schema_version=schema_version)
         elif status_name == "partial":
-            status = _decode_partial(raw)
+            status = _decode_partial(raw, schema_version=schema_version)
         else:
             raise LearningStatusWireError("learning status has an unexpected schema")
         if status.manifest_source != build_learning_manifest_source_seal(manifest_bytes):
             raise LearningStatusWireError("learning manifest bytes drift from status")
-        if encode_learning_execution_status(status) != encoded:
+        if (
+            schema_version != _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V2
+            and encode_learning_execution_status(status) != encoded
+        ):
             raise LearningStatusWireError("learning status bytes are not canonical")
         validate_learning_execution_status_for_manifest(
             status,
@@ -532,9 +734,7 @@ def _validate_completed_manifest_partition(
     if tuple(run.run_id for run in status.completed_runs) != tuple(
         run.run_id for run in manifest.runs
     ):
-        raise LearningStatusWireError(
-            "completed status must exactly cover manifest run ids"
-        )
+        raise LearningStatusWireError("completed status must exactly cover manifest run ids")
     for commitment, plan in zip(status.completed_runs, manifest.runs, strict=True):
         _validate_completed_run_against_plan(commitment, plan)
 
@@ -586,10 +786,7 @@ def _validate_partial_manifest_partition(
         run_state[plan.run_id] = "not_started"
 
     for lane in manifest.lane_protocol.lanes:
-        lane_states = tuple(
-            run_state[run_id]
-            for run_id in lane.ordered_run_ids
-        )
+        lane_states = tuple(run_state[run_id] for run_id in lane.ordered_run_ids)
         _validate_lane_state_order(lane_states)
 
 
@@ -598,13 +795,9 @@ def _validate_completed_run_against_plan(
     plan: LearningRunPlan,
 ) -> None:
     _validate_run_identity(commitment.run_id, commitment.manifest_ordinal, plan)
-    positions = tuple(
-        position.task_position for position in commitment.completed_positions
-    )
+    positions = tuple(position.task_position for position in commitment.completed_positions)
     if positions != plan.task_positions:
-        raise LearningStatusWireError(
-            "completed run position coverage drifts from the manifest"
-        )
+        raise LearningStatusWireError("completed run position coverage drifts from the manifest")
 
 
 def _validate_partial_run_against_plan(
@@ -614,9 +807,7 @@ def _validate_partial_run_against_plan(
 ) -> None:
     _validate_run_identity(commitment.run_id, commitment.manifest_ordinal, plan)
     if commitment.active_task_position not in plan.task_positions:
-        raise LearningStatusWireError(
-            "partial run active position is not present in the manifest"
-        )
+        raise LearningStatusWireError("partial run active position is not present in the manifest")
     completed_positions = tuple(
         position.task_position for position in commitment.completed_positions
     )
@@ -633,9 +824,7 @@ def _validate_partial_run_against_plan(
             )
         return
     if suffix is None:
-        raise LearningStatusWireError(
-            "partial run is missing its exact manifest NotStarted suffix"
-        )
+        raise LearningStatusWireError("partial run is missing its exact manifest NotStarted suffix")
     _validate_suffix_identity(suffix.run_id, suffix.manifest_ordinal, plan)
     if suffix.task_positions != expected_not_started:
         raise LearningStatusWireError(
@@ -664,30 +853,45 @@ def _validate_suffix_identity(
 
 
 def _validate_lane_state_order(states: tuple[str, ...]) -> None:
-    phase = "completed"
+    not_started_seen = False
     for state in states:
-        if state == "completed":
-            if phase != "completed":
-                raise LearningStatusWireError(
-                    "learning status violates manifest lane order"
-                )
-        elif state == "partial":
-            if phase != "completed":
-                raise LearningStatusWireError(
-                    "learning status violates manifest lane order"
-                )
-            phase = "partial"
-        else:
-            phase = "not_started"
+        if state == "not_started":
+            not_started_seen = True
+            continue
+        if state not in {"completed", "partial"} or not_started_seen:
+            raise LearningStatusWireError("learning status violates manifest lane order")
 
 
-def _completed_payload(status: LearningExecutionCompleted) -> dict[str, Any]:
+def _status_schema_version(status: LearningExecutionStatus) -> str:
+    commitments = status.completed_runs + (
+        () if type(status) is LearningExecutionCompleted else status.partial_runs
+    )
+    projection_presence = tuple(run.observability is not None for run in commitments)
+    if projection_presence and not all(projection_presence):
+        if any(projection_presence):
+            raise LearningStatusWireError(
+                "learning status cannot mix projected and legacy run commitments"
+            )
+        return _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1
+    if projection_presence and not any(projection_presence):
+        return _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1
+    return LEARNING_EXECUTION_STATUS_SCHEMA_VERSION
+
+
+def _completed_payload(
+    status: LearningExecutionCompleted,
+    *,
+    schema_version: str,
+) -> dict[str, Any]:
     return {
-        "schema_version": LEARNING_EXECUTION_STATUS_SCHEMA_VERSION,
+        "schema_version": schema_version,
         "workflow": LEARNING_EXECUTION_WORKFLOW,
         "status": "completed",
         "manifest_source": _seal_payload(status.manifest_source),
-        "completed_runs": [_completed_run_payload(run) for run in status.completed_runs],
+        "completed_runs": [
+            _completed_run_payload(run, schema_version=schema_version)
+            for run in status.completed_runs
+        ],
         "remaining_not_started": [],
         "protocol_complete": status.protocol_complete,
         "memory_audit_completed": status.memory_audit_completed,
@@ -697,14 +901,23 @@ def _completed_payload(status: LearningExecutionCompleted) -> dict[str, Any]:
     }
 
 
-def _partial_payload(status: LearningExecutionPartial) -> dict[str, Any]:
+def _partial_payload(
+    status: LearningExecutionPartial,
+    *,
+    schema_version: str,
+) -> dict[str, Any]:
     return {
-        "schema_version": LEARNING_EXECUTION_STATUS_SCHEMA_VERSION,
+        "schema_version": schema_version,
         "workflow": LEARNING_EXECUTION_WORKFLOW,
         "status": "partial",
         "manifest_source": _seal_payload(status.manifest_source),
-        "completed_runs": [_completed_run_payload(run) for run in status.completed_runs],
-        "partial_runs": [_partial_run_payload(run) for run in status.partial_runs],
+        "completed_runs": [
+            _completed_run_payload(run, schema_version=schema_version)
+            for run in status.completed_runs
+        ],
+        "partial_runs": [
+            _partial_run_payload(run, schema_version=schema_version) for run in status.partial_runs
+        ],
         "remaining_not_started": [
             {
                 "run_id": suffix.run_id,
@@ -722,8 +935,12 @@ def _partial_payload(status: LearningExecutionPartial) -> dict[str, Any]:
     }
 
 
-def _completed_run_payload(run: LearningCompletedRunCommitment) -> dict[str, Any]:
-    return {
+def _completed_run_payload(
+    run: LearningCompletedRunCommitment,
+    *,
+    schema_version: str,
+) -> dict[str, Any]:
+    payload = {
         "run_id": run.run_id,
         "manifest_ordinal": run.manifest_ordinal,
         "completed_positions": [
@@ -735,10 +952,19 @@ def _completed_run_payload(run: LearningCompletedRunCommitment) -> dict[str, Any
         ],
         "evidence": _seal_payload(run.evidence),
     }
+    if schema_version != _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1:
+        if run.observability is None:
+            raise LearningStatusWireError("projected completed run is missing observability")
+        payload["observability"] = learning_run_observability_payload(run.observability)
+    return payload
 
 
-def _partial_run_payload(run: LearningPartialRunCommitment) -> dict[str, Any]:
-    return {
+def _partial_run_payload(
+    run: LearningPartialRunCommitment,
+    *,
+    schema_version: str,
+) -> dict[str, Any]:
+    payload = {
         "run_id": run.run_id,
         "manifest_ordinal": run.manifest_ordinal,
         "active_task_position": run.active_task_position,
@@ -751,13 +977,67 @@ def _partial_run_payload(run: LearningPartialRunCommitment) -> dict[str, Any]:
         ],
         "evidence": _seal_payload(run.evidence),
     }
+    if schema_version != _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1:
+        if run.observability is None:
+            raise LearningStatusWireError("projected partial run is missing observability")
+        payload["observability"] = learning_run_observability_payload(run.observability)
+    return payload
+
+
+def learning_run_observability_payload(
+    observability: LearningRunObservabilityProjection,
+) -> dict[str, object]:
+    """Return the fixed public JSON projection without evidence identities."""
+
+    if type(observability) is not LearningRunObservabilityProjection:
+        raise TypeError("observability must be an exact LearningRunObservabilityProjection")
+    return {
+        "diagnostic_attempt_count": observability.diagnostic_attempt_count,
+        "fresh_evaluation_count": observability.fresh_evaluation_count,
+        "reused_evaluation_count": observability.reused_evaluation_count,
+        "capture_attempt_count": observability.capture_attempt_count,
+        "memory_write_observed_count": observability.memory_write_observed_count,
+        "n_plus_1_recall_opportunity_count": (observability.n_plus_1_recall_opportunity_count),
+        "n_plus_1_recall_observed_count": (observability.n_plus_1_recall_observed_count),
+        "n_plus_1_application_opportunity_count": (
+            observability.n_plus_1_application_opportunity_count
+        ),
+        "n_plus_1_application_observed_count": (observability.n_plus_1_application_observed_count),
+        "agent_timing": _timing_projection_payload(observability.agent_timing),
+        "evaluation_timing": _timing_projection_payload(observability.evaluation_timing),
+        "capture_timing": _timing_projection_payload(observability.capture_timing),
+        "cleanup_timing": _timing_projection_payload(observability.cleanup_timing),
+        "partial_reason": (
+            None if observability.partial_reason is None else observability.partial_reason.value
+        ),
+        "partial_subreason": (
+            None
+            if observability.partial_subreason is None
+            else observability.partial_subreason.value
+        ),
+    }
+
+
+def _timing_projection_payload(
+    timing: LearningTimingProjection,
+) -> dict[str, int | float]:
+    return {
+        "measured_count": timing.measured_count,
+        "measured_seconds": float(timing.measured_seconds),
+        "reused_count": timing.reused_count,
+        "not_run_count": timing.not_run_count,
+    }
 
 
 def _seal_payload(seal: LearningArtifactSeal) -> dict[str, object]:
     return {"sha256": seal.sha256, "byte_count": seal.byte_count}
 
 
-def _decode_completed(raw: dict[str, object]) -> LearningExecutionCompleted:
+def _decode_completed(
+    raw: dict[str, object],
+    *,
+    schema_version: str,
+) -> LearningExecutionCompleted:
     _require_exact_fields(
         raw,
         {
@@ -775,13 +1055,13 @@ def _decode_completed(raw: dict[str, object]) -> LearningExecutionCompleted:
         },
         "completed learning status",
     )
-    _require_header(raw, "completed")
+    _require_header(raw, "completed", schema_version=schema_version)
     if _require_list(raw["remaining_not_started"], "remaining_not_started"):
         raise LearningStatusWireError("completed status cannot retain NotStarted work")
     return LearningExecutionCompleted(
         manifest_source=_decode_seal(raw["manifest_source"], "manifest_source"),
         completed_runs=tuple(
-            _decode_completed_run(value)
+            _decode_completed_run(value, schema_version=schema_version)
             for value in _require_list(raw["completed_runs"], "completed_runs")
         ),
         protocol_complete=_require_boolean(
@@ -807,7 +1087,11 @@ def _decode_completed(raw: dict[str, object]) -> LearningExecutionCompleted:
     )
 
 
-def _decode_partial(raw: dict[str, object]) -> LearningExecutionPartial:
+def _decode_partial(
+    raw: dict[str, object],
+    *,
+    schema_version: str,
+) -> LearningExecutionPartial:
     _require_exact_fields(
         raw,
         {
@@ -827,7 +1111,7 @@ def _decode_partial(raw: dict[str, object]) -> LearningExecutionPartial:
         },
         "partial learning status",
     )
-    _require_header(raw, "partial")
+    _require_header(raw, "partial", schema_version=schema_version)
     try:
         reason = LearningPartialReason(_require_string(raw["reason"], "reason"))
     except ValueError as error:
@@ -835,11 +1119,11 @@ def _decode_partial(raw: dict[str, object]) -> LearningExecutionPartial:
     return LearningExecutionPartial(
         manifest_source=_decode_seal(raw["manifest_source"], "manifest_source"),
         completed_runs=tuple(
-            _decode_completed_run(value)
+            _decode_completed_run(value, schema_version=schema_version)
             for value in _require_list(raw["completed_runs"], "completed_runs")
         ),
         partial_runs=tuple(
-            _decode_partial_run(value)
+            _decode_partial_run(value, schema_version=schema_version)
             for value in _require_list(raw["partial_runs"], "partial_runs")
         ),
         remaining_not_started=tuple(
@@ -873,17 +1157,24 @@ def _decode_partial(raw: dict[str, object]) -> LearningExecutionPartial:
     )
 
 
-def _decode_partial_run(value: object) -> LearningPartialRunCommitment:
+def _decode_partial_run(
+    value: object,
+    *,
+    schema_version: str,
+) -> LearningPartialRunCommitment:
     raw = _require_mapping(value, "partial run")
+    fields = {
+        "run_id",
+        "manifest_ordinal",
+        "active_task_position",
+        "completed_positions",
+        "evidence",
+    }
+    if schema_version != _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1:
+        fields.add("observability")
     _require_exact_fields(
         raw,
-        {
-            "run_id",
-            "manifest_ordinal",
-            "active_task_position",
-            "completed_positions",
-            "evidence",
-        },
+        fields,
         "partial run",
     )
     return LearningPartialRunCommitment(
@@ -904,6 +1195,15 @@ def _decode_partial_run(value: object) -> LearningPartialRunCommitment:
             )
         ),
         evidence=_decode_seal(raw["evidence"], "partial run evidence"),
+        observability=(
+            None
+            if schema_version == _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1
+            else _decode_observability(
+                raw["observability"],
+                partial=True,
+                schema_version=schema_version,
+            )
+        ),
     )
 
 
@@ -927,16 +1227,23 @@ def _decode_not_started_suffix(value: object) -> LearningNotStartedRunSuffix:
     )
 
 
-def _decode_completed_run(value: object) -> LearningCompletedRunCommitment:
+def _decode_completed_run(
+    value: object,
+    *,
+    schema_version: str,
+) -> LearningCompletedRunCommitment:
     raw = _require_mapping(value, "completed run")
+    fields = {
+        "run_id",
+        "manifest_ordinal",
+        "completed_positions",
+        "evidence",
+    }
+    if schema_version != _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1:
+        fields.add("observability")
     _require_exact_fields(
         raw,
-        {
-            "run_id",
-            "manifest_ordinal",
-            "completed_positions",
-            "evidence",
-        },
+        fields,
         "completed run",
     )
     return LearningCompletedRunCommitment(
@@ -953,6 +1260,155 @@ def _decode_completed_run(value: object) -> LearningCompletedRunCommitment:
             )
         ),
         evidence=_decode_seal(raw["evidence"], "run evidence"),
+        observability=(
+            None
+            if schema_version == _LEARNING_EXECUTION_STATUS_SCHEMA_VERSION_V1
+            else _decode_observability(
+                raw["observability"],
+                partial=False,
+                schema_version=schema_version,
+            )
+        ),
+    )
+
+
+def _decode_observability(
+    value: object,
+    *,
+    partial: bool,
+    schema_version: str,
+) -> LearningRunObservabilityProjection:
+    raw = _require_mapping(value, "run observability")
+    fields = {
+        "diagnostic_attempt_count",
+        "fresh_evaluation_count",
+        "reused_evaluation_count",
+        "capture_attempt_count",
+        "memory_write_observed_count",
+        "n_plus_1_recall_opportunity_count",
+        "n_plus_1_recall_observed_count",
+        "n_plus_1_application_opportunity_count",
+        "n_plus_1_application_observed_count",
+        "agent_timing",
+        "evaluation_timing",
+        "capture_timing",
+        "cleanup_timing",
+        "partial_reason",
+    }
+    if schema_version == LEARNING_EXECUTION_STATUS_SCHEMA_VERSION:
+        fields.add("partial_subreason")
+    _require_exact_fields(
+        raw,
+        fields,
+        "run observability",
+    )
+    reason_value = raw["partial_reason"]
+    if reason_value is None:
+        reason = None
+    else:
+        try:
+            reason = LearningPartialReason(
+                _require_string(reason_value, "observability partial_reason")
+            )
+        except ValueError as error:
+            raise LearningStatusWireError("observability Partial reason is invalid") from error
+    if partial is (reason is None):
+        raise LearningStatusWireError("observability Partial reason does not match run state")
+    subreason_value = raw.get("partial_subreason")
+    if subreason_value is None:
+        subreason = None
+    else:
+        try:
+            subreason = LearningPartialSubreason(
+                _require_string(
+                    subreason_value,
+                    "observability partial_subreason",
+                )
+            )
+        except ValueError as error:
+            raise LearningStatusWireError("observability Partial subreason is invalid") from error
+    return LearningRunObservabilityProjection(
+        diagnostic_attempt_count=_require_non_negative_integer(
+            raw["diagnostic_attempt_count"],
+            "diagnostic_attempt_count",
+        ),
+        fresh_evaluation_count=_require_non_negative_integer(
+            raw["fresh_evaluation_count"],
+            "fresh_evaluation_count",
+        ),
+        reused_evaluation_count=_require_non_negative_integer(
+            raw["reused_evaluation_count"],
+            "reused_evaluation_count",
+        ),
+        capture_attempt_count=_require_non_negative_integer(
+            raw["capture_attempt_count"],
+            "capture_attempt_count",
+        ),
+        memory_write_observed_count=_require_non_negative_integer(
+            raw["memory_write_observed_count"],
+            "memory_write_observed_count",
+        ),
+        n_plus_1_recall_opportunity_count=_require_non_negative_integer(
+            raw["n_plus_1_recall_opportunity_count"],
+            "n_plus_1_recall_opportunity_count",
+        ),
+        n_plus_1_recall_observed_count=_require_non_negative_integer(
+            raw["n_plus_1_recall_observed_count"],
+            "n_plus_1_recall_observed_count",
+        ),
+        n_plus_1_application_opportunity_count=_require_non_negative_integer(
+            raw["n_plus_1_application_opportunity_count"],
+            "n_plus_1_application_opportunity_count",
+        ),
+        n_plus_1_application_observed_count=_require_non_negative_integer(
+            raw["n_plus_1_application_observed_count"],
+            "n_plus_1_application_observed_count",
+        ),
+        agent_timing=_decode_timing_projection(raw["agent_timing"], "agent_timing"),
+        evaluation_timing=_decode_timing_projection(
+            raw["evaluation_timing"],
+            "evaluation_timing",
+        ),
+        capture_timing=_decode_timing_projection(
+            raw["capture_timing"],
+            "capture_timing",
+        ),
+        cleanup_timing=_decode_timing_projection(
+            raw["cleanup_timing"],
+            "cleanup_timing",
+        ),
+        partial_reason=reason,
+        partial_subreason=subreason,
+    )
+
+
+def _decode_timing_projection(
+    value: object,
+    label: str,
+) -> LearningTimingProjection:
+    raw = _require_mapping(value, label)
+    _require_exact_fields(
+        raw,
+        {"measured_count", "measured_seconds", "reused_count", "not_run_count"},
+        label,
+    )
+    return LearningTimingProjection(
+        measured_count=_require_non_negative_integer(
+            raw["measured_count"],
+            f"{label}.measured_count",
+        ),
+        measured_seconds=_require_finite_non_negative_number(
+            raw["measured_seconds"],
+            f"{label}.measured_seconds",
+        ),
+        reused_count=_require_non_negative_integer(
+            raw["reused_count"],
+            f"{label}.reused_count",
+        ),
+        not_run_count=_require_non_negative_integer(
+            raw["not_run_count"],
+            f"{label}.not_run_count",
+        ),
     )
 
 
@@ -984,8 +1440,13 @@ def _decode_seal(value: object, label: str) -> LearningArtifactSeal:
     )
 
 
-def _require_header(raw: dict[str, object], status: str) -> None:
-    if raw["schema_version"] != LEARNING_EXECUTION_STATUS_SCHEMA_VERSION:
+def _require_header(
+    raw: dict[str, object],
+    status: str,
+    *,
+    schema_version: str,
+) -> None:
+    if raw["schema_version"] != schema_version:
         raise LearningStatusWireError("learning status schema_version is invalid")
     if raw["workflow"] != LEARNING_EXECUTION_WORKFLOW:
         raise LearningStatusWireError("learning status workflow is invalid")
@@ -1069,3 +1530,20 @@ def _require_positive_integer(value: object, label: str) -> int:
     if type(value) is not int or value <= 0:
         raise LearningStatusWireError(f"{label} must be a positive integer")
     return value
+
+
+def _require_non_negative_integer(value: object, label: str) -> int:
+    if type(value) is not int or value < 0:
+        raise LearningStatusWireError(f"{label} must be a non-negative integer")
+    return value
+
+
+def _require_finite_non_negative_number(value: object, label: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+        or value < 0
+    ):
+        raise LearningStatusWireError(f"{label} must be a finite non-negative number")
+    return float(value)

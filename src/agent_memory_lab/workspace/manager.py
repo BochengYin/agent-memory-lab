@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -24,14 +25,25 @@ from agent_memory_lab.models.benchmark import (
     MaterializedCodingTask,
     RepositoryScenario,
 )
-from agent_memory_lab.models.evaluation import GuardAssetDivergence
+from agent_memory_lab.models.evaluation import (
+    CandidateSurfaceDiagnostic,
+    CandidateSurfaceDiagnosticBranch,
+    CandidateSurfaceEntryKind,
+    GuardAssetDivergence,
+)
 from agent_memory_lab.models.memory import (
     AppliedMemorySetupRecord,
+    MemoryCleanupErrnoClass,
+    MemoryCleanupFailureOperation,
+    MemoryCleanupOperationError,
     MemoryCleanupResourceKind,
     MemoryIntegrationPoint,
     validate_strict_relative_path,
 )
 from agent_memory_lab.models.outcomes import IncidentActor
+
+
+_MEMORY_STATE_MOUNT_REMOVE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2)
 
 
 class CodingTaskMaterializationError(ValueError):
@@ -150,11 +162,18 @@ class _StateMountLifecycle:
 class WorkspaceManager:
     """Manage the ordered canonical candidate states for one RepositoryScenario run."""
 
-    def __init__(self, *, scenario: RepositoryScenario, work_root: Path) -> None:
+    def __init__(self, *, scenario: RepositoryScenario, work_root: Path,
+                 public_repository_link_scope=None) -> None:
         if not isinstance(scenario, RepositoryScenario):
             raise ValueError("scenario must be a RepositoryScenario")
         if not isinstance(work_root, Path):
             raise ValueError("work_root must be a Path")
+        if public_repository_link_scope is not None:
+            from agent_memory_lab.execution.new_five_public_links import NewFivePublicLinkScope
+            if type(public_repository_link_scope) is not NewFivePublicLinkScope:
+                raise TypeError("exact public repository link scope required")
+            public_repository_link_scope.require_scenario(scenario)
+        self._public_repository_link_scope = public_repository_link_scope
         self._scenario = scenario
         lexical_work_root = Path(os.path.abspath(work_root))
         self._work_root_is_symlink = (
@@ -255,6 +274,31 @@ class WorkspaceManager:
             raise WorkspaceMutationError("a CodingTask workspace has not been materialized")
         return self._last_materialized.coding_task.coding_task_id
 
+    def diagnostic_artifact_protected_targets(self) -> tuple[PurePosixPath, ...]:
+        """Current reservations and declared guard targets, without reading guard bodies."""
+        self._candidate_source()
+        targets = tuple(target for lifecycle in self._overlay_lifecycles.values()
+            for target in lifecycle.plan.target_paths)
+        targets += tuple(lifecycle.plan.target_path for lifecycle in self._state_mount_lifecycles.values())
+        absolute = [PurePosixPath("/workspace") / target for target in targets]
+        for guard in self._scenario.guards_for_task(self.task_position):
+            absolute.append(guard.evaluator_mount_path)
+            if guard.repository_test is not None:
+                paths = (*guard.repository_test.test_file_paths,
+                    *(PurePosixPath(value.split("::", 1)[0]) for value in
+                      (*guard.repository_test.fail_to_pass, *guard.repository_test.pass_to_pass)))
+                absolute.extend(PurePosixPath("/workspace") / path for path in paths)
+        return tuple(absolute)
+
+    def prepare_matplotlib_diagnostic_artifacts(self, *, owner, scope, bindings):
+        """Reserve an empty output mountpoint before the immutable task-entry snapshot."""
+        from agent_memory_lab.execution.new_five_matplotlib_artifacts import prepare_mountpoint
+        self._require_live_mode("prepare diagnostic output isolation")
+        scope.require_projected_repository(self._scenario, self.coding_task_id)
+        return prepare_mountpoint(owner=owner, scope=scope, task_id=self.coding_task_id,
+            candidate=self._candidate_source(), bindings=bindings,
+            protected_targets=self.diagnostic_artifact_protected_targets(), workspace_owner=self)
+
     def materialize_coding_task(self, *, task_position: int) -> MaterializedCodingTask:
         """Materialize the next task using the scenario-owned reset/continue policy."""
 
@@ -288,6 +332,8 @@ class WorkspaceManager:
             task_position=task_position,
             destination=destination,
             candidate_seed_source=seed_source,
+            **({"public_repository_link_scope": self._public_repository_link_scope}
+               if self._public_repository_link_scope is not None else {}),
         )
         self._last_materialized = materialized
         self._record_materialized_identities(materialized)
@@ -561,7 +607,13 @@ class WorkspaceManager:
                 )
             lifecycle.created_parent_paths.add(parent_path)
             lifecycle.owned_parents[parent_path] = _owned_path_identity(metadata)
-        self._validate_existing_parent_chain(plan.target_path.parent)
+        try:
+            self._validate_existing_parent_chain(plan.target_path.parent)
+        except OSError as error:
+            raise _cleanup_operation_error(
+                MemoryCleanupFailureOperation.MOUNT_PARENT_OBSERVE,
+                error,
+            ) from None
         mount_point = self._candidate_path(plan.target_path)
         if not os.path.lexists(mount_point):
             return
@@ -865,33 +917,103 @@ class WorkspaceManager:
         mount_point = self._candidate_path(plan.target_path)
         if was_applied and not os.path.lexists(mount_point):
             raise WorkspaceProtocolDivergence("applied memory state mount point disappeared")
-        if lifecycle.target_created and os.path.lexists(mount_point):
-            metadata = mount_point.lstat()
-            mode = metadata.st_mode
-            if lifecycle.owned_target is not None and not _matches_owned_identity(
-                metadata,
-                lifecycle.owned_target,
-            ):
-                raise WorkspaceProtocolDivergence("memory state mount point identity changed")
-            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
-                raise WorkspaceProtocolDivergence("memory state mount point changed type")
-            if lifecycle.owned_target is not None and stat.S_IMODE(mode) != stat.S_IMODE(
-                lifecycle.owned_target.mode
-            ):
-                raise WorkspaceProtocolDivergence("memory state mount point permissions changed")
-            try:
-                mount_point.rmdir()
-            except OSError as error:
-                if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+        parent_permission_restore: tuple[Path, _OwnedPathIdentity, int] | None = None
+        try:
+            if lifecycle.target_created and os.path.lexists(mount_point):
+                try:
+                    metadata = mount_point.lstat()
+                except OSError as error:
+                    raise _cleanup_operation_error(
+                        MemoryCleanupFailureOperation.MOUNT_POINT_OBSERVE,
+                        error,
+                    ) from None
+                mode = metadata.st_mode
+                if lifecycle.owned_target is not None and not _matches_owned_identity(
+                    metadata,
+                    lifecycle.owned_target,
+                ):
+                    raise WorkspaceProtocolDivergence("memory state mount point identity changed")
+                if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                    raise WorkspaceProtocolDivergence("memory state mount point changed type")
+                if lifecycle.owned_target is not None and stat.S_IMODE(mode) != stat.S_IMODE(
+                    lifecycle.owned_target.mode
+                ):
                     raise WorkspaceProtocolDivergence(
-                        "memory state mount point is not empty"
-                    ) from error
-                raise
-            _fsync_directory(mount_point.parent)
-        self._remove_owned_empty_parents(
-            lifecycle.created_parent_paths,
-            lifecycle.owned_parents,
-        )
+                        "memory state mount point permissions changed"
+                    )
+                try:
+                    mount_point.rmdir()
+                except OSError as error:
+                    if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                        raise WorkspaceProtocolDivergence(
+                            "memory state mount point is not empty"
+                        ) from error
+                    if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                        parent_permission_restore = (
+                            self._temporarily_restore_owned_parent_write_permission(
+                                plan.target_path.parent,
+                                created_parent_paths=lifecycle.created_parent_paths,
+                                owned_parents=lifecycle.owned_parents,
+                            )
+                        )
+                        if parent_permission_restore is not None:
+                            last_retry_error = error
+                            for retry_delay in (
+                                _MEMORY_STATE_MOUNT_REMOVE_RETRY_DELAYS_SECONDS
+                            ):
+                                time.sleep(retry_delay)
+                                self._validate_memory_state_mount_remove_retry(
+                                    mount_point=mount_point,
+                                    owned_target=lifecycle.owned_target,
+                                    parent_restore=parent_permission_restore,
+                                )
+                                try:
+                                    mount_point.rmdir()
+                                    break
+                                except OSError as retry_error:
+                                    if retry_error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                                        raise WorkspaceProtocolDivergence(
+                                            "memory state mount point is not empty"
+                                        ) from retry_error
+                                    if retry_error.errno not in (
+                                        errno.EACCES,
+                                        errno.EPERM,
+                                        errno.EROFS,
+                                    ):
+                                        raise _cleanup_operation_error(
+                                            MemoryCleanupFailureOperation.MOUNT_POINT_REMOVE,
+                                            retry_error,
+                                        ) from None
+                                    last_retry_error = retry_error
+                            else:
+                                raise _cleanup_operation_error(
+                                    MemoryCleanupFailureOperation.MOUNT_POINT_REMOVE,
+                                    last_retry_error,
+                                ) from None
+                        else:
+                            raise _cleanup_operation_error(
+                                MemoryCleanupFailureOperation.MOUNT_POINT_REMOVE,
+                                error,
+                            ) from None
+                    else:
+                        raise _cleanup_operation_error(
+                            MemoryCleanupFailureOperation.MOUNT_POINT_REMOVE,
+                            error,
+                        ) from None
+                try:
+                    _fsync_directory(mount_point.parent)
+                except OSError as error:
+                    raise _cleanup_operation_error(
+                        MemoryCleanupFailureOperation.MOUNT_PARENT_SYNC,
+                        error,
+                    ) from None
+            self._remove_owned_empty_parents(
+                lifecycle.created_parent_paths,
+                lifecycle.owned_parents,
+            )
+        finally:
+            if parent_permission_restore is not None:
+                self._restore_surviving_owned_parent_permission(parent_permission_restore)
         lifecycle.state = _ContributionLifecycleState.REMOVED
 
     def freeze_evaluation_snapshot(
@@ -920,6 +1042,8 @@ class WorkspaceManager:
             _raise_candidate_surface_divergence(
                 materialized.candidate_source,
                 materialized.candidate_source,
+                branch=CandidateSurfaceDiagnosticBranch.CANDIDATE_ROOT,
+                relative_path_observed=False,
             )
         source = candidate_source.resolve()
         if (
@@ -931,9 +1055,14 @@ class WorkspaceManager:
                 "evaluation snapshot destination must be disjoint from candidate"
             )
         destination = resolved_destination
-        unsafe_source = _first_unsafe_candidate_entry(source)
+        link_kwargs = ({"public_repository_link_scope": self._public_repository_link_scope}
+                       if self._public_repository_link_scope is not None else {})
+        unsafe_source = _first_unsafe_candidate_observation(source, **link_kwargs)
         if unsafe_source is not None:
-            _raise_candidate_surface_divergence(unsafe_source, source)
+            path, kind = unsafe_source
+            _raise_candidate_surface_divergence(path, source,
+                branch=CandidateSurfaceDiagnosticBranch.PRE_SNAPSHOT_SCAN,
+                entry_kind=kind)
         try:
             shutil.copytree(
                 source,
@@ -942,12 +1071,20 @@ class WorkspaceManager:
                 ignore=shutil.ignore_patterns(".git"),
             )
         except shutil.SpecialFileError as error:
-            _raise_candidate_surface_divergence(Path(error.args[0]), source)
+            _raise_candidate_surface_divergence(Path(error.args[0]), source,
+                branch=CandidateSurfaceDiagnosticBranch.COPY_SPECIAL_FILE,
+                entry_kind=CandidateSurfaceEntryKind.SPECIAL_FILE,
+                relative_path_observed=False)
         self._merge_workspace_bindings_into_snapshot(destination)
-        unsafe_snapshot = _first_unsafe_candidate_entry(destination)
+        unsafe_snapshot = _first_unsafe_candidate_observation(destination, **link_kwargs)
         if unsafe_snapshot is not None:
-            _raise_candidate_surface_divergence(unsafe_snapshot, destination)
+            path, kind = unsafe_snapshot
+            _raise_candidate_surface_divergence(path, destination,
+                branch=CandidateSurfaceDiagnosticBranch.POST_SNAPSHOT_SCAN,
+                entry_kind=kind)
         for path in (destination, *destination.rglob("*")):
+            if path.is_symlink() and self._public_repository_link_scope is not None:
+                continue
             mode = stat.S_IMODE(path.stat().st_mode)
             mode_without_writes = mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
             if path.is_dir():
@@ -1031,23 +1168,32 @@ class WorkspaceManager:
             candidate_target = candidate_source.joinpath(*binding.workspace_relative_target.parts)
             snapshot_target = snapshot.joinpath(*binding.workspace_relative_target.parts)
             staged_source = binding.source_path
+            diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_CANDIDATE_TARGET
+            diagnostic_kind = CandidateSurfaceEntryKind.UNAVAILABLE
             try:
                 candidate_metadata = candidate_target.lstat()
+                diagnostic_kind = _candidate_surface_entry_kind(candidate_metadata.st_mode)
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_SNAPSHOT_TARGET
                 snapshot_metadata = snapshot_target.lstat()
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_STAGED_SOURCE
                 staged_metadata = staged_source.lstat()
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_BINDING_VALIDATION
                 lifecycle = self._overlay_lifecycles[binding.contribution_id]
                 preexisting_by_path = {
                     file.target_path: file for file in lifecycle.plan.preexisting_files
                 }
                 preexisting = preexisting_by_path.get(binding.workspace_relative_target)
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_CANDIDATE_TARGET
                 if stat.S_ISLNK(candidate_metadata.st_mode) or not stat.S_ISREG(
                     candidate_metadata.st_mode
                 ):
                     raise OSError("workspace overlay candidate target changed")
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_SNAPSHOT_TARGET
                 if stat.S_ISLNK(snapshot_metadata.st_mode) or not stat.S_ISREG(
                     snapshot_metadata.st_mode
                 ):
                     raise OSError("workspace overlay snapshot target changed")
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_STAGED_SOURCE
                 if (
                     stat.S_ISLNK(staged_metadata.st_mode)
                     or not stat.S_ISREG(staged_metadata.st_mode)
@@ -1055,6 +1201,7 @@ class WorkspaceManager:
                 ):
                     raise OSError("workspace overlay staged source changed")
                 if preexisting is None:
+                    diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_PLACEHOLDER
                     owned_identity = lifecycle.owned_targets[binding.workspace_relative_target]
                     if (
                         not _matches_owned_identity(candidate_metadata, owned_identity)
@@ -1065,6 +1212,7 @@ class WorkspaceManager:
                     ):
                         raise OSError("workspace overlay placeholder changed")
                 else:
+                    diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_PREEXISTING
                     preexisting_identity = lifecycle.preexisting_targets[
                         binding.workspace_relative_target
                     ]
@@ -1079,11 +1227,14 @@ class WorkspaceManager:
                         or _hash_regular_file(snapshot_target) != preexisting.content_sha256
                     ):
                         raise OSError("preexisting workspace overlay target changed")
+                diagnostic_branch = CandidateSurfaceDiagnosticBranch.OVERLAY_STAGED_SOURCE
                 content = _read_regular_file(staged_source)
             except (KeyError, OSError):
                 _raise_candidate_surface_divergence(
                     candidate_target,
                     candidate_source,
+                    branch=diagnostic_branch,
+                    entry_kind=diagnostic_kind,
                 )
             if not hmac.compare_digest(
                 hashlib.sha256(content).hexdigest(),
@@ -1092,6 +1243,8 @@ class WorkspaceManager:
                 _raise_candidate_surface_divergence(
                     candidate_target,
                     candidate_source,
+                    branch=CandidateSurfaceDiagnosticBranch.OVERLAY_CONTENT_HASH,
+                    entry_kind=diagnostic_kind,
                 )
             snapshot_target.chmod(stat.S_IMODE(snapshot_metadata.st_mode) | stat.S_IWUSR)
             snapshot_target.write_bytes(content)
@@ -1280,7 +1433,13 @@ class WorkspaceManager:
             parent = self._candidate_path(relative_parent)
             if not os.path.lexists(parent):
                 continue
-            metadata = parent.lstat()
+            try:
+                metadata = parent.lstat()
+            except OSError as error:
+                raise _cleanup_operation_error(
+                    MemoryCleanupFailureOperation.OWNED_PARENT_OBSERVE,
+                    error,
+                ) from None
             mode = metadata.st_mode
             identity = owned_parents.get(relative_parent)
             if identity is not None and not _matches_owned_identity(metadata, identity):
@@ -1296,8 +1455,151 @@ class WorkspaceManager:
             except OSError as error:
                 if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
                     continue
-                raise
-            _fsync_directory(parent.parent)
+                raise _cleanup_operation_error(
+                    MemoryCleanupFailureOperation.OWNED_PARENT_REMOVE,
+                    error,
+                ) from None
+            try:
+                _fsync_directory(parent.parent)
+            except OSError as error:
+                raise _cleanup_operation_error(
+                    MemoryCleanupFailureOperation.OWNED_PARENT_SYNC,
+                    error,
+                ) from None
+
+    def _temporarily_restore_owned_parent_write_permission(
+        self,
+        relative_parent: PurePosixPath,
+        *,
+        created_parent_paths: set[PurePosixPath],
+        owned_parents: dict[PurePosixPath, _OwnedPathIdentity],
+    ) -> tuple[Path, _OwnedPathIdentity, int] | None:
+        if str(relative_parent) == ".":
+            identity = self._candidate_identity
+            parent = self._candidate_source()
+        else:
+            identity = (
+                owned_parents.get(relative_parent)
+                if relative_parent in created_parent_paths
+                else None
+            )
+            if identity is None:
+                identity = self._shared_owned_parent_identity(relative_parent)
+            parent = self._candidate_path(relative_parent)
+        if identity is None:
+            return None
+        try:
+            metadata = parent.lstat()
+        except OSError:
+            return None
+        if (
+            stat.S_ISLNK(metadata.st_mode)
+            or not stat.S_ISDIR(metadata.st_mode)
+            or not _matches_owned_identity(metadata, identity)
+        ):
+            raise WorkspaceProtocolDivergence("memory state mount parent identity or type changed")
+        original_mode = stat.S_IMODE(metadata.st_mode)
+        cleanup_mode = original_mode | stat.S_IWUSR | stat.S_IXUSR
+        if cleanup_mode != original_mode:
+            try:
+                parent.chmod(cleanup_mode)
+            except OSError:
+                return None
+        return parent, identity, original_mode
+
+    @staticmethod
+    def _validate_memory_state_mount_remove_retry(
+        *,
+        mount_point: Path,
+        owned_target: _OwnedPathIdentity | None,
+        parent_restore: tuple[Path, _OwnedPathIdentity, int],
+    ) -> None:
+        """Revalidate owned mount and parent identities before a delayed retry."""
+
+        if not os.path.lexists(mount_point):
+            raise WorkspaceProtocolDivergence(
+                "memory state mount point disappeared during cleanup retry"
+            )
+        try:
+            metadata = mount_point.lstat()
+        except OSError as error:
+            raise _cleanup_operation_error(
+                MemoryCleanupFailureOperation.MOUNT_POINT_OBSERVE,
+                error,
+            ) from None
+        if (
+            owned_target is None
+            or not _matches_owned_identity(metadata, owned_target)
+            or stat.S_ISLNK(metadata.st_mode)
+            or not stat.S_ISDIR(metadata.st_mode)
+            or stat.S_IMODE(metadata.st_mode) != stat.S_IMODE(owned_target.mode)
+        ):
+            raise WorkspaceProtocolDivergence(
+                "memory state mount point identity, type, or permissions changed"
+            )
+        parent, parent_identity, _original_mode = parent_restore
+        try:
+            parent_metadata = parent.lstat()
+        except OSError as error:
+            raise _cleanup_operation_error(
+                MemoryCleanupFailureOperation.MOUNT_PARENT_OBSERVE,
+                error,
+            ) from None
+        if (
+            stat.S_ISLNK(parent_metadata.st_mode)
+            or not stat.S_ISDIR(parent_metadata.st_mode)
+            or not _matches_owned_identity(parent_metadata, parent_identity)
+        ):
+            raise WorkspaceProtocolDivergence(
+                "memory state mount parent identity or type changed during cleanup retry"
+            )
+
+    def _shared_owned_parent_identity(
+        self,
+        relative_parent: PurePosixPath,
+    ) -> _OwnedPathIdentity | None:
+        identities = {
+            identity
+            for lifecycle in (
+                *self._overlay_lifecycles.values(),
+                *self._state_mount_lifecycles.values(),
+            )
+            if relative_parent in lifecycle.created_parent_paths
+            if (identity := lifecycle.owned_parents.get(relative_parent)) is not None
+        }
+        if not identities:
+            return None
+        if len(identities) != 1:
+            raise WorkspaceProtocolDivergence(
+                "memory state mount parent ownership records diverged"
+            )
+        return next(iter(identities))
+
+    @staticmethod
+    def _restore_surviving_owned_parent_permission(
+        restore: tuple[Path, _OwnedPathIdentity, int],
+    ) -> None:
+        parent, identity, original_mode = restore
+        if not os.path.lexists(parent):
+            return
+        try:
+            metadata = parent.lstat()
+            if (
+                stat.S_ISLNK(metadata.st_mode)
+                or not stat.S_ISDIR(metadata.st_mode)
+                or not _matches_owned_identity(metadata, identity)
+            ):
+                raise WorkspaceProtocolDivergence(
+                    "memory state mount parent identity or type changed during cleanup"
+                )
+            parent.chmod(original_mode)
+        except WorkspaceProtocolDivergence:
+            raise
+        except OSError as error:
+            raise _cleanup_operation_error(
+                MemoryCleanupFailureOperation.OWNED_PARENT_PERMISSION_RESTORE,
+                error,
+            ) from None
 
     @staticmethod
     def _validate_overlay_plan(plan: WorkspaceOverlayPlan) -> None:
@@ -1426,6 +1728,7 @@ def _materialize_coding_task(
     task_position: int,
     destination: Path,
     candidate_seed_source: Path | None = None,
+    public_repository_link_scope=None,
 ) -> MaterializedCodingTask:
     if task_position <= 0:
         raise CodingTaskMaterializationError(f"unknown CodingTask position: {task_position}")
@@ -1455,6 +1758,9 @@ def _materialize_coding_task(
         if candidate_seed_source is not None:
             _require_real_git_directory(seed_source, error_type=WorkspaceProtocolDivergence)
         for path in seed_source.rglob("*"):
+            if path.is_symlink() and public_repository_link_scope is not None:
+                public_repository_link_scope.validate_public_link(seed_source, path)
+                continue
             if path.is_symlink() or not (path.is_dir() or path.is_file()):
                 raise seed_error(
                     "candidate seed cannot contain symlinks or special files: "
@@ -1491,10 +1797,15 @@ def _materialize_coding_task(
             scenario=scenario,
             task=coding_task,
             candidate_source=candidate_source,
+            **({"public_repository_link_scope": public_repository_link_scope}
+               if public_repository_link_scope is not None else {}),
         )
     else:
-        shutil.copytree(seed_source, candidate_source)
-    _make_candidate_writable(candidate_source)
+        shutil.copytree(seed_source, candidate_source,
+                        **({"symlinks": True} if public_repository_link_scope is not None else {}))
+    _make_candidate_writable(candidate_source,
+        **({"public_repository_link_scope": public_repository_link_scope}
+           if public_repository_link_scope is not None else {}))
     if candidate_seed_source is None:
         _initialize_canonical_git_repository(candidate_source)
 
@@ -1526,7 +1837,8 @@ def _materialize_coding_task(
     )
 
 
-def _materialize_repository_bundle(*, scenario, task, candidate_source: Path) -> None:
+def _materialize_repository_bundle(*, scenario, task, candidate_source: Path,
+                                   public_repository_link_scope=None) -> None:
     source = task.repository_source
     if source is None:
         raise CodingTaskMaterializationError("task repository source is unavailable")
@@ -1596,11 +1908,13 @@ def _materialize_repository_bundle(*, scenario, task, candidate_source: Path) ->
                 "failed to materialize the task repository bundle"
             ) from error
         if completed.returncode != 0:
-            raise CodingTaskMaterializationError(
-                "failed to materialize the task repository bundle"
-            )
-    _dereference_internal_repository_symlinks(candidate_source)
+            raise CodingTaskMaterializationError("failed to materialize the task repository bundle")
+    if public_repository_link_scope is None:
+        _dereference_internal_repository_symlinks(candidate_source)
     for path in candidate_source.rglob("*"):
+        if path.is_symlink() and public_repository_link_scope is not None:
+            public_repository_link_scope.validate_public_link(candidate_source, path)
+            continue
         if path.is_symlink() or not (path.is_dir() or path.is_file()):
             raise CodingTaskMaterializationError(
                 "repository bundle produced a symlink or special file: "
@@ -1650,8 +1964,11 @@ def _dereference_internal_repository_symlinks(candidate_source: Path) -> None:
             ) from error
 
 
-def _make_candidate_writable(candidate_source: Path) -> None:
+def _make_candidate_writable(candidate_source: Path, *, public_repository_link_scope=None) -> None:
     for path in (candidate_source, *candidate_source.rglob("*")):
+        if path.is_symlink() and public_repository_link_scope is not None:
+            public_repository_link_scope.validate_public_link(candidate_source, path)
+            continue
         mode = stat.S_IMODE(path.stat().st_mode)
         if path.is_dir():
             path.chmod(mode | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
@@ -1710,6 +2027,20 @@ def _initialize_canonical_git_repository(candidate_source: Path) -> None:
             "--quiet",
             "--initial-branch=agent-memory-lab",
             "--template=",
+        ),
+        (
+            git_executable,
+            "config",
+            "--local",
+            "gc.auto",
+            "0",
+        ),
+        (
+            git_executable,
+            "config",
+            "--local",
+            "maintenance.auto",
+            "false",
         ),
         (
             git_executable,
@@ -1882,6 +2213,31 @@ def _fsync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
+def _cleanup_operation_error(
+    operation: MemoryCleanupFailureOperation,
+    error: OSError,
+) -> MemoryCleanupOperationError:
+    errno_classes = {
+        errno.ENOENT: MemoryCleanupErrnoClass.MISSING,
+        errno.EACCES: MemoryCleanupErrnoClass.PERMISSION,
+        errno.EPERM: MemoryCleanupErrnoClass.PERMISSION,
+        errno.EROFS: MemoryCleanupErrnoClass.PERMISSION,
+        errno.EBUSY: MemoryCleanupErrnoClass.RESOURCE_BUSY,
+        errno.EINVAL: MemoryCleanupErrnoClass.UNSUPPORTED,
+        errno.ENOTSUP: MemoryCleanupErrnoClass.UNSUPPORTED,
+        errno.EINTR: MemoryCleanupErrnoClass.INTERRUPTED,
+        errno.EIO: MemoryCleanupErrnoClass.IO,
+        errno.ENOSPC: MemoryCleanupErrnoClass.RESOURCE_EXHAUSTED,
+        errno.EDQUOT: MemoryCleanupErrnoClass.RESOURCE_EXHAUSTED,
+        errno.EMFILE: MemoryCleanupErrnoClass.RESOURCE_EXHAUSTED,
+        errno.ENFILE: MemoryCleanupErrnoClass.RESOURCE_EXHAUSTED,
+    }
+    return MemoryCleanupOperationError(
+        operation,
+        errno_classes.get(error.errno, MemoryCleanupErrnoClass.OTHER),
+    )
+
+
 def _path_sort_key(path: PurePosixPath) -> tuple[int, bytes]:
     return len(path.parts), os.fsencode(str(path))
 
@@ -1908,9 +2264,16 @@ def _raise_visible_guard_divergence(reason: str) -> None:
     )
 
 
-def _first_unsafe_candidate_entry(root: Path) -> Path | None:
-    if root.is_symlink() or not root.is_dir():
-        return root
+def _first_unsafe_candidate_entry(root: Path, *, public_repository_link_scope=None) -> Path | None:
+    observed = _first_unsafe_candidate_observation(root, public_repository_link_scope=public_repository_link_scope)
+    return observed[0] if observed is not None else None
+
+
+def _first_unsafe_candidate_observation(root: Path, *, public_repository_link_scope=None):
+    root_is_symlink = root.is_symlink()
+    if root_is_symlink or not root.is_dir():
+        return (root, CandidateSurfaceEntryKind.SYMLINK if root_is_symlink
+                else CandidateSurfaceEntryKind.ROOT_NOT_DIRECTORY)
     pending = [root]
     while pending:
         directory = pending.pop()
@@ -1918,17 +2281,51 @@ def _first_unsafe_candidate_entry(root: Path) -> Path | None:
             for entry in entries:
                 path = Path(entry.path)
                 if entry.is_symlink():
-                    return path
+                    if public_repository_link_scope is not None:
+                        try:
+                            public_repository_link_scope.validate_public_link(root, path)
+                            continue
+                        except (OSError, ValueError, RuntimeError):
+                            return path, CandidateSurfaceEntryKind.SYMLINK
+                    return path, CandidateSurfaceEntryKind.SYMLINK
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(path)
                 elif not entry.is_file(follow_symlinks=False):
-                    return path
+                    return path, CandidateSurfaceEntryKind.SPECIAL_FILE
     return None
+
+
+def _candidate_surface_entry_kind(mode: int) -> CandidateSurfaceEntryKind:
+    if stat.S_ISLNK(mode):
+        return CandidateSurfaceEntryKind.SYMLINK
+    if stat.S_ISREG(mode):
+        return CandidateSurfaceEntryKind.REGULAR_FILE
+    if stat.S_ISDIR(mode):
+        return CandidateSurfaceEntryKind.DIRECTORY
+    return CandidateSurfaceEntryKind.SPECIAL_FILE
+
+
+def _safe_candidate_surface_diagnostic(path, root, branch, entry_kind, relative_path_observed):
+    try:
+        digest = None
+        if relative_path_observed:
+            relative = path.relative_to(root)
+            if relative.parts and not relative.is_absolute() and ".." not in relative.parts:
+                digest = hashlib.sha256(b"candidate-surface-relative-path-v1\0"
+                    + os.fsencode(relative.as_posix())).hexdigest()
+        return CandidateSurfaceDiagnostic(branch, digest, entry_kind) if branch is not None else None
+    except Exception:
+        # Diagnostics must neither add IO nor replace the original guard failure.
+        return None
 
 
 def _raise_candidate_surface_divergence(
     unsafe_path: Path,
     root: Path,
+    *,
+    branch: CandidateSurfaceDiagnosticBranch | None = None,
+    entry_kind: CandidateSurfaceEntryKind = CandidateSurfaceEntryKind.UNAVAILABLE,
+    relative_path_observed: bool = True,
 ) -> None:
     try:
         displayed_path = unsafe_path.relative_to(root).as_posix()
@@ -1938,4 +2335,6 @@ def _raise_candidate_surface_divergence(
     raise GuardAssetDivergence.protected_candidate_surface(
         reason,
         actor=IncidentActor.UNKNOWN,
+        candidate_surface_diagnostic=_safe_candidate_surface_diagnostic(
+            unsafe_path, root, branch, entry_kind, relative_path_observed),
     )

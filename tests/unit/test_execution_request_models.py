@@ -9,7 +9,11 @@ from agent_memory_lab.models.execution import (
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
+from agent_memory_lab.models.learning_production import (
+    ExternallySupervisedOpenAgentPhaseRequest,
+)
 from agent_memory_lab.models.feedback import FeedbackPolicy
+from agent_memory_lab.models.learning_runtime import LearningWorkPhase
 from agent_memory_lab.models.memory import (
     MemoryMountTarget,
     MemoryStatePackageSeal,
@@ -57,6 +61,17 @@ def test_environment_requests_carry_the_resolved_policy_identity() -> None:
     assert finalization.phase_deadline_policy is resolved.phase_deadline_policy
 
 
+def test_learning_phase_belongs_to_each_agent_request_not_the_shared_environment() -> None:
+    opening = OpenCodingTaskEnvironmentRequest(
+        candidate_source=Path("candidate"),
+        task_position=1,
+        policy_resolution_id="policy-1",
+        policies=policies(),
+    )
+    assert not hasattr(opening, "learning_phase")
+    assert not hasattr(opening, "candidate_read_only")
+
+
 @pytest.mark.parametrize(
     "build",
     (
@@ -79,6 +94,39 @@ def test_environment_requests_carry_the_resolved_policy_identity() -> None:
 def test_execution_requests_reject_coerced_interface_types(build) -> None:
     with pytest.raises(ValueError):
         build()
+
+
+def test_externally_supervised_agent_request_requires_learning_phase_and_pause_signal() -> None:
+    class PauseSignal:
+        def is_set(self) -> bool:
+            return False
+
+    request = ExternallySupervisedOpenAgentPhaseRequest(
+        attempt_id="attempt-1",
+        attempt_policy=policies().attempt_policy,
+        phase_deadline_policy=policies().phase_deadline_policy,
+        learning_phase=LearningWorkPhase.DIAGNOSTIC,
+        pause_signal=PauseSignal(),
+    )
+
+    assert request.externally_supervised is True
+    assert request.learning_phase is LearningWorkPhase.DIAGNOSTIC
+    with pytest.raises(ValueError, match="learning_phase"):
+        ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id="attempt-1",
+            attempt_policy=policies().attempt_policy,
+            phase_deadline_policy=policies().phase_deadline_policy,
+            learning_phase=None,  # type: ignore[arg-type]
+            pause_signal=PauseSignal(),
+        )
+    with pytest.raises(ValueError, match="pause_signal"):
+        ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id="attempt-1",
+            attempt_policy=policies().attempt_policy,
+            phase_deadline_policy=policies().phase_deadline_policy,
+            learning_phase=LearningWorkPhase.DIAGNOSTIC,
+            pause_signal=object(),
+        )
 
 
 def test_coding_task_request_carries_frozen_harness_memory_mount_bindings() -> None:

@@ -86,7 +86,7 @@ def test_repo_owned_learning_v1_suite_loads_its_canonical_learning_policy() -> N
     policy = suite.learning_policy
     assert policy.max_diagnostic_attempts_per_coding_task == 3
     assert policy.diagnostic.effort is LearningPhaseEffort.MEDIUM
-    assert policy.diagnostic.absolute_timeout_seconds == 1200
+    assert policy.diagnostic.absolute_timeout_seconds == 1800
     assert policy.diagnostic.no_progress_timeout_seconds == 600
     assert policy.capture.effort is LearningPhaseEffort.LOW
     assert policy.capture.absolute_timeout_seconds == 90

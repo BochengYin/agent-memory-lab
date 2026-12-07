@@ -109,6 +109,8 @@ def main(
             return _resume(arguments, stdout, formal_runtime_loader)
         if arguments.command == "replay-attempt":
             return _replay_attempt(arguments, stdout)
+        if arguments.command == "learning-closed-loop":
+            return _run_learning_closed_loop(arguments, stdout)
     except (OSError, ValueError, FormalRunExecutionError) as error:
         stderr.write(f"error: {error}\n")
         return 2
@@ -251,7 +253,80 @@ def _build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--task-position", type=int, required=True)
     replay.add_argument("--attempt-number", type=int, required=True)
     replay.add_argument("--output", type=Path, required=True)
+
+    learning = commands.add_parser(
+        "learning-closed-loop",
+        help="run one bounded learning-v1 closed-loop production cycle",
+        description=(
+            "Run one exact probe, manifest, and production-dispatch cycle under "
+            "a previously authorized standing learning-v1 scope."
+        ),
+    )
+    learning.add_argument("--authorization", type=Path, required=True)
+    learning.add_argument(
+        "--authorize-exact-closed-loop-sha256",
+        required=True,
+        help="one standing authorization bound to the exact contract bytes",
+    )
+    learning.add_argument("--journal-root", type=Path, required=True)
+    learning.add_argument("--artifact-cycle-root", type=Path, required=True)
+    learning.add_argument("--private-cycle-root", type=Path, required=True)
     return parser
+
+
+def _run_learning_closed_loop(arguments, stdout: TextIO) -> int:
+    from agent_memory_lab.experiment_orchestrator.learning_closed_loop_application import (
+        run_learning_closed_loop_production_cycle,
+    )
+
+    authorization_path = arguments.authorization
+    if (
+        not isinstance(authorization_path, Path)
+        or authorization_path.is_symlink()
+        or not authorization_path.is_file()
+    ):
+        raise ValueError("closed-loop authorization path is unavailable")
+    authorization_bytes = authorization_path.read_bytes()
+    if not authorization_bytes or len(authorization_bytes) > 1024 * 1024:
+        raise ValueError("closed-loop authorization bytes are invalid")
+    outcome = run_learning_closed_loop_production_cycle(
+        authorization_bytes=authorization_bytes,
+        authorized_authorization_sha256=(
+            arguments.authorize_exact_closed_loop_sha256
+        ),
+        journal_root=Path(os.path.abspath(os.fspath(arguments.journal_root))),
+        artifact_cycle_root=Path(
+            os.path.abspath(os.fspath(arguments.artifact_cycle_root))
+        ),
+        private_cycle_root=Path(
+            os.path.abspath(os.fspath(arguments.private_cycle_root))
+        ),
+    )
+    event = outcome.terminal_event
+    stdout.write(
+        json.dumps(
+            {
+                "stage": event.stage.value,
+                "cycle_ordinal": event.cycle_ordinal,
+                "production_manifest_sha256": (
+                    event.production_manifest_sha256
+                ),
+                "run_counts": {
+                    "planned": event.planned_run_count,
+                    "started": event.started_run_count,
+                    "finished": event.finished_run_count,
+                    "partial": event.partial_run_count,
+                    "not_started": event.not_started_run_count,
+                },
+                "typed_stop_reasons": list(event.typed_stop_reasons),
+                "formal_score_allowed": False,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+    return 0
 
 
 def _add_score_inputs(parser: argparse.ArgumentParser) -> None:

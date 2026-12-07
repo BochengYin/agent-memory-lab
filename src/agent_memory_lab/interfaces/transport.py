@@ -8,6 +8,12 @@ from agent_memory_lab.models.lifecycle import LifecyclePhaseEvidence
 
 
 class AgentProcessTransport(ABC):
+    @property
+    def model_request_limit_exhausted(self) -> bool:
+        """Whether the current phase exhausted its authoritative model-request cap."""
+
+        return False
+
     @abstractmethod
     def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
         """Execute one provider process through the active phase lease."""

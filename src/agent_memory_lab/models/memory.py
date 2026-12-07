@@ -48,6 +48,110 @@ class MemoryCleanupAttribution(str, Enum):
     PROTOCOL_DIVERGENCE = "protocol_divergence"
 
 
+class MemoryCleanupFailurePoint(str, Enum):
+    """Allowlisted, payload-free surface at which reconciliation failed."""
+
+    WORKSPACE_ASSETS = "workspace_assets"
+    AGENT_INSTRUCTIONS = "agent_instructions"
+    AGENT_SKILLS = "agent_skills"
+    AGENT_TOOLS = "agent_tools"
+    AGENT_NATIVE_HOOKS = "agent_native_hooks"
+    EXTERNAL_RUNTIME = "external_runtime"
+    DURABLE_STATE = "durable_state"
+    BOUNDARY = "boundary"
+
+
+class MemoryCleanupFailureKind(str, Enum):
+    """Allowlisted failure class without paths, identities, or exception text."""
+
+    APPLIER_MISSING = "applier_missing"
+    CONTRIBUTION_REFUSED = "contribution_refused"
+    CONTRIBUTION_DEADLINE_EXPIRED = "contribution_deadline_expired"
+    CONTRIBUTION_EXCEPTION = "contribution_exception"
+    CONTRIBUTION_RESULT_INVALID = "contribution_result_invalid"
+    CONTRIBUTION_ID_MISMATCH = "contribution_id_mismatch"
+    BOUNDARY_REFUSED = "boundary_refused"
+    BOUNDARY_DEADLINE_EXPIRED = "boundary_deadline_expired"
+    BOUNDARY_EXCEPTION = "boundary_exception"
+    BOUNDARY_RESULT_INVALID = "boundary_result_invalid"
+
+
+class MemoryCleanupFailureOperation(str, Enum):
+    """Allowlisted filesystem operation without a candidate or host path."""
+
+    MOUNT_PARENT_OBSERVE = "mount_parent_observe"
+    MOUNT_POINT_OBSERVE = "mount_point_observe"
+    MOUNT_POINT_REMOVE = "mount_point_remove"
+    MOUNT_PARENT_SYNC = "mount_parent_sync"
+    OWNED_PARENT_OBSERVE = "owned_parent_observe"
+    OWNED_PARENT_REMOVE = "owned_parent_remove"
+    OWNED_PARENT_PERMISSION_RESTORE = "owned_parent_permission_restore"
+    OWNED_PARENT_SYNC = "owned_parent_sync"
+
+
+class MemoryCleanupErrnoClass(str, Enum):
+    """Coarse, payload-free errno class for a harness filesystem failure."""
+
+    MISSING = "missing"
+    PERMISSION = "permission"
+    RESOURCE_BUSY = "resource_busy"
+    UNSUPPORTED = "unsupported"
+    INTERRUPTED = "interrupted"
+    IO = "io"
+    RESOURCE_EXHAUSTED = "resource_exhausted"
+    OTHER = "other"
+
+
+class MemoryCleanupOperationError(OSError):
+    """Typed filesystem cleanup failure carrying no path or exception text."""
+
+    def __init__(
+        self,
+        operation: MemoryCleanupFailureOperation,
+        errno_class: MemoryCleanupErrnoClass,
+    ) -> None:
+        if type(operation) is not MemoryCleanupFailureOperation:
+            raise ValueError("operation must be a MemoryCleanupFailureOperation")
+        if type(errno_class) is not MemoryCleanupErrnoClass:
+            raise ValueError("errno_class must be a MemoryCleanupErrnoClass")
+        self.operation = operation
+        self.errno_class = errno_class
+        super().__init__(operation.value)
+
+
+@dataclass(frozen=True)
+class MemoryCleanupFailureObservation:
+    """Counted cleanup failure safe to expose outside the private harness."""
+
+    point: MemoryCleanupFailurePoint
+    kind: MemoryCleanupFailureKind
+    attribution: MemoryCleanupAttribution
+    occurrence_count: int = 1
+    operation: MemoryCleanupFailureOperation | None = None
+    errno_class: MemoryCleanupErrnoClass | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.point) is not MemoryCleanupFailurePoint:
+            raise ValueError("point must be a MemoryCleanupFailurePoint")
+        if type(self.kind) is not MemoryCleanupFailureKind:
+            raise ValueError("kind must be a MemoryCleanupFailureKind")
+        if type(self.attribution) is not MemoryCleanupAttribution:
+            raise ValueError("attribution must be a MemoryCleanupAttribution")
+        if type(self.occurrence_count) is not int or self.occurrence_count <= 0:
+            raise ValueError("occurrence_count must be a positive int")
+        if (self.operation is None) != (self.errno_class is None):
+            raise ValueError("operation and errno_class must both be present or absent")
+        if self.operation is not None and type(self.operation) is not MemoryCleanupFailureOperation:
+            raise ValueError("operation must be allowlisted or None")
+        if self.errno_class is not None and type(self.errno_class) is not MemoryCleanupErrnoClass:
+            raise ValueError("errno_class must be allowlisted or None")
+        if self.operation is not None and self.kind not in {
+            MemoryCleanupFailureKind.CONTRIBUTION_EXCEPTION,
+            MemoryCleanupFailureKind.BOUNDARY_EXCEPTION,
+        }:
+            raise ValueError("operation detail requires an exception failure kind")
+
+
 class MemoryCleanupResourceKind(str, Enum):
     PATH = "path"
     MANAGED_BLOCK = "managed_block"
@@ -85,9 +189,7 @@ def _validate_optional_authoritative_tool_descriptor(
 
     if integration_point is MemoryIntegrationPoint.AGENT_TOOLS:
         if type(descriptor) is not AuthoritativeToolDescriptor:
-            raise ValueError(
-                "agent tool setup entries require an AuthoritativeToolDescriptor"
-            )
+            raise ValueError("agent tool setup entries require an AuthoritativeToolDescriptor")
     elif descriptor is not None:
         raise ValueError("only agent tool setup entries may carry an AuthoritativeToolDescriptor")
 
@@ -671,6 +773,7 @@ class MemoryCleanupRecord:
     attribution: MemoryCleanupAttribution
     phase_evidence_id: str
     reason: str | None = None
+    failure_observations: tuple[MemoryCleanupFailureObservation, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("mechanism_id", "coding_task_id"):
@@ -689,6 +792,19 @@ class MemoryCleanupRecord:
             raise ValueError("phase_evidence_id must be a non-empty string")
         if self.reason is not None and (type(self.reason) is not str or not self.reason):
             raise ValueError("reason must be a non-empty string or None")
+        if type(self.failure_observations) is not tuple or any(
+            type(item) is not MemoryCleanupFailureObservation for item in self.failure_observations
+        ):
+            raise ValueError(
+                "failure_observations must contain MemoryCleanupFailureObservation values"
+            )
+        identities = tuple(
+            (item.point, item.kind, item.attribution) for item in self.failure_observations
+        )
+        if len(identities) != len(set(identities)):
+            raise ValueError("failure_observations must aggregate duplicate identities")
+        if self.status is not MemoryCleanupStatus.CLEANUP_FAILED and self.failure_observations:
+            raise ValueError("successful cleanup cannot carry failure observations")
 
     @classmethod
     def for_empty_setup(

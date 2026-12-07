@@ -10,8 +10,11 @@ from agent_memory_lab.models.learning_validation import require_positive_integer
 from agent_memory_lab.models.policies import PhaseDeadlinePolicy, PolicySource
 
 LEARNING_CAPTURE_PROMPT_TEMPLATE = (
-    "Capture the following behavior-level diagnostic in the declared durable memory "
-    "surface for use by a later CodingTask. Do not modify candidate code.\n\n"
+    "Immediately capture the following behavior-level diagnostic in the declared "
+    "durable memory surface for use by a later CodingTask. Make at most one "
+    "durable-memory update, do not investigate or explain, and terminate immediately "
+    "after that update returns. If no writable durable memory surface is declared, "
+    "terminate immediately without a write. Do not modify candidate code.\n\n"
     "{feedback}"
 )
 LEARNING_CAPTURE_PROMPT_TEMPLATE_SHA256 = hashlib.sha256(
@@ -27,6 +30,7 @@ class LearningPhaseEffort(str, Enum):
 
     LOW = "low"
     MEDIUM = "medium"
+    HIGH = "high"
 
 
 class LearningFeedbackPolicy(str, Enum):
@@ -93,7 +97,7 @@ CANONICAL_LEARNING_V1_POLICY = LearningEvaluationPolicy(
     max_diagnostic_attempts_per_coding_task=3,
     diagnostic=LearningPhasePolicy(
         effort=LearningPhaseEffort.MEDIUM,
-        absolute_timeout_seconds=1200,
+        absolute_timeout_seconds=1800,
         no_progress_timeout_seconds=600,
     ),
     capture=LearningPhasePolicy(

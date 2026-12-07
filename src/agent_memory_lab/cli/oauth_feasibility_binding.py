@@ -229,6 +229,9 @@ def build_oauth_gateway_feasibility_runtime_contract(
     oauth_gateway_contract: RuntimeContractPin,
     credential_materialization_profile: RuntimeContractPin,
     project_oauth_source_profile: RuntimeContractPin,
+    production_gateway_sidecar_source_sha256: str = (
+        PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+    ),
 ) -> RuntimeContractPin:
     """Commit the exact formal components exercised by a READY-source refresh gate."""
 
@@ -248,6 +251,10 @@ def build_oauth_gateway_feasibility_runtime_contract(
     ):
         if type(locals()[name]) is not RuntimeContractPin:
             raise TypeError(f"{name} must be a RuntimeContractPin")
+    _require_sha256(
+        production_gateway_sidecar_source_sha256,
+        "production_gateway_sidecar_source_sha256",
+    )
     contract_id = f"{coding_agent_id}-project-oauth-feasibility-runtime-v2"
     payload = {
         "schema_version": ("agent-memory-lab.oauth-gateway-feasibility-runtime/v2"),
@@ -272,7 +279,9 @@ def build_oauth_gateway_feasibility_runtime_contract(
             credential_materialization_profile
         ),
         "project_oauth_source_profile": _contract_pin_payload(project_oauth_source_profile),
-        "production_gateway_sidecar_source_sha256": (PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256),
+        "production_gateway_sidecar_source_sha256": (
+            production_gateway_sidecar_source_sha256
+        ),
         "codex_declared_gateway_invocation_profile_content_sha256": (
             CODEX_DECLARED_GATEWAY_INVOCATION_PROFILE_CONTENT_SHA256
             if provider is AgentProvider.CODEX

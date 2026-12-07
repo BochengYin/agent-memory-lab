@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import PurePosixPath
 
 from agent_memory_lab.model_gateway.attempt_grant import (
@@ -74,7 +75,7 @@ AbsoluteDeadlineCommandRunner = Callable[
     subprocess.CompletedProcess[str],
 ]
 
-GATEWAY_CONTROL_SCHEMA_VERSION = "agent-memory-lab.declared-gateway-control/v1"
+GATEWAY_CONTROL_SCHEMA_VERSION = "agent-memory-lab.declared-gateway-control/v2"
 MODEL_GATEWAY_PORT = 8080
 OAUTH_GATEWAY_PORT = 8082
 CONTROL_PORT = 8090
@@ -184,8 +185,57 @@ request.end(payload);
 """
 
 
+class GatewayControlProtocolFailureKind(str, Enum):
+    """Payload-free protocol failure categories safe for public diagnostics."""
+
+    UNCLASSIFIED = "unclassified"
+    CONTROL_OUTPUT_INVALID = "control_output_invalid"
+    RESPONSE_SCHEMA_INVALID = "response_schema_invalid"
+    PROGRESS_EVIDENCE_UNSAFE = "progress_evidence_unsafe"
+    PROGRESS_EVIDENCE_INVALID = "progress_evidence_invalid"
+
+
+class GatewayControlTransportFailureKind(str, Enum):
+    """Payload-free control transport failure categories safe for retry journals."""
+
+    UNCLASSIFIED = "unclassified"
+    TIMEOUT = "timeout"
+    INVOCATION_FAILED = "invocation_failed"
+    NONZERO_EXIT = "nonzero_exit"
+
+
 class GatewayControlProtocolError(RuntimeError):
     """The shared sidecar did not provide exact, secret-safe control evidence."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_kind: GatewayControlProtocolFailureKind = (
+            GatewayControlProtocolFailureKind.UNCLASSIFIED
+        ),
+    ) -> None:
+        if type(failure_kind) is not GatewayControlProtocolFailureKind:
+            raise ValueError("failure_kind must be a GatewayControlProtocolFailureKind")
+        self.failure_kind = failure_kind
+        super().__init__(message)
+
+
+class GatewayControlTransportError(GatewayControlProtocolError):
+    """A bounded control transport invocation failed before evidence decoding."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_kind: GatewayControlTransportFailureKind = (
+            GatewayControlTransportFailureKind.UNCLASSIFIED
+        ),
+    ) -> None:
+        if type(failure_kind) is not GatewayControlTransportFailureKind:
+            raise ValueError("failure_kind must be a GatewayControlTransportFailureKind")
+        self.failure_kind = failure_kind
+        RuntimeError.__init__(self, message)
 
 
 @dataclass(frozen=True)
@@ -516,6 +566,138 @@ class ActivatedGatewayAttempt:
                 raise ValueError(f"{name} must be finite")
         if self.agent_deadline_monotonic <= self.agent_started_monotonic:
             raise ValueError("Agent deadline must follow Agent start")
+
+
+class GatewayProgressKind(str, Enum):
+    """Payload-free model lifecycle observations emitted by the sidecar."""
+
+    MODEL_REQUEST_ADMITTED = "model_request_admitted"
+    MODEL_RESPONSE_STARTED = "model_response_started"
+    MODEL_RESPONSE_ACTIVITY = "model_response_activity"
+    MODEL_RESPONSE_COMPLETED = "model_response_completed"
+    # Historical aggregate retained for decoding older progress evidence.
+    MODEL_RESPONSE_FAILED = "model_response_failed"
+    MODEL_RESPONSE_FAILED_AUTHENTICATION = "model_response_failed_authentication"
+    MODEL_RESPONSE_FAILED_RATE_LIMITED = "model_response_failed_rate_limited"
+    MODEL_RESPONSE_FAILED_CLIENT = "model_response_failed_client"
+    MODEL_RESPONSE_FAILED_SERVER = "model_response_failed_server"
+    MODEL_RESPONSE_FAILED_UPSTREAM_TRANSPORT = (
+        "model_response_failed_upstream_transport"
+    )
+    MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE = (
+        "model_response_failed_stream_incomplete"
+    )
+    MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_AGENT_CLOSED = (
+        "model_response_failed_stream_incomplete_agent_closed"
+    )
+    MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_PROVIDER_ERROR = (
+        "model_response_failed_stream_incomplete_provider_error"
+    )
+    MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_PROVIDER_CLOSED = (
+        "model_response_failed_stream_incomplete_provider_closed"
+    )
+    MODEL_RESPONSE_FAILED_STREAM_INCOMPLETE_UNCLASSIFIED = (
+        "model_response_failed_stream_incomplete_unclassified"
+    )
+    MODEL_RESPONSE_FAILED_PROVIDER_STREAM = "model_response_failed_provider_stream"
+    MODEL_RESPONSE_FAILED_CONTRACT_INCOMPLETE = (
+        "model_response_failed_contract_incomplete"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_RESET = (
+        "model_response_transport_error_connection_reset"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_TIMEOUT = (
+        "model_response_transport_error_connection_timeout"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_CONNECTION_REFUSED = (
+        "model_response_transport_error_connection_refused"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_NETWORK_UNREACHABLE = (
+        "model_response_transport_error_network_unreachable"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_DNS_FAILED = (
+        "model_response_transport_error_dns_failed"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_TLS_FAILED = (
+        "model_response_transport_error_tls_failed"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_STREAM_PREMATURE_CLOSE = (
+        "model_response_transport_error_stream_premature_close"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_REQUEST_ABORTED = (
+        "model_response_transport_error_request_aborted"
+    )
+    MODEL_RESPONSE_TRANSPORT_ERROR_UNCLASSIFIED = (
+        "model_response_transport_error_unclassified"
+    )
+    MODEL_RESPONSE_CONTRACT_INCOMPLETE_EMPTY = (
+        "model_response_contract_incomplete_empty"
+    )
+    MODEL_RESPONSE_CONTRACT_INCOMPLETE_UNRECOGNIZED = (
+        "model_response_contract_incomplete_unrecognized"
+    )
+    MODEL_RESPONSE_FAILED_OTHER = "model_response_failed_other"
+    MODEL_RESPONSE_CANCELLED = "model_response_cancelled"
+
+
+@dataclass(frozen=True)
+class GatewayProgressEvent:
+    sequence_number: int
+    request_sequence_number: int
+    kind: GatewayProgressKind
+
+    def __post_init__(self) -> None:
+        for name in ("sequence_number", "request_sequence_number"):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive int")
+        if type(self.kind) is not GatewayProgressKind:
+            raise ValueError("kind must be a GatewayProgressKind")
+
+
+@dataclass(frozen=True)
+class GatewayProgressSnapshot:
+    binding: GatewayAttemptBinding
+    after_sequence_number: int
+    latest_sequence_number: int
+    history_complete: bool
+    events: tuple[GatewayProgressEvent, ...]
+    model_active_request_count: int
+
+    def __post_init__(self) -> None:
+        if type(self.binding) is not GatewayAttemptBinding:
+            raise ValueError("binding must be a GatewayAttemptBinding")
+        for name in (
+            "after_sequence_number",
+            "latest_sequence_number",
+            "model_active_request_count",
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative int")
+        if self.after_sequence_number > self.latest_sequence_number:
+            raise ValueError("progress cursor cannot exceed latest sequence")
+        if self.history_complete is not True:
+            raise ValueError("progress history must be complete")
+        if type(self.events) is not tuple or any(
+            type(item) is not GatewayProgressEvent for item in self.events
+        ):
+            raise ValueError("events must contain exact GatewayProgressEvent values")
+        sequences = tuple(item.sequence_number for item in self.events)
+        if sequences and sequences != tuple(
+            range(sequences[0], sequences[0] + len(sequences))
+        ):
+            raise ValueError("progress events must be consecutive")
+        if any(
+            sequence <= self.after_sequence_number
+            or sequence > self.latest_sequence_number
+            for sequence in sequences
+        ):
+            raise ValueError("progress event lies outside the returned cursor window")
+        if self.after_sequence_number < self.latest_sequence_number and (
+            not sequences or sequences[0] != self.after_sequence_number + 1
+        ):
+            raise ValueError("progress response omitted the next event")
 
 
 @dataclass(frozen=True)
@@ -1375,6 +1557,92 @@ class ProductionDeclaredGatewayRuntime:
         self._active_agent_phase_clock = None
         return evidence
 
+    def observe_attempt_progress(
+        self,
+        *,
+        grant_id: str,
+        after_sequence_number: int,
+        control_timeout_seconds: float,
+    ) -> GatewayProgressSnapshot:
+        """Read one bounded, payload-free page of live model progress."""
+
+        if type(after_sequence_number) is not int or after_sequence_number < 0:
+            raise ValueError("after_sequence_number must be a non-negative int")
+        if self._deployment_closed:
+            raise GatewayControlProtocolError("gateway deployment is already closed")
+        if self._poisoned:
+            raise GatewayAttemptActivationPoisoned()
+        grant = self._registry.require_grant(grant_id)
+        payload = self._request_control(
+            {
+                "schema_version": GATEWAY_CONTROL_SCHEMA_VERSION,
+                "command": "observe_progress",
+                "binding": _binding_payload(grant.binding),
+                "after_sequence_number": after_sequence_number,
+            },
+            timeout=_require_positive_timeout(control_timeout_seconds),
+        )
+        try:
+            _require_exact_keys(
+                payload,
+                {
+                    "schema_version",
+                    "command",
+                    "binding",
+                    "after_sequence_number",
+                    "latest_sequence_number",
+                    "history_complete",
+                    "events",
+                    "model_active_request_count",
+                    "raw_request_or_response_bodies_persisted",
+                    "raw_authorization_material_persisted",
+                },
+            )
+            _require_response_header(payload, "observe_progress")
+            binding = _require_binding(payload, grant.binding, "observe_progress")
+        except GatewayControlProtocolError:
+            raise GatewayControlProtocolError(
+                "gateway progress response schema is invalid",
+                failure_kind=GatewayControlProtocolFailureKind.RESPONSE_SCHEMA_INVALID,
+            ) from None
+        if (
+            payload["after_sequence_number"] != after_sequence_number
+            or payload["history_complete"] is not True
+            or payload["raw_request_or_response_bodies_persisted"] is not False
+            or payload["raw_authorization_material_persisted"] is not False
+        ):
+            raise GatewayControlProtocolError(
+                "gateway progress evidence is unsafe",
+                failure_kind=GatewayControlProtocolFailureKind.PROGRESS_EVIDENCE_UNSAFE,
+            )
+        raw_events = payload["events"]
+        if type(raw_events) is not list or len(raw_events) > 256:
+            raise GatewayControlProtocolError(
+                "gateway progress events are not bounded",
+                failure_kind=GatewayControlProtocolFailureKind.PROGRESS_EVIDENCE_INVALID,
+            )
+        try:
+            events = tuple(_parse_gateway_progress_event(item) for item in raw_events)
+            return GatewayProgressSnapshot(
+                binding=binding,
+                after_sequence_number=after_sequence_number,
+                latest_sequence_number=_nonnegative_int(
+                    payload["latest_sequence_number"],
+                    "latest_sequence_number",
+                ),
+                history_complete=payload["history_complete"],
+                events=events,
+                model_active_request_count=_nonnegative_int(
+                    payload["model_active_request_count"],
+                    "model_active_request_count",
+                ),
+            )
+        except (GatewayControlProtocolError, TypeError, ValueError):
+            raise GatewayControlProtocolError(
+                "gateway progress evidence is invalid",
+                failure_kind=GatewayControlProtocolFailureKind.PROGRESS_EVIDENCE_INVALID,
+            ) from None
+
     def enter_finalization(
         self,
         *,
@@ -1920,13 +2188,27 @@ class ProductionDeclaredGatewayRuntime:
                 )
             else:
                 completed = self._command_runner(arguments, exact_timeout)
+        except subprocess.TimeoutExpired:
+            raise GatewayControlTransportError(
+                "gateway control transport timed out",
+                failure_kind=GatewayControlTransportFailureKind.TIMEOUT,
+            ) from None
         except Exception:
-            raise GatewayControlProtocolError("gateway control transport failed") from None
+            raise GatewayControlTransportError(
+                "gateway control transport invocation failed",
+                failure_kind=GatewayControlTransportFailureKind.INVOCATION_FAILED,
+            ) from None
         if completed.returncode != 0:
-            raise GatewayControlProtocolError("gateway control command failed")
+            raise GatewayControlTransportError(
+                "gateway control command failed",
+                failure_kind=GatewayControlTransportFailureKind.NONZERO_EXIT,
+            )
         output = completed.stdout
         if type(output) is not str or len(output.encode("utf-8")) > CONTROL_OUTPUT_LIMIT_BYTES:
-            raise GatewayControlProtocolError("gateway control output was not bounded text")
+            raise GatewayControlProtocolError(
+                "gateway control output was not bounded text",
+                failure_kind=GatewayControlProtocolFailureKind.CONTROL_OUTPUT_INVALID,
+            )
         try:
             payload = json.loads(
                 output,
@@ -1935,10 +2217,14 @@ class ProductionDeclaredGatewayRuntime:
             )
         except (TypeError, ValueError, json.JSONDecodeError):
             raise GatewayControlProtocolError(
-                "gateway control output was not strict JSON"
+                "gateway control output was not strict JSON",
+                failure_kind=GatewayControlProtocolFailureKind.CONTROL_OUTPUT_INVALID,
             ) from None
         if type(payload) is not dict or any(type(key) is not str for key in payload):
-            raise GatewayControlProtocolError("gateway control output must be one object")
+            raise GatewayControlProtocolError(
+                "gateway control output must be one object",
+                failure_kind=GatewayControlProtocolFailureKind.CONTROL_OUTPUT_INVALID,
+            )
         return payload
 
     def _owned_container_labels(
@@ -2543,6 +2829,29 @@ def _construct_control_evidence(evidence_type, **fields):
         return evidence_type(**fields)
     except (TypeError, ValueError):
         raise GatewayControlProtocolError("gateway control evidence is invalid") from None
+
+
+def _parse_gateway_progress_event(value: object) -> GatewayProgressEvent:
+    if type(value) is not dict:
+        raise ValueError("progress event must be an object")
+    _require_exact_keys(
+        value,
+        {"sequence_number", "request_sequence_number", "kind"},
+    )
+    return GatewayProgressEvent(
+        sequence_number=_nonnegative_int(value["sequence_number"], "sequence_number"),
+        request_sequence_number=_nonnegative_int(
+            value["request_sequence_number"],
+            "request_sequence_number",
+        ),
+        kind=GatewayProgressKind(value["kind"]),
+    )
+
+
+def _nonnegative_int(value: object, name: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a non-negative int")
+    return value
 
 
 def _require_same_grant(grant: AttemptGrant, grant_id: str) -> AttemptGrant:

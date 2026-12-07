@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import stat
@@ -30,6 +31,11 @@ from agent_memory_lab.models.memory import (
     DeterministicFileInitializer,
     MemoryAuditPolicy,
     MemoryCleanupAttribution,
+    MemoryCleanupErrnoClass,
+    MemoryCleanupFailureKind,
+    MemoryCleanupFailureObservation,
+    MemoryCleanupFailureOperation,
+    MemoryCleanupFailurePoint,
     MemoryCleanupStatus,
     MemoryMountTarget,
     MemorySetupPlan,
@@ -379,6 +385,14 @@ def test_recovered_overlay_rejects_replacement_after_recovery_attachment(
 
     assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
     assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert cleanup.failure_observations == (
+        MemoryCleanupFailureObservation(
+            point=MemoryCleanupFailurePoint.WORKSPACE_ASSETS,
+            kind=MemoryCleanupFailureKind.CONTRIBUTION_REFUSED,
+            attribution=MemoryCleanupAttribution.PROTOCOL_DIVERGENCE,
+            occurrence_count=1,
+        ),
+    )
     assert mount_point.exists()
 
 
@@ -874,6 +888,14 @@ def test_filesystem_cleanup_boundary_rejects_an_orphan_without_an_overlay(
 
     assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
     assert cleanup.attribution is MemoryCleanupAttribution.PROTOCOL_DIVERGENCE
+    assert cleanup.failure_observations == (
+        MemoryCleanupFailureObservation(
+            point=MemoryCleanupFailurePoint.BOUNDARY,
+            kind=MemoryCleanupFailureKind.BOUNDARY_REFUSED,
+            attribution=MemoryCleanupAttribution.PROTOCOL_DIVERGENCE,
+            occurrence_count=1,
+        ),
+    )
     assert "cleanup boundary" in (cleanup.reason or "")
     assert orphan.read_bytes() == b"unowned\n"
 
@@ -1267,6 +1289,87 @@ def test_recovered_applied_state_mount_reconciles_exact_view_and_preserves_state
     assert (state_store.root / "repo-memory/index.md").read_bytes() == b"starter\n"
 
 
+def test_recovered_top_level_state_mount_restores_candidate_root_for_cleanup(
+    tmp_path: Path,
+) -> None:
+    scenario = _repository_scenario(tmp_path, coding_task_id="task-1")
+    scope = _state_scope()
+    state_store = RunMemoryStateStore(
+        tmp_path / "memory-state",
+        benchmark_run_id="run-1",
+    )
+    context = _context(
+        tmp_path,
+        scenario=scenario,
+        memory_state_store=state_store,
+        state_scopes=(scope,),
+    )
+    plan = MemorySetupPlan(
+        mechanism_id="synthetic-state",
+        coding_task_id="task-1",
+        contributions=(
+            MemoryStateMount(
+                contribution_id="repo-memory-mount",
+                owner="synthetic-state@v1",
+                state_scope_id=scope.scope_id,
+                mount_path=PurePosixPath(".learnings"),
+                initializer=DeterministicFileInitializer(
+                    files=(
+                        DeterministicFile(
+                            relative_path=PurePosixPath("index.md"),
+                            content=b"starter\n",
+                        ),
+                    )
+                ),
+            ),
+        ),
+        state_scopes=(scope,),
+        required_agent_capabilities=frozenset(),
+        audit_policy=MemoryAuditPolicy.DECLARED_STATE_ONLY,
+    )
+    journal_path = tmp_path / "top-level-mount-setup.jsonl"
+    setup_manager = MemorySetupManager((MemoryStateMountApplier(),))
+    setup_manager.materialize(
+        plan,
+        journal_path=journal_path,
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    candidate_root = context.candidate_source
+    original_root_mode = stat.S_IMODE(candidate_root.stat().st_mode)
+    readonly_root_mode = original_root_mode & ~0o222
+    candidate_root.chmod(readonly_root_mode)
+
+    try:
+        recovered_setup = AppliedMemorySetupJournal.recover_setup_record(journal_path)
+        recovered_workspace = recover_workspace_manager_for_cleanup(
+            scenario=scenario,
+            work_root=tmp_path / "workspace-runs/task-1",
+            task_position=1,
+            setup_record=recovered_setup,
+        )
+        recovered_context = FilesystemContributionContext(
+            benchmark_run_id="run-1",
+            coding_task_id="task-1",
+            workspace_manager=recovered_workspace,
+            task_surface_root=tmp_path / "task-1/harness-task-surfaces",
+            memory_state_store=state_store,
+            state_scopes=(scope,),
+        )
+
+        cleanup = setup_manager.reconcile(
+            recovered_setup,
+            removal_context=recovered_context,
+            cleanup_phase_evidence_id="task-1:recovered-cleanup",
+        )
+
+        assert cleanup.status is MemoryCleanupStatus.CLEANED
+        assert not (candidate_root / ".learnings").exists()
+        assert stat.S_IMODE(candidate_root.stat().st_mode) == readonly_root_mode
+    finally:
+        candidate_root.chmod(original_root_mode)
+
+
 def test_legacy_v1_state_mount_wal_replays_and_reconciles_through_public_recovery_seam(
     tmp_path: Path,
 ) -> None:
@@ -1418,6 +1521,48 @@ def test_memory_state_mount_cleanup_refuses_a_nonempty_task_mount_point(tmp_path
     assert (
         context.resolved_mount_bindings[0].source_root / "index.md"
     ).read_bytes() == b"starter\n"
+
+
+def test_memory_state_mount_cleanup_projects_remove_operation_and_errno_class(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope = _state_scope()
+    context = _context(tmp_path, state_scopes=(scope,))
+    manager = MemorySetupManager((MemoryStateMountApplier(),))
+    setup = manager.materialize(
+        _mount_plan(coding_task_id="task-1", scope=scope, initial_content=b"starter\n"),
+        journal_path=tmp_path / "setup.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    mount_point = context.candidate_source / ".memory/repo"
+    original_rmdir = Path.rmdir
+
+    def fail_exact_mount_point(path: Path) -> None:
+        if path == mount_point:
+            raise OSError(errno.EBUSY, "private filesystem detail")
+        original_rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", fail_exact_mount_point)
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANUP_FAILED
+    assert cleanup.failure_observations == (
+        MemoryCleanupFailureObservation(
+            point=MemoryCleanupFailurePoint.DURABLE_STATE,
+            kind=MemoryCleanupFailureKind.CONTRIBUTION_EXCEPTION,
+            attribution=MemoryCleanupAttribution.HARNESS,
+            operation=MemoryCleanupFailureOperation.MOUNT_POINT_REMOVE,
+            errno_class=MemoryCleanupErrnoClass.RESOURCE_BUSY,
+        ),
+    )
+    assert "private" not in repr(cleanup.failure_observations)
 
 
 def test_filesystem_context_and_factory_enforce_disjoint_sources_and_readonly_scope(

@@ -7,7 +7,7 @@ learning_policy:
   max_diagnostic_attempts_per_coding_task: 3
   diagnostic:
     effort: medium
-    absolute_timeout_seconds: 1200
+    absolute_timeout_seconds: 1800
     no_progress_timeout_seconds: 600
   capture:
     effort: low

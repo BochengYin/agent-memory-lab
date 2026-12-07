@@ -20,6 +20,8 @@ class TrustedProgressKind(str, Enum):
 
     MODEL_RESPONSE_COMPLETED = "model_response_completed"
     AUTHORITATIVE_TOOL_ACTION_COMPLETED = "authoritative_tool_action_completed"
+    AGENT_SESSION_TOOL_COMPLETED = "agent_session_tool_completed"
+    AGENT_PROCESS_COMPLETED = "agent_process_completed"
 
 
 class AgentPhaseStopReason(str, Enum):

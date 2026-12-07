@@ -22,7 +22,7 @@ def profile(
         resolved_model_id="gpt-5.6-sol",
         reasoning_effort=LearningPhaseEffort(effort),
         absolute_timeout_seconds=(
-            1200 if phase is LearningWorkPhase.DIAGNOSTIC else 90
+            1800 if phase is LearningWorkPhase.DIAGNOSTIC else 90
         ),
         no_progress_timeout_seconds=(
             600 if phase is LearningWorkPhase.DIAGNOSTIC else None
@@ -80,7 +80,7 @@ def test_learning_runtime_requires_fresh_phase_specific_live_evidence() -> None:
             requested_model_id="gpt-5.6-sol",
             resolved_model_id="gpt-5.6-sol",
             reasoning_effort=LearningPhaseEffort.MEDIUM,
-            absolute_timeout_seconds=1200,
+            absolute_timeout_seconds=1800,
             no_progress_timeout_seconds=600,
             invocation_profile_sha256="a" * 64,
             live_evidence_sha256=None,

@@ -34,6 +34,7 @@ from agent_memory_lab.models.benchmark import (
 from agent_memory_lab.models.evaluation import (
     EvaluationExecutionResult,
     EvaluationInvocationPlan,
+    EvaluationInvocationScalar,
     EvaluationPhase,
     EvaluationPhaseRequest,
     EvaluatorSemanticDescriptor,
@@ -310,6 +311,7 @@ class LearningEvaluatorProjectionAdapter:
         clock_domain_id: str,
         monotonic_clock: Callable[[], float] = time.monotonic,
         projector: StructuredDiagnosticFeedbackProjector | None = None,
+        include_scalar_diagnostics: bool = False,
     ) -> None:
         validate_stable_identifier("clock_domain_id", clock_domain_id)
         if not callable(monotonic_clock):
@@ -319,6 +321,9 @@ class LearningEvaluatorProjectionAdapter:
             raise TypeError(
                 "projector must be the exact StructuredDiagnosticFeedbackProjector"
             )
+        if type(include_scalar_diagnostics) is not bool:
+            raise TypeError("include_scalar_diagnostics must be a bool")
+        self._include_scalar_diagnostics = include_scalar_diagnostics
         self._clock_domain_id = clock_domain_id
         self._monotonic_clock = monotonic_clock
         self._projector = resolved_projector
@@ -415,6 +420,20 @@ class LearningEvaluatorProjectionAdapter:
             timing=evaluation_timing,
             feedback_payload=feedback_payload,
             feedback_projection_timing=projection_timing,
+            scalar_diagnostics=(
+                tuple(
+                    EvaluationInvocationScalar(
+                        ordinal=index + 1,
+                        partition=observation.partition,
+                        execution_state=observation.execution_state,
+                        process_exit_code=(
+                            result.private_result.details[index].process_exit_code
+                            if index < len(result.private_result.details) else None
+                        ),
+                    )
+                    for index, observation in enumerate(result.snapshot.observations)
+                ) if self._include_scalar_diagnostics else ()
+            ),
         )
 
     @staticmethod
@@ -526,3 +545,21 @@ class LearningEvaluatorProjectionAdapter:
                 "scored learning evaluation cannot contain infrastructure verdicts"
             )
         return verdicts[0], verdicts[1]
+
+
+def evaluation_scalar_diagnostics_payload(
+    evaluation: DiagnosticEvaluationEvidence,
+) -> dict[str, object] | None:
+    """Allowlisted telemetry, after the private result/request identity check."""
+    if type(evaluation) is not DiagnosticEvaluationEvidence:
+        raise TypeError("evaluation must be exact DiagnosticEvaluationEvidence")
+    evaluation.__post_init__()
+    if not evaluation.scalar_diagnostics:
+        return None
+    return {
+        "schema": "agent-memory-lab.evaluation-invocation-scalars/v1",
+        "scope": "evaluator_invocation_container_process_only",
+        "verdicts_changed": False,
+        "failure_attribution_inferred": False,
+        "invocations": [item.as_dict() for item in evaluation.scalar_diagnostics],
+    }

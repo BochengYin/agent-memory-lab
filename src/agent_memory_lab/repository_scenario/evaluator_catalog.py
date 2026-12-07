@@ -31,6 +31,17 @@ def load_evaluator_catalog(
 ) -> EvaluatorCatalog:
     if not isinstance(expanded_suite, ExpandedBenchmarkSuite):
         raise TypeError("expanded_suite must be an ExpandedBenchmarkSuite")
+    catalog = load_evaluator_catalog_metadata(path)
+    _require_exact_suite_coverage(catalog, expanded_suite)
+    return catalog
+
+
+def load_evaluator_catalog_metadata(path: Path) -> EvaluatorCatalog:
+    """Parse exact catalog bytes without opening any scenario or task asset.
+
+    This validates the declaration only. Formal suite admission must still use
+    ``load_evaluator_catalog`` and its exact expanded-suite coverage check.
+    """
     if not path.is_file():
         raise EvaluatorCatalogValidationError(f"missing manifest: {path}")
     encoded = path.read_bytes()
@@ -85,7 +96,6 @@ def load_evaluator_catalog(
         )
     except ValueError as error:
         raise EvaluatorCatalogValidationError(str(error)) from error
-    _require_exact_suite_coverage(catalog, expanded_suite)
     return catalog
 
 

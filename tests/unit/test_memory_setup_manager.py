@@ -30,6 +30,8 @@ from agent_memory_lab.models.memory import (
     ContributionRemovalRequest,
     MemoryAuditPolicy,
     MemoryCleanupAttribution,
+    MemoryCleanupFailureKind,
+    MemoryCleanupFailurePoint,
     MemoryCleanupResourceKind,
     MemoryCleanupStatus,
     MemoryIntegrationPoint,
@@ -756,6 +758,23 @@ def test_any_harness_cleanup_failure_dominates_an_earlier_protocol_divergence(
     assert cleanup.attribution is MemoryCleanupAttribution.HARNESS
     assert cleanup.removed_contribution_ids == ()
     assert cleanup.reason == ("second: managed surface diverged; first: harness removal failed")
+    assert tuple(
+        (item.point, item.kind, item.attribution, item.occurrence_count)
+        for item in cleanup.failure_observations
+    ) == (
+        (
+            MemoryCleanupFailurePoint.DURABLE_STATE,
+            MemoryCleanupFailureKind.CONTRIBUTION_REFUSED,
+            MemoryCleanupAttribution.PROTOCOL_DIVERGENCE,
+            1,
+        ),
+        (
+            MemoryCleanupFailurePoint.WORKSPACE_ASSETS,
+            MemoryCleanupFailureKind.CONTRIBUTION_EXCEPTION,
+            MemoryCleanupAttribution.HARNESS,
+            1,
+        ),
+    )
     assert events[-2:] == ["remove:second", "remove:first"]
 
 
@@ -840,6 +859,17 @@ def test_cleanup_boundary_requires_exact_typed_positive_evidence(tmp_path: Path)
     assert cleanup.attribution is MemoryCleanupAttribution.HARNESS
     assert cleanup.reason == (
         "cleanup boundary: CleanupBoundaryVerifier.verify must return " "CleanupBoundaryVerified"
+    )
+    assert tuple(
+        (item.point, item.kind, item.attribution, item.occurrence_count)
+        for item in cleanup.failure_observations
+    ) == (
+        (
+            MemoryCleanupFailurePoint.BOUNDARY,
+            MemoryCleanupFailureKind.BOUNDARY_RESULT_INVALID,
+            MemoryCleanupAttribution.HARNESS,
+            1,
+        ),
     )
     assert events == ["verify-cleanup-boundary"]
 

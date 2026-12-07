@@ -22,6 +22,25 @@ if TYPE_CHECKING:
 class CodingAgentError(RuntimeError):
     """A typed Agent implementation failure with a successfully closeable phase."""
 
+    _SAFE_REASON_CODES = frozenset(
+        {
+            "event_schema_invalid",
+            "session_identity_invalid",
+            "tool_action_schema_invalid",
+            "result_cardinality_invalid",
+            "result_status_invalid",
+            "model_turn_count_invalid",
+        }
+    )
+
+    def __init__(self, message: str, *, safe_reason_code: str | None = None) -> None:
+        if type(message) is not str or not message:
+            raise ValueError("CodingAgentError message must be a non-empty string")
+        if safe_reason_code is not None and safe_reason_code not in self._SAFE_REASON_CODES:
+            raise ValueError("safe_reason_code is not allowlisted")
+        self.safe_reason_code = safe_reason_code
+        super().__init__(message)
+
 
 class AgentOutputParserError(CodingAgentError):
     """Provider output could not be normalized into Agent events."""

@@ -103,10 +103,15 @@ class _CredentialSourceCloseEnvironment(_DockerCodingTaskEnvironment):
         self,
         *,
         agent_container_removed: bool,
+        session_state_removed: bool,
         close_deadline: float,
     ) -> bool:
         assert close_deadline == 2.0
-        self._events.append(f"credential-source:{str(agent_container_removed).lower()}")
+        self._events.append(
+            "credential-source:"
+            f"{str(agent_container_removed).lower()}:"
+            f"{str(session_state_removed).lower()}"
+        )
         return self._credential_source_close_succeeds
 
     def _destroy_additional_resources(self, close_deadline: float) -> bool:
@@ -115,7 +120,7 @@ class _CredentialSourceCloseEnvironment(_DockerCodingTaskEnvironment):
         return True
 
 
-def test_close_finalizes_credential_source_after_agent_removal_and_before_sidecars(
+def test_close_finalizes_credential_source_after_all_session_state_is_removed(
     tmp_path: Path,
 ) -> None:
     events: list[str] = []
@@ -132,10 +137,10 @@ def test_close_finalizes_credential_source_after_agent_removal_and_before_sideca
     assert result.close_evidence.environment_closed is True
     assert events == [
         "remove:agent",
-        "credential-source:true",
         "remove:mediator",
         "remove:hook",
         "remove:socket-volume",
+        "credential-source:true:true",
         "additional-resources",
     ]
 
@@ -159,10 +164,17 @@ def test_credential_source_close_failure_makes_environment_destruction_unproven(
         environment.close()
 
     assert raised.value.evidence_integrity is False
-    assert events[:2] == [
+    components = environment.last_destruction_component_evidence
+    assert components.agent_container_removed is True
+    assert components.session_state_removed is True
+    assert components.credential_source_finalized is False
+    assert events[:4] == [
         "remove:agent",
-        "credential-source:true",
+        "remove:mediator",
+        "remove:hook",
+        "remove:socket-volume",
     ]
+    assert events[-2] == "credential-source:true:true"
     assert events[-1] == "additional-resources"
 
 
@@ -182,10 +194,16 @@ def test_agent_removal_failure_is_reported_to_credential_source_hook(
     with pytest.raises(DockerExecutionError):
         environment.close()
 
-    assert events[:2] == [
+    components = environment.last_destruction_component_evidence
+    assert components.agent_container_removed is False
+    assert components.credential_source_finalized is False
+    assert events[:4] == [
         "remove:agent",
-        "credential-source:false",
+        "remove:mediator",
+        "remove:hook",
+        "remove:socket-volume",
     ]
+    assert events[-2] == "credential-source:false:true"
 
 
 def _resolved_policies() -> ResolvedPolicies:

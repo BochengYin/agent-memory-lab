@@ -12,12 +12,18 @@ import hashlib
 import json
 
 from agent_memory_lab.execution.learning_diagnostic_supervisor import (
+    DiagnosticActivityObservation,
     DiagnosticControlStepEvidence,
     DiagnosticStopLifecycleEvidence,
+    validate_diagnostic_activity_trace,
 )
 from agent_memory_lab.execution.learning_liveness import (
     AgentPhaseStopEvidence,
     TrustedProgressEvent,
+)
+from agent_memory_lab.execution.learning_operation_supervisor import (
+    LearningOperationControlStepEvidence,
+    LearningOperationStopLifecycleEvidence,
 )
 from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     CandidateDiagnosticEvidence,
@@ -25,6 +31,8 @@ from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     LearningActivePositionEvidence,
     LearningAttemptEvidence,
     LearningCaptureEvidence,
+    LearningCaptureOperationFailureEvidence,
+    LearningDiagnosticFailureEvidence,
     LearningDiagnosticStopIdentity,
     LearningPositionCloseEvidence,
     LearningPositionResult,
@@ -48,8 +56,8 @@ from agent_memory_lab.models.learning_feedback import (
     StructuredDiagnosticFeedback,
 )
 
-LEARNING_POSITION_EVIDENCE_SCHEMA = "agent-memory-lab.learning-position-evidence/v1"
-LEARNING_RUN_EVIDENCE_SCHEMA = "agent-memory-lab.learning-run-evidence/v1"
+LEARNING_POSITION_EVIDENCE_SCHEMA = "agent-memory-lab.learning-position-evidence/v2"
+LEARNING_RUN_EVIDENCE_SCHEMA = "agent-memory-lab.learning-run-evidence/v7"
 
 
 def _revalidate_timing(timing: TimingEvidence) -> None:
@@ -84,6 +92,12 @@ def _revalidate_candidate(candidate: CandidateDiagnosticEvidence) -> None:
         if type(event) is not TrustedProgressEvent:
             raise ValueError("trusted progress must use exact typed evidence")
         event.__post_init__()
+    validate_diagnostic_activity_trace(
+        candidate.activity_observations,
+        started_monotonic=candidate.timing.started_monotonic,
+        ended_monotonic=candidate.timing.ended_monotonic,
+        trusted_progress_events=candidate.trusted_progress_events,
+    )
     validate_candidate_diagnostic_liveness(candidate)
     candidate.__post_init__()
 
@@ -171,6 +185,18 @@ def _revalidate_active_position(active: LearningActivePositionEvidence) -> None:
         active.diagnostic_stop_identity.__post_init__()
     if active.capture is not None:
         _revalidate_capture(active.capture)
+    if active.capture_failure is not None:
+        active.capture_failure.__post_init__()
+        if active.capture_failure.stop_lifecycle is not None:
+            active.capture_failure.stop_lifecycle.__post_init__()
+            for step in active.capture_failure.stop_lifecycle.steps:
+                step.__post_init__()
+        active.capture_failure.__post_init__()
+    if active.diagnostic_failure is not None:
+        active.diagnostic_failure.__post_init__()
+        _revalidate_timing(active.diagnostic_failure.timing)
+    if active.evaluation_failure_timing is not None:
+        _revalidate_timing(active.evaluation_failure_timing)
     active.__post_init__()
 
 
@@ -207,9 +233,7 @@ def encode_learning_position_result(result: LearningPositionResult) -> bytes:
             "verdict": result.verdict.value,
             "attempts": [_attempt_payload(attempt) for attempt in result.attempts],
             "first_green_attempt": result.first_green_attempt,
-            "capture": (
-                None if result.capture is None else _capture_payload(result.capture)
-            ),
+            "capture": (None if result.capture is None else _capture_payload(result.capture)),
             "capture_timing": _timing_payload(result.capture_timing),
             "close": _close_payload(result.close_evidence),
             "stop_reason": result.stop_reason.value,
@@ -229,12 +253,8 @@ def encode_learning_sequence_finished(result: LearningSequenceFinished) -> bytes
             "artifact_kind": "finished_run",
             "run_id": result.run_id,
             "run_plan_sha256": result.run_plan_sha256,
-            "positions": [
-                _position_reference(position) for position in result.positions
-            ],
-            "learning_traces": [
-                _learning_trace_payload(trace) for trace in result.learning_traces
-            ],
+            "positions": [_position_reference(position) for position in result.positions],
+            "learning_traces": [_learning_trace_payload(trace) for trace in result.learning_traces],
             "protocol_complete": result.protocol_complete,
             "formal_score_allowed": result.formal_score_allowed,
         }
@@ -258,13 +278,9 @@ def encode_learning_sequence_partial(result: LearningSequencePartial) -> bytes:
             ],
             "active_task_position": result.active_task_position,
             "failure_code": result.failure_code.value,
-            "active_position": _active_position_payload(
-                result.active_position_evidence
-            ),
+            "active_position": _active_position_payload(result.active_position_evidence),
             "close": (
-                None
-                if result.close_evidence is None
-                else _close_payload(result.close_evidence)
+                None if result.close_evidence is None else _close_payload(result.close_evidence)
             ),
             "protocol_complete": result.protocol_complete,
             "formal_score_allowed": result.formal_score_allowed,
@@ -320,9 +336,7 @@ def _attempt_payload(attempt: LearningAttemptEvidence) -> dict[str, object]:
         "attempt_number": attempt.attempt_number,
         "candidate": _candidate_payload(attempt.candidate),
         "evaluation": (
-            None
-            if attempt.evaluation is None
-            else _evaluation_payload(attempt.evaluation)
+            None if attempt.evaluation is None else _evaluation_payload(attempt.evaluation)
         ),
         "evaluation_reuse": (
             None
@@ -332,9 +346,7 @@ def _attempt_payload(attempt: LearningAttemptEvidence) -> dict[str, object]:
         "feedback": (
             None if attempt.feedback is None else _published_feedback_payload(attempt.feedback)
         ),
-        "feedback_projection_timing": _timing_payload(
-            attempt.feedback_projection_timing
-        ),
+        "feedback_projection_timing": _timing_payload(attempt.feedback_projection_timing),
     }
 
 
@@ -347,23 +359,22 @@ def _candidate_payload(candidate: CandidateDiagnosticEvidence) -> dict[str, obje
         "attempt_number": candidate.attempt_number,
         "agent_session_id": candidate.agent_session_id,
         "provider_session_generation": candidate.provider_session_generation,
-        "memory_state_at_session_start_sha256": (
-            candidate.memory_state_at_session_start_sha256
-        ),
+        "memory_state_at_session_start_sha256": (candidate.memory_state_at_session_start_sha256),
         "candidate_evidence_id": candidate.candidate_evidence_id,
         "delta_base_tree_sha256": candidate.delta_base_tree_sha256,
         "evaluator_snapshot_tree_sha256": candidate.evaluator_snapshot_tree_sha256,
         "candidate_snapshot_frozen": candidate.candidate_snapshot_frozen,
         "agent_write_grant_revoked": candidate.agent_write_grant_revoked,
-        "semantic_commitment": _semantic_commitment_payload(
-            candidate.semantic_commitment
-        ),
+        "semantic_commitment": _semantic_commitment_payload(candidate.semantic_commitment),
         "timing": _timing_payload(candidate.timing),
         "reasoning_effort": candidate.reasoning_effort.value,
         "absolute_timeout_seconds": candidate.absolute_timeout_seconds,
         "no_progress_timeout_seconds": candidate.no_progress_timeout_seconds,
         "trusted_progress_events": [
             _progress_event_payload(event) for event in candidate.trusted_progress_events
+        ],
+        "activity_observations": [
+            _activity_observation_payload(event) for event in candidate.activity_observations
         ],
         "memory_use_observed": candidate.memory_use_observed,
         "recalled_capture_ids": list(candidate.recalled_capture_ids),
@@ -381,6 +392,21 @@ def _progress_event_payload(event: TrustedProgressEvent) -> dict[str, object]:
     }
 
 
+def _activity_observation_payload(
+    event: DiagnosticActivityObservation,
+) -> dict[str, object]:
+    if type(event) is not DiagnosticActivityObservation:
+        raise TypeError("activity event must be exact DiagnosticActivityObservation")
+    return {
+        "sequence_number": event.sequence_number,
+        "source_sequence_number": event.source_sequence_number,
+        "observed_monotonic": event.observed_monotonic,
+        "source": event.source.value,
+        "kind": event.kind.value,
+        "trusted_progress_sequence_number": (event.trusted_progress_sequence_number),
+    }
+
+
 def _evaluation_payload(
     evaluation: DiagnosticEvaluationEvidence,
 ) -> dict[str, object]:
@@ -390,24 +416,18 @@ def _evaluation_payload(
         "evaluation_id": evaluation.evaluation_id,
         "source_attempt_id": evaluation.source_attempt_id,
         "task_position": evaluation.task_position,
-        "evaluator_snapshot_tree_sha256": (
-            evaluation.evaluator_snapshot_tree_sha256
-        ),
+        "evaluator_snapshot_tree_sha256": (evaluation.evaluator_snapshot_tree_sha256),
         "target_passed": evaluation.target_passed,
         "regression_passed": evaluation.regression_passed,
         "infrastructure_failure": evaluation.infrastructure_failure,
-        "semantic_commitment": _semantic_commitment_payload(
-            evaluation.semantic_commitment
-        ),
+        "semantic_commitment": _semantic_commitment_payload(evaluation.semantic_commitment),
         "timing": _timing_payload(evaluation.timing),
         "feedback": (
             None
             if evaluation.feedback_payload is None
             else _structured_feedback_payload(evaluation.feedback_payload)
         ),
-        "feedback_projection_timing": _timing_payload(
-            evaluation.feedback_projection_timing
-        ),
+        "feedback_projection_timing": _timing_payload(evaluation.feedback_projection_timing),
     }
 
 
@@ -491,9 +511,7 @@ def _capture_payload(capture: LearningCaptureEvidence) -> dict[str, object]:
             capture.candidate_write_capability_absent_throughout
         ),
         "candidate_write_attempt_count": capture.candidate_write_attempt_count,
-        "read_only_workspace_lease_closed": (
-            capture.read_only_workspace_lease_closed
-        ),
+        "read_only_workspace_lease_closed": (capture.read_only_workspace_lease_closed),
         "candidate_tree_before_sha256": capture.candidate_tree_before_sha256,
         "candidate_tree_after_sha256": capture.candidate_tree_after_sha256,
         "memory_before_sha256": capture.memory_before_sha256,
@@ -520,24 +538,59 @@ def _close_payload(close: LearningPositionCloseEvidence) -> dict[str, object]:
         "agent_process_stopped": close.agent_process_stopped,
         "agent_process_reaped": close.agent_process_reaped,
         "agent_streams_drained": close.agent_streams_drained,
+        "agent_phase_close_failure_category": (
+            None
+            if close.agent_phase_close_failure_category is None
+            else close.agent_phase_close_failure_category.value
+        ),
+        "agent_phase_close_failed_operation": (
+            None
+            if close.agent_phase_close_failed_operation is None
+            else close.agent_phase_close_failed_operation.value
+        ),
+        "agent_phase_close_failure_reason": (
+            None
+            if close.agent_phase_close_failure_reason is None
+            else close.agent_phase_close_failure_reason.value
+        ),
+        "agent_phase_close_evidence_rejection_reason": (
+            None
+            if close.agent_phase_close_evidence_rejection_reason is None
+            else close.agent_phase_close_evidence_rejection_reason.value
+        ),
         "finalization_completed": close.finalization_completed,
+        "finalization_failure_reason": close.finalization_failure_reason.value,
         "memory_cleanup_completed": close.memory_cleanup_completed,
+        "memory_cleanup_failure_reasons": [
+            reason.value for reason in close.memory_cleanup_failure_reasons
+        ],
+        "memory_cleanup_failure_observations": [
+            {
+                "point": item.point.value,
+                "kind": item.kind.value,
+                "attribution": item.attribution.value,
+                "occurrence_count": item.occurrence_count,
+                **(
+                    {}
+                    if item.operation is None
+                    else {
+                        "operation": item.operation.value,
+                        "errno_class": item.errno_class.value,
+                    }
+                ),
+            }
+            for item in close.memory_cleanup_failure_observations
+        ],
         "environment_closed": close.environment_closed,
         "credential_state_destroyed": close.credential_state_destroyed,
         "isolation_proven": close.isolation_proven,
-        "diagnostic_stop_lifecycle_reused": (
-            close.diagnostic_stop_lifecycle_reused
-        ),
+        "diagnostic_stop_lifecycle_reused": (close.diagnostic_stop_lifecycle_reused),
         "timing": _timing_payload(close.timing),
-        "agent_phase_close_timing": _timing_payload(
-            close.agent_phase_close_timing
-        ),
+        "agent_phase_close_timing": _timing_payload(close.agent_phase_close_timing),
         "finalization_timing": _timing_payload(close.finalization_timing),
         "memory_cleanup_timing": _timing_payload(close.memory_cleanup_timing),
         "environment_close_timing": _timing_payload(close.environment_close_timing),
-        "credential_destruction_evidence_id": (
-            close.credential_destruction_evidence_id
-        ),
+        "credential_destruction_evidence_id": (close.credential_destruction_evidence_id),
         "isolation_evidence_id": close.isolation_evidence_id,
     }
 
@@ -551,9 +604,7 @@ def _active_position_payload(
         "task_position": active.task_position,
         "attempts": [_attempt_payload(attempt) for attempt in active.attempts],
         "active_candidate": (
-            None
-            if active.active_candidate is None
-            else _candidate_payload(active.active_candidate)
+            None if active.active_candidate is None else _candidate_payload(active.active_candidate)
         ),
         "diagnostic_stop": (
             None
@@ -563,20 +614,122 @@ def _active_position_payload(
         "diagnostic_stop_lifecycle": (
             None
             if active.diagnostic_stop_lifecycle is None
-            else _diagnostic_stop_lifecycle_payload(
-                active.diagnostic_stop_lifecycle
-            )
+            else _diagnostic_stop_lifecycle_payload(active.diagnostic_stop_lifecycle)
         ),
         "diagnostic_stop_identity": (
             None
             if active.diagnostic_stop_identity is None
-            else _diagnostic_stop_identity_payload(
-                active.diagnostic_stop_identity
-            )
+            else _diagnostic_stop_identity_payload(active.diagnostic_stop_identity)
         ),
-        "capture": (
-            None if active.capture is None else _capture_payload(active.capture)
+        "diagnostic_trusted_progress_events": [
+            _progress_event_payload(event) for event in active.diagnostic_trusted_progress_events
+        ],
+        "diagnostic_activity_observations": [
+            _activity_observation_payload(event)
+            for event in active.diagnostic_activity_observations
+        ],
+        "candidate_snapshot_failure_reason": (
+            None
+            if active.candidate_snapshot_failure_reason is None
+            else active.candidate_snapshot_failure_reason.value
         ),
+        "diagnostic_failure": (
+            None
+            if active.diagnostic_failure is None
+            else _diagnostic_failure_payload(active.diagnostic_failure)
+        ),
+        "evaluation_failure_timing": (
+            None
+            if active.evaluation_failure_timing is None
+            else _timing_payload(active.evaluation_failure_timing)
+        ),
+        "position_environment_open_failure_reason": (
+            None
+            if active.position_environment_open_failure_reason is None
+            else active.position_environment_open_failure_reason.value
+        ),
+        "capture": (None if active.capture is None else _capture_payload(active.capture)),
+        "capture_failure": (
+            None
+            if active.capture_failure is None
+            else _capture_failure_payload(active.capture_failure)
+        ),
+    }
+
+
+def _diagnostic_failure_payload(
+    failure: LearningDiagnosticFailureEvidence,
+) -> dict[str, object]:
+    if type(failure) is not LearningDiagnosticFailureEvidence:
+        raise TypeError("diagnostic failure must be exact typed evidence")
+    return {
+        "attempt_id": failure.attempt_id,
+        "attempt_number": failure.attempt_number,
+        "task_position": failure.task_position,
+        "failure_kind": failure.failure_kind.value,
+        "agent_failure_reason": (
+            None if failure.agent_failure_reason is None else failure.agent_failure_reason.value
+        ),
+        "timing": _timing_payload(failure.timing),
+    }
+
+
+def _capture_failure_payload(
+    failure: LearningCaptureOperationFailureEvidence,
+) -> dict[str, object]:
+    if type(failure) is not LearningCaptureOperationFailureEvidence:
+        raise TypeError("capture failure must be exact LearningCaptureOperationFailureEvidence")
+    return {
+        "capture_id": failure.capture_id,
+        "task_position": failure.task_position,
+        "source_attempt_id": failure.source_attempt_id,
+        "source_feedback_id": failure.source_feedback_id,
+        "agent_session_id": failure.agent_session_id,
+        "provider_session_generation": failure.provider_session_generation,
+        "outcome": failure.outcome.value,
+        "timing": _timing_payload(failure.timing),
+        "absolute_timeout_seconds": failure.absolute_timeout_seconds,
+        "deadline_monotonic": failure.deadline_monotonic,
+        "stop_lifecycle": (
+            None
+            if failure.stop_lifecycle is None
+            else _operation_stop_lifecycle_payload(failure.stop_lifecycle)
+        ),
+        "trusted_progress_events": [
+            _progress_event_payload(event) for event in failure.trusted_progress_events
+        ],
+        "activity_observations": [
+            _activity_observation_payload(event) for event in failure.activity_observations
+        ],
+    }
+
+
+def _operation_stop_lifecycle_payload(
+    lifecycle: LearningOperationStopLifecycleEvidence,
+) -> dict[str, object]:
+    if type(lifecycle) is not LearningOperationStopLifecycleEvidence:
+        raise TypeError("operation lifecycle must be exact LearningOperationStopLifecycleEvidence")
+    return {
+        "evidence_id": lifecycle.evidence_id,
+        "phase": lifecycle.phase.value,
+        "completed": lifecycle.completed,
+        "aggregate_started_monotonic": lifecycle.aggregate_started_monotonic,
+        "aggregate_deadline_monotonic": lifecycle.aggregate_deadline_monotonic,
+        "steps": [_operation_control_step_payload(step) for step in lifecycle.steps],
+    }
+
+
+def _operation_control_step_payload(
+    evidence: LearningOperationControlStepEvidence,
+) -> dict[str, object]:
+    if type(evidence) is not LearningOperationControlStepEvidence:
+        raise TypeError("operation control step must be exact LearningOperationControlStepEvidence")
+    return {
+        "step": evidence.step.value,
+        "status": evidence.status.value,
+        "started_monotonic": evidence.started_monotonic,
+        "deadline_monotonic": evidence.deadline_monotonic,
+        "ended_monotonic": evidence.ended_monotonic,
     }
 
 
@@ -591,9 +744,7 @@ def _diagnostic_stop_payload(stop: AgentPhaseStopEvidence) -> dict[str, object]:
         "no_progress_timeout_seconds": stop.no_progress_timeout_seconds,
         "absolute_deadline_monotonic": stop.absolute_deadline_monotonic,
         "inactivity_deadline_monotonic": stop.inactivity_deadline_monotonic,
-        "last_trusted_progress_sequence_number": (
-            stop.last_trusted_progress_sequence_number
-        ),
+        "last_trusted_progress_sequence_number": (stop.last_trusted_progress_sequence_number),
         "last_trusted_progress_monotonic": stop.last_trusted_progress_monotonic,
         "last_trusted_progress_kind": (
             None
@@ -607,18 +758,12 @@ def _diagnostic_stop_lifecycle_payload(
     lifecycle: DiagnosticStopLifecycleEvidence,
 ) -> dict[str, object]:
     if type(lifecycle) is not DiagnosticStopLifecycleEvidence:
-        raise TypeError(
-            "diagnostic lifecycle must be exact DiagnosticStopLifecycleEvidence"
-        )
+        raise TypeError("diagnostic lifecycle must be exact DiagnosticStopLifecycleEvidence")
     return {
         "evidence_id": lifecycle.evidence_id,
         "completed": lifecycle.completed,
-        "aggregate_started_monotonic": (
-            lifecycle.aggregate_started_monotonic
-        ),
-        "aggregate_deadline_monotonic": (
-            lifecycle.aggregate_deadline_monotonic
-        ),
+        "aggregate_started_monotonic": (lifecycle.aggregate_started_monotonic),
+        "aggregate_deadline_monotonic": (lifecycle.aggregate_deadline_monotonic),
         "steps": [_diagnostic_control_step_payload(step) for step in lifecycle.steps],
     }
 
@@ -627,18 +772,14 @@ def _diagnostic_stop_identity_payload(
     identity: LearningDiagnosticStopIdentity,
 ) -> dict[str, object]:
     if type(identity) is not LearningDiagnosticStopIdentity:
-        raise TypeError(
-            "diagnostic stop identity must be exact LearningDiagnosticStopIdentity"
-        )
+        raise TypeError("diagnostic stop identity must be exact LearningDiagnosticStopIdentity")
     return {
         "attempt_id": identity.attempt_id,
         "task_position": identity.task_position,
         "attempt_number": identity.attempt_number,
         "agent_session_id": identity.agent_session_id,
         "provider_session_generation": identity.provider_session_generation,
-        "memory_state_at_session_start_sha256": (
-            identity.memory_state_at_session_start_sha256
-        ),
+        "memory_state_at_session_start_sha256": (identity.memory_state_at_session_start_sha256),
     }
 
 
@@ -646,16 +787,25 @@ def _diagnostic_control_step_payload(
     evidence: DiagnosticControlStepEvidence,
 ) -> dict[str, object]:
     if type(evidence) is not DiagnosticControlStepEvidence:
-        raise TypeError(
-            "diagnostic control step must be exact DiagnosticControlStepEvidence"
-        )
-    return {
+        raise TypeError("diagnostic control step must be exact DiagnosticControlStepEvidence")
+    payload: dict[str, object] = {
         "step": evidence.step.value,
         "status": evidence.status.value,
         "started_monotonic": evidence.started_monotonic,
         "deadline_monotonic": evidence.deadline_monotonic,
         "ended_monotonic": evidence.ended_monotonic,
     }
+    if evidence.agent_close_failure is not None:
+        failure = evidence.agent_close_failure
+        payload["agent_close_failure"] = {
+            "category": failure.category.value,
+            "failed_operation": failure.failed_operation.value,
+            "failure_reason": (
+                None if failure.failure_reason is None else failure.failure_reason.value
+            ),
+            "completed_operation_count": failure.completed_operation_count,
+        }
+    return payload
 
 
 def _learning_trace_payload(trace: LearningSignalTrace) -> dict[str, object]:
@@ -668,9 +818,7 @@ def _learning_trace_payload(trace: LearningSignalTrace) -> dict[str, object]:
         "observed_task_position": trace.observed_task_position,
         "recalled_at_next_position": trace.recalled_at_next_position.value,
         "applied_at_next_position": trace.applied_at_next_position.value,
-        "observation_timing_evidence_ids": list(
-            trace.observation_timing_evidence_ids
-        ),
+        "observation_timing_evidence_ids": list(trace.observation_timing_evidence_ids),
     }
 
 
@@ -682,16 +830,10 @@ def _semantic_commitment_payload(
     return {
         "evaluator_id": commitment.evaluator_id,
         "evaluator_runtime_sha256": commitment.evaluator_runtime_sha256,
-        "evaluator_configuration_sha256": (
-            commitment.evaluator_configuration_sha256
-        ),
+        "evaluator_configuration_sha256": (commitment.evaluator_configuration_sha256),
         "invocation_plan_sha256": commitment.invocation_plan_sha256,
-        "authoritative_guard_assets_sha256": (
-            commitment.authoritative_guard_assets_sha256
-        ),
-        "evaluation_request_context_sha256": (
-            commitment.evaluation_request_context_sha256
-        ),
+        "authoritative_guard_assets_sha256": (commitment.authoritative_guard_assets_sha256),
+        "evaluation_request_context_sha256": (commitment.evaluation_request_context_sha256),
     }
 
 

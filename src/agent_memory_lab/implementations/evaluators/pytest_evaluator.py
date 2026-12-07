@@ -37,7 +37,15 @@ class PytestEvaluator(Evaluator):
             selector,
         )
 
-    def classify_completed_process(self, exit_code: int, output: str) -> TestOutcome:
+    def classify_completed_process(
+        self,
+        exit_code: int,
+        output: str,
+        *,
+        guard: AuthoritativeGuardDescriptor,
+        partition: EvaluationPartition | None = None,
+    ) -> TestOutcome:
+        del guard, partition
         if exit_code == 0:
             if " xfailed" in output:
                 return TestOutcome.XFAIL

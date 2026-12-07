@@ -23,7 +23,7 @@ const net = require('net');
 const {TextDecoder} = require('util');
 const {performance} = require('perf_hooks');
 
-const SCHEMA = 'agent-memory-lab.declared-gateway-control/v1';
+const SCHEMA = 'agent-memory-lab.declared-gateway-control/v2';
 const POLICY_SCHEMA = 'agent-memory-lab.attempt-gateway-policy/v1';
 const EVIDENCE_SCHEMA = 'agent-memory-lab.attempt-gateway-evidence/v1';
 const MODEL_OBSERVATION_SCHEMA =
@@ -33,6 +33,11 @@ const MAX_CONTROL_BYTES = 64 * 1024;
 const MAX_USAGE_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_MODEL_REQUEST_OBSERVATION_BYTES = 1024 * 1024;
 const MAX_MODEL_RESPONSE_EVENT_BYTES = 4 * 1024 * 1024;
+// Keep each control response small while retaining the complete progress history
+// permitted by the production policy: 100 requests, concurrency 4, and a 7200s
+// Agent phase produce at most 4 * 100 + 4 * (7200 / 10) = 3280 events.
+const MAX_PROGRESS_EVENTS_PER_PAGE = 256;
+const MAX_PROGRESS_BUFFER_EVENTS = 4096;
 const MAX_STREAMED_REQUEST_BYTES = 32 * 1024 * 1024;
 const MAX_JSON_NESTING_DEPTH = 256;
 const MAX_SELECTED_JSON_STRING_BYTES = 4096;
@@ -328,6 +333,17 @@ function validateAttemptPolicy(value) {
     validateSurfacePolicy(value.oauth, 'oauth', oauthRoutes);
 }
 
+function progressHistoryCapacityIsSufficient(policy, phaseTimeoutSeconds) {
+  // Per request: admitted, response-started, first response-activity, terminal.
+  // Further activity is emitted no more than once per ten seconds per active slot.
+  const requestBound = 4 * policy.model.max_provider_requests_per_attempt;
+  const intervalBound = policy.model.max_concurrent_provider_requests *
+    Math.floor(phaseTimeoutSeconds / 10);
+  const eventBound = requestBound + intervalBound;
+  return Number.isSafeInteger(eventBound) &&
+    eventBound <= MAX_PROGRESS_BUFFER_EVENTS;
+}
+
 function validateBootstrapPolicy(value) {
   return exactKeys(value, [
     'allowed_oauth_routes', 'close_timeout_seconds', 'max_concurrent_provider_requests',
@@ -401,6 +417,11 @@ function openAttemptSegment(binding, runtime, policy) {
     oauth: openSurfaceLedger('oauth', oauthRoutes, policy.oauth, activatedAt),
     modelUsage: emptyUsage(),
     modelUsageEventCount: 0,
+    progressEvents: [],
+    nextProgressSequenceNumber: 1,
+    progressHistoryComplete: true,
+    progressAcknowledgedSequenceNumber: 0,
+    progressMaximumDeliveredSequenceNumber: 0,
     lateModelUsageEventCount: 0,
     requestEnvelopeObservedCount: 0,
     requestedModelObservedCount: 0,
@@ -421,6 +442,140 @@ function openAttemptSegment(binding, runtime, policy) {
     quiescenceObserved: false,
     sealed: false,
   };
+}
+
+function recordModelProgress(segment, kind, requestSequenceNumber) {
+  if (segment === null || segment.sealed) return;
+  if (segment.progressEvents.length >= MAX_PROGRESS_BUFFER_EVENTS) {
+    segment.progressHistoryComplete = false;
+    return;
+  }
+  segment.progressEvents.push({
+    sequence_number: segment.nextProgressSequenceNumber++,
+    request_sequence_number: requestSequenceNumber + 1,
+    kind,
+  });
+}
+
+function providerTransportFailureKind(error) {
+  const code = (
+    error !== null && typeof error === 'object' && typeof error.code === 'string'
+  ) ? error.code : '';
+  if (code === 'ECONNRESET') return 'connection_reset';
+  if (['ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ERR_HTTP_REQUEST_TIMEOUT'].includes(code)) {
+    return 'connection_timeout';
+  }
+  if (code === 'ECONNREFUSED') return 'connection_refused';
+  if (['ENETUNREACH', 'EHOSTUNREACH'].includes(code)) return 'network_unreachable';
+  if (['ENOTFOUND', 'EAI_AGAIN'].includes(code)) return 'dns_failed';
+  if (
+    code.startsWith('ERR_TLS_') || code.startsWith('CERT_') ||
+    ['DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(code)
+  ) return 'tls_failed';
+  if (code === 'ERR_STREAM_PREMATURE_CLOSE') return 'stream_premature_close';
+  if (['ABORT_ERR', 'ECONNABORTED', 'ERR_REQUEST_ABORTED'].includes(code)) {
+    return 'request_aborted';
+  }
+  return 'unclassified';
+}
+
+function observeProviderTransportFailure(record, error) {
+  if (record.providerTransportFailureObserved) return;
+  record.providerTransportFailureObserved = true;
+  recordModelProgress(
+    record.segment,
+    `model_response_transport_error_${providerTransportFailureKind(error)}`,
+    record.arrivalSequence
+  );
+}
+
+function observeContractIncompleteSubtype(record) {
+  if (
+    !record.responseModelRequired || record.responseModelObserved ||
+    record.claudeStreamErrorObserved || record.contractIncompleteSubtypeObserved
+  ) return;
+  record.contractIncompleteSubtypeObserved = true;
+  recordModelProgress(
+    record.segment,
+    record.responsePayloadObserved
+      ? 'model_response_contract_incomplete_unrecognized'
+      : 'model_response_contract_incomplete_empty',
+    record.arrivalSequence
+  );
+}
+
+function failedModelProgressKind(record) {
+  if (!record.responseStarted) return 'model_response_failed_upstream_transport';
+  if (record.responseStatus === 401 || record.responseStatus === 403) {
+    return 'model_response_failed_authentication';
+  }
+  if (record.responseStatus === 429) return 'model_response_failed_rate_limited';
+  if (record.responseStatus >= 400 && record.responseStatus < 500) {
+    return 'model_response_failed_client';
+  }
+  if (record.responseStatus >= 500 && record.responseStatus < 600) {
+    return 'model_response_failed_server';
+  }
+  if (!record.responseEndedSuccessfully) {
+    if (record.streamIncompleteOrigin === 'agent_closed') {
+      return 'model_response_failed_stream_incomplete_agent_closed';
+    }
+    if (record.streamIncompleteOrigin === 'provider_error') {
+      return 'model_response_failed_stream_incomplete_provider_error';
+    }
+    if (record.streamIncompleteOrigin === 'provider_closed') {
+      return 'model_response_failed_stream_incomplete_provider_closed';
+    }
+    return 'model_response_failed_stream_incomplete_unclassified';
+  }
+  if (
+    record.claudeStreamErrorObserved ||
+    ['failed', 'incomplete', 'error'].includes(record.codexTerminalOutcome)
+  ) {
+    return 'model_response_failed_provider_stream';
+  }
+  if (
+    !record.responseModelObserved ||
+    (modelObservationProvider === 'codex' && !record.codexTerminalResponseObserved)
+  ) {
+    return 'model_response_failed_contract_incomplete';
+  }
+  return 'model_response_failed_other';
+}
+
+function finishModelProgress(record) {
+  if (record.surface !== 'model' || !record.progressAdmitted || record.progressTerminal) {
+    return;
+  }
+  record.progressTerminal = true;
+  let kind = failedModelProgressKind(record);
+  if (attemptState === 'revoking') {
+    kind = 'model_response_cancelled';
+  } else if (
+    record.responseEndedSuccessfully &&
+    record.responseStatus >= 200 && record.responseStatus < 300 &&
+    record.responseModelObserved && !record.claudeStreamErrorObserved &&
+    (modelObservationProvider !== 'codex' || record.codexTerminalResponseObserved) &&
+    !['failed', 'incomplete', 'error'].includes(record.codexTerminalOutcome)
+  ) {
+    kind = 'model_response_completed';
+  }
+  recordModelProgress(record.segment, kind, record.arrivalSequence);
+}
+
+function observeModelResponseActivity(record) {
+  const observedAt = performance.now();
+  if (
+    record.progressResponseActivityAt === null ||
+    observedAt - record.progressResponseActivityAt >= 10000
+  ) {
+    record.progressResponseActivityAt = observedAt;
+    recordModelProgress(
+      record.segment,
+      'model_response_activity',
+      record.arrivalSequence
+    );
+  }
 }
 
 function openBootstrapSegment(policy) {
@@ -565,6 +720,7 @@ function finishActiveRequest(record, status, providerStatus) {
     record.forwardingBuffer.fill(0);
     record.forwardingBuffer = null;
   }
+  finishModelProgress(record);
   if (record.usageBuffer !== undefined) record.usageBuffer = '';
   activeRequests.delete(record.requestId);
 }
@@ -794,35 +950,95 @@ function forwardValidatedModelRequest(record, request, response, route) {
     record.providerResponse = providerResponse;
     const status = safeNonNegativeInteger(providerResponse.statusCode, 599)
       ? providerResponse.statusCode : 502;
+    record.responseStatus = status;
+    recordModelProgress(record.segment, 'model_response_started', record.arrivalSequence);
     record.responseModelRequired = status >= 200 && status < 300;
     const headers = responseHeadersForAgent(providerResponse.headers);
     if (!response.destroyed) response.writeHead(status, headers);
-    providerResponse.on('data', chunk => consumeModelResponseChunk(record, chunk));
+    providerResponse.on('data', chunk => {
+      if (chunk.length > 0) record.responsePayloadObserved = true;
+      observeModelResponseActivity(record);
+      consumeModelResponseChunk(record, chunk);
+    });
     providerResponse.on('end', () => {
       consumeModelResponseChunk(record, Buffer.from('\n\n'), true);
+      observeContractIncompleteSubtype(record);
       if (
         modelObservationProvider === 'claude_code' &&
         record.responseModelRequired &&
         !record.responseModelObserved &&
         !record.claudeStreamErrorObserved
-      ) poisonModelObservation(record.segment, 'response_model_inexact');
+      ) poisonModelObservation(record.segment, 'response_model_missing');
+      if (
+        modelObservationProvider === 'claude_code' &&
+        record.responseModelRequired &&
+        record.responseModelObserved &&
+        !record.claudeStreamErrorObserved &&
+        !record.claudeTerminalResponseObserved
+      ) poisonModelObservation(record.segment, 'response_stream_incomplete');
       if (!response.destroyed && !response.writableEnded) response.end();
+      record.responseEndedSuccessfully = true;
       finishActiveRequest(record, status, status);
     });
-    providerResponse.on('error', () => {
-      poisonModelObservation(record.segment, 'response_stream_incomplete');
-      if (!response.destroyed) response.destroy();
+    providerResponse.on('error', error => {
+      observeProviderTransportFailure(record, error);
+      if (attemptState === 'revoking') {
+        finishActiveRequest(record, status, status);
+        return;
+      }
+      const terminalResponseObserved = (
+        modelObservationProvider === 'claude_code' &&
+        record.responseModelRequired &&
+        record.claudeTerminalResponseObserved
+      ) || (
+        modelObservationProvider === 'codex' &&
+        record.responseModelRequired &&
+        record.codexTerminalResponseObserved
+      );
+      if (!terminalResponseObserved || record.segment.modelObservationPoisoned) {
+        if (record.streamIncompleteOrigin === null) {
+          record.streamIncompleteOrigin = 'provider_error';
+        }
+        poisonModelObservation(record.segment, 'response_stream_incomplete');
+        if (!response.destroyed) response.destroy();
+      } else {
+        record.responseEndedSuccessfully = true;
+        if (!response.destroyed && !response.writableEnded) response.end();
+      }
       finishActiveRequest(record, status, status);
     });
     providerResponse.on('close', () => {
       if (!record.finished) {
-        poisonModelObservation(record.segment, 'response_stream_incomplete');
-        finishActiveRequest(record, 499, status);
+        if (attemptState === 'revoking') {
+          finishActiveRequest(record, status, status);
+          return;
+        }
+        const terminalResponseObserved = (
+          modelObservationProvider === 'claude_code' &&
+          record.responseModelRequired &&
+          record.claudeTerminalResponseObserved
+        ) || (
+          modelObservationProvider === 'codex' &&
+          record.responseModelRequired &&
+          record.codexTerminalResponseObserved
+        );
+        if (!terminalResponseObserved || record.segment.modelObservationPoisoned) {
+          if (record.streamIncompleteOrigin === null) {
+            record.streamIncompleteOrigin = 'provider_closed';
+          }
+          poisonModelObservation(record.segment, 'response_stream_incomplete');
+          finishActiveRequest(record, 499, status);
+        } else {
+          record.responseEndedSuccessfully = true;
+          if (!response.destroyed && !response.writableEnded) response.end();
+          finishActiveRequest(record, status, status);
+        }
       }
     });
     providerResponse.pipe(response, {end: false});
   });
-  upstream.on('error', () => {
+  upstream.on('error', error => {
+    observeProviderTransportFailure(record, error);
     if (!record.responseStarted) {
       if (!response.destroyed && !response.headersSent) {
         response.writeHead(502, {'content-length': '0', 'connection': 'close'});
@@ -872,7 +1088,16 @@ function forwardModelRequest(
     requestObservationLength: 0, requestObservationOversize: false,
     forwardingBuffer: null, usageBuffer: '', usageSnapshot: emptyUsage(),
     responseModelObserved: false, responseModelRequired: false,
-    claudeStreamErrorObserved: false,
+    claudeStreamErrorObserved: false, codexTerminalOutcome: null,
+    claudeTerminalResponseObserved: false,
+    codexTerminalResponseObserved: false,
+    responseEndedSuccessfully: false, responseStatus: 0,
+    streamIncompleteOrigin: null,
+    responsePayloadObserved: false,
+    providerTransportFailureObserved: false,
+    contractIncompleteSubtypeObserved: false,
+    progressAdmitted: false, progressTerminal: false,
+    progressResponseActivityAt: null,
     codexResponseUtf8Decoder: new TextDecoder('utf-8', {fatal: true}),
     codexSseLineMode: 'prefix', codexSseLinePrefix: '',
     codexSseLinePreview: '', codexJsonObserver: null,
@@ -908,6 +1133,20 @@ function forwardModelRequest(
   request.on('error', incomplete);
   response.on('close', () => {
     if (record.finished) return;
+    if (
+      record.forwarded && record.responseStarted &&
+      !record.responseEndedSuccessfully && record.streamIncompleteOrigin === null
+    ) record.streamIncompleteOrigin = 'agent_closed';
+    if (
+      record.forwarded && record.responseStarted &&
+      attemptState === 'active'
+    ) {
+      if (record.providerResponse !== null) {
+        record.providerResponse.unpipe(response);
+        record.providerResponse.resume();
+      }
+      return;
+    }
     if (record.upstreamRequest !== null) record.upstreamRequest.destroy();
     if (record.providerResponse !== null) record.providerResponse.destroy();
     if (!record.forwarded && attemptState !== 'revoking') {
@@ -951,6 +1190,8 @@ function forwardModelRequest(
     ledger.pendingRequestCount -= 1;
     recordProviderAdmission(ledger, route);
     record.forwarded = true;
+    record.progressAdmitted = true;
+    recordModelProgress(segment, 'model_request_admitted', record.arrivalSequence);
     segment.admittedModelInferenceRequestArrivals.push({
       arrivalSequence: record.arrivalSequence,
       catalogFallbackRequestCountAtArrival:
@@ -1402,12 +1643,44 @@ function finishCodexSseLine(record) {
     if (preview !== '' && preview !== '[DONE]') {
       const payload = finishCodexJsonObserver(record.codexJsonObserver);
       if (payload === null) {
-        poisonModelObservation(record.segment, 'response_event_malformed');
+        poisonModelObservation(record.segment, 'response_event_json_malformed');
       }
       else {
+        const failureOutcome = payload.type === 'response.failed' ? 'failed'
+          : payload.type === 'response.incomplete' ? 'incomplete'
+          : payload.type === 'error' ? 'error' : null;
+        if (failureOutcome !== null) {
+          record.codexTerminalOutcome = failureOutcome;
+          record.codexTerminalResponseObserved = false;
+        }
         observeResponseModel(record, payload);
         const snapshot = extractUsageSnapshot(payload);
         if (snapshot !== null) recordUsageSnapshot(record, snapshot);
+        if (
+          payload.type === 'response.completed' &&
+          payload.response !== null &&
+          typeof payload.response === 'object' &&
+          !Array.isArray(payload.response) &&
+          payload.response.status === 'completed' &&
+          payload.response.usage !== null &&
+          typeof payload.response.usage === 'object' &&
+          !Array.isArray(payload.response.usage) &&
+          safeNonNegativeInteger(
+            payload.response.usage.input_tokens,
+            1000000000000
+          ) &&
+          safeNonNegativeInteger(
+            payload.response.usage.output_tokens,
+            1000000000000
+          ) &&
+          record.responseModelObserved &&
+          snapshot !== null &&
+          !record.segment.modelObservationPoisoned &&
+          !['failed', 'incomplete', 'error'].includes(record.codexTerminalOutcome)
+        ) {
+          record.codexTerminalOutcome = 'completed';
+          record.codexTerminalResponseObserved = true;
+        }
       }
     }
   }
@@ -1469,7 +1742,7 @@ function observeResponseModel(record, payload) {
   if (modelObservationProvider === 'claude_code') {
     if (!record.responseModelRequired) return;
     if (record.claudeStreamErrorObserved) {
-      poisonModelObservation(record.segment, 'response_model_inexact');
+      poisonModelObservation(record.segment, 'response_event_after_error_inexact');
       return;
     }
     if (payload.type === 'error') {
@@ -1481,23 +1754,45 @@ function observeResponseModel(record, payload) {
         payload.error.type.length === 0 ||
         record.responseModelObserved
       ) {
-        poisonModelObservation(record.segment, 'response_event_malformed');
+        poisonModelObservation(record.segment, 'response_error_envelope_inexact');
         return;
       }
       record.claudeStreamErrorObserved = true;
       record.segment.claudeStreamErrorResponseCount += 1;
       return;
     }
+    if (payload.type === 'message_stop') {
+      if (
+        !exactKeys(payload, ['type']) ||
+        !record.responseModelObserved ||
+        record.claudeStreamErrorObserved ||
+        record.claudeTerminalResponseObserved
+      ) {
+        poisonModelObservation(record.segment, 'response_event_malformed');
+        return;
+      }
+      record.claudeTerminalResponseObserved = true;
+      return;
+    }
     if (payload.type !== 'message_start') return;
+    if (record.responseModelObserved) {
+      poisonModelObservation(record.segment, 'response_message_start_duplicate');
+      return;
+    }
     if (
-      record.responseModelObserved ||
       payload.message === null ||
       typeof payload.message !== 'object' ||
       Array.isArray(payload.message) ||
-      typeof payload.message.model !== 'string' ||
-      payload.message.model !== record.segment.modelRuntime.resolved_model_id
+      typeof payload.message.model !== 'string'
     ) {
-      poisonModelObservation(record.segment, 'response_model_inexact');
+      poisonModelObservation(
+        record.segment,
+        'response_message_start_envelope_inexact'
+      );
+      return;
+    }
+    if (payload.message.model !== record.segment.modelRuntime.resolved_model_id) {
+      poisonModelObservation(record.segment, 'response_model_identity_inexact');
       return;
     }
     record.responseModelObserved = true;
@@ -1514,7 +1809,7 @@ function observeResponseModel(record, payload) {
     typeof payload.response.model !== 'string' ||
     payload.response.model !== record.segment.modelRuntime.resolved_model_id
   ) {
-    poisonModelObservation(record.segment, 'response_model_inexact');
+    poisonModelObservation(record.segment, 'response_model_identity_inexact');
     return;
   }
   if (!record.responseModelObserved) {
@@ -1538,7 +1833,7 @@ function consumeModelResponseChunk(record, chunk, final = false) {
     try {
       text = record.codexResponseUtf8Decoder.decode(chunk, {stream: !final});
     } catch (_error) {
-      poisonModelObservation(record.segment, 'response_event_malformed');
+      poisonModelObservation(record.segment, 'response_utf8_malformed');
       return;
     }
     consumeCodexSseText(record, text);
@@ -1567,7 +1862,7 @@ function consumeModelResponseChunk(record, chunk, final = false) {
       const snapshot = extractUsageSnapshot(payload);
       if (snapshot !== null) recordUsageSnapshot(record, snapshot);
     } catch (_error) {
-      poisonModelObservation(record.segment, 'response_event_malformed');
+      poisonModelObservation(record.segment, 'response_event_json_malformed');
     }
   }
 }
@@ -1710,10 +2005,12 @@ function initiateSegmentCancellation(segment) {
       if (record.providerResponse !== null) record.providerResponse.destroy();
       if (!record.agentRequest.destroyed) record.agentRequest.destroy();
       if (!record.agentResponse.destroyed) record.agentResponse.destroy();
+      const observedProviderStatus = record.responseStarted
+        ? record.responseStatus : null;
       finishActiveRequest(
         record,
-        record.forwarded ? (record.responseStarted ? 499 : null) : null,
-        null
+        record.forwarded ? observedProviderStatus : null,
+        record.forwarded ? observedProviderStatus : null
       );
     } else {
       record.upstreamSocket.destroy();
@@ -1866,11 +2163,11 @@ function localCatalogFallbackCountsBeforeInferenceRequest(segment) {
   return result;
 }
 
-function modelRuntimeObservationIsExact(segment) {
+function modelRuntimeObservationInexactReason(segment) {
   const inferenceCount = segment.model.providerRequestCount;
   const catalogCounts =
     localCatalogFallbackCountsBeforeInferenceRequest(segment);
-  if (segment.modelObservationPoisoned) return false;
+  if (segment.modelObservationPoisoned) return 'model_observation_poisoned';
   if (
     catalogCounts === null ||
     catalogCounts.length !== inferenceCount ||
@@ -1879,7 +2176,7 @@ function modelRuntimeObservationIsExact(segment) {
       0
     ) >
     segment.localCatalogFallbackRequestCount
-  ) return false;
+  ) return 'model_observation_catalog_accounting_inexact';
   if (
     modelObservationProvider !== 'codex' &&
     (
@@ -1888,27 +2185,42 @@ function modelRuntimeObservationIsExact(segment) {
         count => count !== 0
       )
     )
-  ) return false;
+  ) return 'model_observation_unexpected_catalog_fallback';
   if (inferenceCount === 0) {
     return segment.requestEnvelopeObservedCount === 0 &&
       segment.requestedModelObservedCount === 0 &&
       segment.responseModelObservedCount === 0 &&
       segment.claudeStreamErrorResponseCount === 0 &&
-      segment.inferenceParameterCompleteCount === 0;
+      segment.inferenceParameterCompleteCount === 0
+      ? null : 'model_observation_zero_inference_inexact';
   }
-  if (
-    segment.requestEnvelopeObservedCount !== inferenceCount ||
-    segment.requestedModelObservedCount !== inferenceCount ||
-    segment.inferenceParameterCompleteCount !== inferenceCount
-  ) return false;
+  if (segment.requestEnvelopeObservedCount !== inferenceCount) {
+    return 'model_observation_request_envelope_count_inexact';
+  }
+  if (segment.requestedModelObservedCount !== inferenceCount) {
+    return 'model_observation_requested_model_count_inexact';
+  }
+  if (segment.inferenceParameterCompleteCount !== inferenceCount) {
+    return 'model_observation_parameter_count_inexact';
+  }
   if (modelObservationProvider === 'claude_code') {
     return segment.responseModelObservedCount +
       segment.claudeStreamErrorResponseCount ===
-      successfulProviderResponseCount(segment);
+      successfulProviderResponseCount(segment)
+      ? null : 'model_observation_claude_response_count_inexact';
   }
-  return segment.modelRuntime.requested_model_id ===
-    segment.modelRuntime.resolved_model_id &&
-    segment.responseModelObservedCount <= inferenceCount;
+  if (
+    segment.modelRuntime.requested_model_id !==
+    segment.modelRuntime.resolved_model_id
+  ) return 'model_observation_codex_identity_inexact';
+  if (segment.responseModelObservedCount > inferenceCount) {
+    return 'model_observation_codex_response_count_inexact';
+  }
+  return null;
+}
+
+function modelRuntimeObservationIsExact(segment) {
+  return modelRuntimeObservationInexactReason(segment) === null;
 }
 
 function successfulProviderResponseCount(segment) {
@@ -1962,7 +2274,11 @@ function usageSealRejectionReason(segment) {
   if (segment.modelObservationPoisoned) {
     return segment.modelObservationFailureReason || 'model_observation_poisoned';
   }
-  if (!modelRuntimeObservationIsExact(segment)) return 'model_observation_inexact';
+  const modelObservationInexactReason =
+    modelRuntimeObservationInexactReason(segment);
+  if (modelObservationInexactReason !== null) {
+    return modelObservationInexactReason;
+  }
   return null;
 }
 
@@ -2182,7 +2498,11 @@ function handleControl(payload, response) {
         typeof payload.attempt_gateway_policy_sha256 !== 'string' ||
         sha256Hex(canonicalJson(payload.attempt_gateway_policy)) !==
           payload.attempt_gateway_policy_sha256 ||
-        !safePositiveInteger(payload.agent_phase_timeout_seconds, 7200)) {
+        !safePositiveInteger(payload.agent_phase_timeout_seconds, 7200) ||
+        !progressHistoryCapacityIsSufficient(
+          payload.attempt_gateway_policy,
+          payload.agent_phase_timeout_seconds
+        )) {
       rejectControl(response); return;
     }
     attemptBinding = payload.binding;
@@ -2195,6 +2515,50 @@ function handleControl(payload, response) {
       attempt_gateway_policy_sha256: payload.attempt_gateway_policy_sha256,
       model_grant_state: 'active', oauth_grant_state: 'active',
       surfaces_activated_atomically: true, policy_activated_atomically: true,
+      raw_request_or_response_bodies_persisted: false,
+      raw_authorization_material_persisted: false,
+    });
+    return;
+  }
+  if (command === 'observe_progress') {
+    if (!exactKeys(payload, [
+      'schema_version', 'command', 'binding', 'after_sequence_number',
+    ]) || !['active', 'revoking'].includes(attemptState) ||
+        !sameValue(payload.binding, attemptBinding) ||
+        !safeNonNegativeInteger(payload.after_sequence_number) ||
+        currentAttemptSegment === null) {
+      rejectControl(response); return;
+    }
+    const segment = currentAttemptSegment;
+    const after = payload.after_sequence_number;
+    const latest = segment.nextProgressSequenceNumber - 1;
+    if (
+      after < segment.progressAcknowledgedSequenceNumber ||
+      after > segment.progressMaximumDeliveredSequenceNumber ||
+      after > latest
+    ) { rejectControl(response, 400); return; }
+    if (after > segment.progressAcknowledgedSequenceNumber) {
+      segment.progressEvents = segment.progressEvents.filter(
+        event => event.sequence_number > after
+      );
+      segment.progressAcknowledgedSequenceNumber = after;
+    }
+    const events = segment.progressEvents
+      .filter(event => event.sequence_number > after)
+      .slice(0, MAX_PROGRESS_EVENTS_PER_PAGE);
+    if (events.length > 0) {
+      segment.progressMaximumDeliveredSequenceNumber = Math.max(
+        segment.progressMaximumDeliveredSequenceNumber,
+        events[events.length - 1].sequence_number
+      );
+    }
+    sendJson(response, {
+      ...responseHeader(command), binding: attemptBinding,
+      after_sequence_number: after,
+      latest_sequence_number: latest,
+      history_complete: segment.progressHistoryComplete,
+      events,
+      model_active_request_count: segment.model.activeRequestCount,
       raw_request_or_response_bodies_persisted: false,
       raw_authorization_material_persisted: false,
     });
@@ -2358,7 +2722,7 @@ controlServer.listen(controlPort, controlBindHost);
 """
 
 PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256 = (
-    "c9eb2ab637d8c06359aa66a66093e76277a95714be9bc85342278af61e53e933"
+    "52aaf39d317a488141dc4e9d5914f63af4ed54751b57c786fe905da1475eef17"
 )
 if hashlib.sha256(PRODUCTION_GATEWAY_SIDECAR_SOURCE.encode("utf-8")).hexdigest() != (
     PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256

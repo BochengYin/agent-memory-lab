@@ -1858,6 +1858,16 @@ class AgentPhaseCloseDeadlineExceeded(AttemptGrantError):
 class AgentPhaseCloseFailureReason(str, Enum):
     """Allowlisted, provider-data-free reason retained for a close rejection."""
 
+    ACTIVE_AGENT_CONTAINER_UNAVAILABLE = "active_agent_container_unavailable"
+    AGENT_PROCESS_COUNT_OBSERVATION_FAILED = (
+        "agent_process_count_observation_failed"
+    )
+    AGENT_PROCESS_STOP_FAILED = "agent_process_stop_failed"
+    CREDENTIAL_ROTATION_REGISTRATION_FAILED = (
+        "credential_rotation_registration_failed"
+    )
+    TOOL_MEDIATOR_QUIESCENCE_FAILED = "tool_mediator_quiescence_failed"
+    HOOK_DISPATCH_QUIESCENCE_FAILED = "hook_dispatch_quiescence_failed"
     CANCELLATION_INCOMPLETE = "cancellation_incomplete"
     STREAM_DRAIN_UNPROVEN = "stream_drain_unproven"
     QUIESCENCE_UNPROVEN = "quiescence_unproven"
@@ -1867,7 +1877,45 @@ class AgentPhaseCloseFailureReason(str, Enum):
     UNKNOWN_LATE_USAGE = "unknown_late_usage"
     MODEL_OBSERVATION_POISONED = "model_observation_poisoned"
     MODEL_OBSERVATION_INEXACT = "model_observation_inexact"
+    MODEL_OBSERVATION_CATALOG_ACCOUNTING_INEXACT = (
+        "model_observation_catalog_accounting_inexact"
+    )
+    MODEL_OBSERVATION_UNEXPECTED_CATALOG_FALLBACK = (
+        "model_observation_unexpected_catalog_fallback"
+    )
+    MODEL_OBSERVATION_ZERO_INFERENCE_INEXACT = (
+        "model_observation_zero_inference_inexact"
+    )
+    MODEL_OBSERVATION_REQUEST_ENVELOPE_COUNT_INEXACT = (
+        "model_observation_request_envelope_count_inexact"
+    )
+    MODEL_OBSERVATION_REQUESTED_MODEL_COUNT_INEXACT = (
+        "model_observation_requested_model_count_inexact"
+    )
+    MODEL_OBSERVATION_PARAMETER_COUNT_INEXACT = (
+        "model_observation_parameter_count_inexact"
+    )
+    MODEL_OBSERVATION_CLAUDE_RESPONSE_COUNT_INEXACT = (
+        "model_observation_claude_response_count_inexact"
+    )
+    MODEL_OBSERVATION_CODEX_IDENTITY_INEXACT = (
+        "model_observation_codex_identity_inexact"
+    )
+    MODEL_OBSERVATION_CODEX_RESPONSE_COUNT_INEXACT = (
+        "model_observation_codex_response_count_inexact"
+    )
+    # Historical aggregate retained for decoding already-sealed evidence.
     RESPONSE_EVENT_MALFORMED = "response_event_malformed"
+    RESPONSE_EVENT_JSON_MALFORMED = "response_event_json_malformed"
+    RESPONSE_ERROR_ENVELOPE_INEXACT = "response_error_envelope_inexact"
+    RESPONSE_UTF8_MALFORMED = "response_utf8_malformed"
+    RESPONSE_EVENT_AFTER_ERROR_INEXACT = "response_event_after_error_inexact"
+    RESPONSE_MESSAGE_START_DUPLICATE = "response_message_start_duplicate"
+    RESPONSE_MESSAGE_START_ENVELOPE_INEXACT = (
+        "response_message_start_envelope_inexact"
+    )
+    RESPONSE_MODEL_IDENTITY_INEXACT = "response_model_identity_inexact"
+    RESPONSE_MODEL_MISSING = "response_model_missing"
     RESPONSE_EVENT_OVERSIZED = "response_event_oversized"
     RESPONSE_MODEL_INEXACT = "response_model_inexact"
     RESPONSE_STREAM_INCOMPLETE = "response_stream_incomplete"

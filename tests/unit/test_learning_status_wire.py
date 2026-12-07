@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import fields, replace
 
 import pytest
 
 from agent_memory_lab.execution.learning_diagnostic_supervisor import (
+    DiagnosticAgentCloseFailureCategory,
+    DiagnosticAgentCloseFailureObservation,
+    DiagnosticAgentCloseOperation,
     DiagnosticControlStep,
     DiagnosticControlStepEvidence,
     DiagnosticControlStepStatus,
@@ -16,11 +20,16 @@ from agent_memory_lab.execution.learning_liveness import (
     AgentPhaseStopReason,
 )
 from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
+    AgentPhaseCloseEvidenceRejectionReason,
     CandidateDiagnosticEvidence,
     DiagnosticEvaluationEvidence,
     LearningActivePositionEvidence,
+    LearningAgentPhaseCloseFailureCategory,
+    LearningAgentPhaseCloseOperation,
     LearningAttemptEvidence,
     LearningDiagnosticStopIdentity,
+    LearningFinalizationFailureReason,
+    LearningMemoryCleanupFailureReason,
     LearningPositionCloseEvidence,
     LearningPositionResult,
     LearningPositionStopReason,
@@ -29,6 +38,8 @@ from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     LearningTaskVerdict,
 )
 from agent_memory_lab.experiment_orchestrator.learning_evidence_encoder import (
+    _close_payload,
+    _diagnostic_control_step_payload,
     encode_learning_position_result,
     encode_learning_sequence_partial,
     seal_learning_position_result,
@@ -50,6 +61,7 @@ from agent_memory_lab.experiment_orchestrator.learning_status import (
     decode_learning_execution_status,
     encode_learning_execution_status,
 )
+from agent_memory_lab.model_gateway import AgentPhaseCloseFailureReason
 from agent_memory_lab.models.experiment import (
     FormalExecutionDispatchPolicy,
     FormalExecutionLane,
@@ -81,6 +93,14 @@ from agent_memory_lab.models.learning_protocol import (
     CANONICAL_LEARNING_V1_POLICY,
     LEARNING_CAPTURE_PROMPT_TEMPLATE_SHA256,
     LearningPhaseEffort,
+)
+from agent_memory_lab.models.memory import (
+    MemoryCleanupAttribution,
+    MemoryCleanupErrnoClass,
+    MemoryCleanupFailureKind,
+    MemoryCleanupFailureObservation,
+    MemoryCleanupFailureOperation,
+    MemoryCleanupFailurePoint,
 )
 from agent_memory_lab.models.policies import PhaseDeadlinePolicy
 
@@ -134,9 +154,7 @@ def _run_plan(
             LearningPositionPlan(
                 task_position=position,
                 coding_task_id=f"task-{run_id}-{position}",
-                evaluation_semantic_commitment=_semantic_commitment(
-                    "abcdef"[position - 1]
-                ),
+                evaluation_semantic_commitment=_semantic_commitment("abcdef"[position - 1]),
             )
             for position in range(1, position_count + 1)
         ),
@@ -156,9 +174,7 @@ def _manifest_bytes(*runs: LearningRunPlan) -> bytes:
                 lane_ordinal=ordinal,
                 coding_agent_id=agent,
                 provider_id=agent,
-                ordered_run_ids=tuple(
-                    run.run_id for run in runs if run.coding_agent_id == agent
-                ),
+                ordered_run_ids=tuple(run.run_id for run in runs if run.coding_agent_id == agent),
             )
             for ordinal, agent in enumerate(coding_agents, start=1)
         ),
@@ -207,20 +223,16 @@ def _candidate(
         attempt_number=1,
         agent_session_id=f"session:{plan.run_id}:position-{task_position}",
         provider_session_generation=task_position,
-        memory_state_at_session_start_sha256=(
-            None if task_position == 1 else "f" * 64
-        ),
+        memory_state_at_session_start_sha256=(None if task_position == 1 else "f" * 64),
         candidate_evidence_id=f"candidate:{plan.run_id}:position-{task_position}",
         delta_base_tree_sha256="0" * 64,
         evaluator_snapshot_tree_sha256=candidate_tree_sha256,
         candidate_snapshot_frozen=True,
         agent_write_grant_revoked=True,
-        semantic_commitment=plan.position(
-            task_position
-        ).evaluation_semantic_commitment,
+        semantic_commitment=plan.position(task_position).evaluation_semantic_commitment,
         timing=_timing(f"agent:{plan.run_id}:position-{task_position}", 10.0),
         reasoning_effort=LearningPhaseEffort.MEDIUM,
-        absolute_timeout_seconds=1200,
+        absolute_timeout_seconds=1800,
         no_progress_timeout_seconds=600,
     )
 
@@ -237,6 +249,7 @@ def _close(plan: LearningRunPlan, task_position: int) -> LearningPositionCloseEv
         agent_process_reaped=True,
         agent_streams_drained=True,
         finalization_completed=True,
+        finalization_failure_reason=LearningFinalizationFailureReason.NONE,
         memory_cleanup_completed=True,
         environment_closed=True,
         credential_state_destroyed=True,
@@ -250,6 +263,53 @@ def _close(plan: LearningRunPlan, task_position: int) -> LearningPositionCloseEv
         credential_destruction_evidence_id=f"credential-destroyed:{prefix}",
         isolation_evidence_id=f"isolation:{prefix}",
     )
+
+
+def test_close_payload_retains_typed_agent_phase_evidence_rejection() -> None:
+    close = replace(
+        _close(_run_plan("run-close-rejection", 1), 1),
+        agent_phase_close_completed=False,
+        agent_phase_close_failure_category=(
+            LearningAgentPhaseCloseFailureCategory.EVIDENCE_INVALID
+        ),
+        agent_phase_close_evidence_rejection_reason=(
+            AgentPhaseCloseEvidenceRejectionReason.ATTEMPT_ID_MISMATCH
+        ),
+    )
+
+    assert _close_payload(close)["agent_phase_close_evidence_rejection_reason"] == (
+        "attempt_id_mismatch"
+    )
+
+
+def test_close_payload_retains_payload_free_cleanup_operation_and_errno_class() -> None:
+    close = replace(
+        _close(_run_plan("run-cleanup-operation", 1), 1),
+        memory_cleanup_completed=False,
+        memory_cleanup_failure_reasons=(
+            LearningMemoryCleanupFailureReason.RECONCILIATION_HARNESS_FAILED,
+        ),
+        memory_cleanup_failure_observations=(
+            MemoryCleanupFailureObservation(
+                point=MemoryCleanupFailurePoint.DURABLE_STATE,
+                kind=MemoryCleanupFailureKind.CONTRIBUTION_EXCEPTION,
+                attribution=MemoryCleanupAttribution.HARNESS,
+                operation=MemoryCleanupFailureOperation.MOUNT_POINT_REMOVE,
+                errno_class=MemoryCleanupErrnoClass.RESOURCE_BUSY,
+            ),
+        ),
+    )
+
+    assert _close_payload(close)["memory_cleanup_failure_observations"] == [
+        {
+            "point": "durable_state",
+            "kind": "contribution_exception",
+            "attribution": "harness",
+            "occurrence_count": 1,
+            "operation": "mount_point_remove",
+            "errno_class": "resource_busy",
+        }
+    ]
 
 
 def _solved_position(
@@ -375,9 +435,7 @@ def test_completed_learning_status_has_canonical_manifest_bound_round_trip() -> 
         + b"c" * 64
         + b'"},"manifest_ordinal":1,"run_id":"run-1"}],'
         b'"formal_score_allowed":false,"formal_score_generated":false,'
-        b'"manifest_source":{"byte_count":'
-        + str(len(manifest_bytes)).encode("ascii")
-        + b','
+        b'"manifest_source":{"byte_count":' + str(len(manifest_bytes)).encode("ascii") + b","
         b'"sha256":"'
         + expected_manifest_sha256
         + b'"},"memory_audit_completed":false,"protocol_complete":true,'
@@ -399,6 +457,148 @@ def test_completed_learning_status_has_canonical_manifest_bound_round_trip() -> 
     assert decoded.formal_score_generated is False
     with pytest.raises(ValueError, match="formal score"):
         replace(status, formal_score_allowed=True)
+
+
+def test_built_status_projects_payload_free_run_observability() -> None:
+    completed_plan = _run_plan("run-1", 1)
+    partial_plan = _run_plan("run-2", 2, position_count=2)
+    manifest_bytes = _manifest_bytes(completed_plan, partial_plan)
+    partial = replace(
+        _partial_result(
+            partial_plan,
+            active_task_position=2,
+            active_candidate_tree_sha256="a" * 64,
+        ),
+        failure_code=LearningPartialReason.EVALUATION_OPERATION_FAILED,
+        active_position_evidence=replace(
+            _partial_result(
+                partial_plan,
+                active_task_position=2,
+                active_candidate_tree_sha256="a" * 64,
+            ).active_position_evidence,
+            evaluation_failure_timing=_timing("evaluation-failure:active", 50.0),
+        ),
+    )
+
+    status = build_learning_execution_status(
+        manifest_bytes=manifest_bytes,
+        results=(_finished_result(completed_plan), partial),
+    )
+
+    assert type(status) is LearningExecutionPartial
+    completed_observability = status.completed_runs[0].observability
+    partial_observability = status.partial_runs[0].observability
+    assert completed_observability is not None
+    assert partial_observability is not None
+    assert (
+        completed_observability.diagnostic_attempt_count,
+        completed_observability.fresh_evaluation_count,
+        completed_observability.reused_evaluation_count,
+        completed_observability.capture_attempt_count,
+        completed_observability.memory_write_observed_count,
+        completed_observability.n_plus_1_recall_opportunity_count,
+        completed_observability.n_plus_1_recall_observed_count,
+        completed_observability.n_plus_1_application_opportunity_count,
+        completed_observability.n_plus_1_application_observed_count,
+    ) == (1, 1, 0, 0, 0, 0, 0, 0, 0)
+    assert (
+        completed_observability.agent_timing.measured_count,
+        completed_observability.agent_timing.measured_seconds,
+        completed_observability.evaluation_timing.measured_count,
+        completed_observability.evaluation_timing.measured_seconds,
+        completed_observability.capture_timing.not_run_count,
+        completed_observability.cleanup_timing.measured_count,
+        completed_observability.cleanup_timing.measured_seconds,
+    ) == (1, 1.0, 1, 1.0, 1, 4, 4.0)
+    assert completed_observability.partial_reason is None
+
+    # The active candidate and active close are real observed work even though
+    # the position itself cannot be counted as completed.
+    assert partial_observability.diagnostic_attempt_count == 2
+    assert partial_observability.fresh_evaluation_count == 2
+    assert partial_observability.evaluation_timing.measured_count == 2
+    assert partial_observability.evaluation_timing.measured_seconds == 2.0
+    assert partial_observability.agent_timing.measured_count == 2
+    assert partial_observability.agent_timing.measured_seconds == 2.0
+    assert partial_observability.cleanup_timing.measured_count == 8
+    assert partial_observability.cleanup_timing.measured_seconds == 8.0
+    assert partial_observability.partial_reason is LearningPartialReason.EVALUATION_OPERATION_FAILED
+
+    payload = json.loads(encode_learning_execution_status(status))
+    assert payload["completed_runs"][0]["observability"]["partial_reason"] is None
+    assert payload["partial_runs"][0]["observability"]["partial_reason"] == (
+        "evaluation_operation_failed"
+    )
+    assert set(payload["partial_runs"][0]["observability"]) == {
+        "diagnostic_attempt_count",
+        "fresh_evaluation_count",
+        "reused_evaluation_count",
+        "capture_attempt_count",
+        "memory_write_observed_count",
+        "n_plus_1_recall_opportunity_count",
+        "n_plus_1_recall_observed_count",
+        "n_plus_1_application_opportunity_count",
+        "n_plus_1_application_observed_count",
+        "agent_timing",
+        "evaluation_timing",
+        "capture_timing",
+        "cleanup_timing",
+        "partial_reason",
+        "partial_subreason",
+    }
+
+
+def test_multiple_partial_run_reasons_survive_aggregate_interruption_status() -> None:
+    codex_plan = _run_plan("run-codex", 1, coding_agent_id="codex")
+    claude_plan = _run_plan("run-claude", 2, coding_agent_id="claude-code")
+    manifest_bytes = _manifest_bytes(codex_plan, claude_plan)
+    evaluation_prefix = _partial_result(
+        codex_plan,
+        active_task_position=1,
+        active_candidate_tree_sha256="a" * 64,
+    )
+    evaluation_partial = replace(
+        evaluation_prefix,
+        active_position_evidence=replace(
+            evaluation_prefix.active_position_evidence,
+            evaluation_failure_timing=_timing("evaluation-failure:active", 50.0),
+        ),
+        failure_code=LearningPartialReason.EVALUATION_OPERATION_FAILED,
+    )
+    close_partial = replace(
+        _partial_result(
+            claude_plan,
+            active_task_position=1,
+            active_candidate_tree_sha256="b" * 64,
+        ),
+        failure_code=LearningPartialReason.POSITION_CLOSE_UNPROVEN,
+        close_evidence=None,
+    )
+
+    status = build_learning_execution_status(
+        manifest_bytes=manifest_bytes,
+        results=(evaluation_partial, close_partial),
+    )
+
+    assert type(status) is LearningExecutionPartial
+    assert status.reason is LearningPartialReason.EXECUTION_INTERRUPTED
+    assert tuple(
+        run.observability.partial_reason
+        for run in status.partial_runs
+        if run.observability is not None
+    ) == (
+        LearningPartialReason.EVALUATION_OPERATION_FAILED,
+        LearningPartialReason.POSITION_CLOSE_UNPROVEN,
+    )
+    encoded = encode_learning_execution_status(status)
+    assert b'"schema_version":"agent-memory-lab.learning-execution-status/v3"' in encoded
+    assert (
+        decode_learning_execution_status(
+            encoded,
+            manifest_bytes=manifest_bytes,
+        )
+        == status
+    )
 
 
 @pytest.mark.parametrize(
@@ -490,9 +690,7 @@ def test_partial_learning_status_is_scoreless_and_retains_exact_not_started_suff
                 run_id="run-2",
                 manifest_ordinal=2,
                 active_task_position=2,
-                completed_positions=(
-                    LearningPositionCommitment(1, _seal("d", 19)),
-                ),
+                completed_positions=(LearningPositionCommitment(1, _seal("d", 19)),),
                 evidence=_seal("e", 43),
             ),
         ),
@@ -600,10 +798,13 @@ def test_pre_run_interruption_preserves_every_run_as_not_started() -> None:
         reason=LearningPartialReason.EXECUTION_INTERRUPTED,
     )
 
-    assert decode_learning_execution_status(
-        encode_learning_execution_status(status),
-        manifest_bytes=manifest_bytes,
-    ) == status
+    assert (
+        decode_learning_execution_status(
+            encode_learning_execution_status(status),
+            manifest_bytes=manifest_bytes,
+        )
+        == status
+    )
 
 
 def test_partial_status_surface_is_fixed_to_public_ids_counts_and_hashes() -> None:
@@ -620,6 +821,7 @@ def test_partial_status_surface_is_fixed_to_public_ids_counts_and_hashes() -> No
         "manifest_ordinal",
         "completed_positions",
         "evidence",
+        "observability",
     )
     assert tuple(field.name for field in fields(LearningPartialRunCommitment)) == (
         "run_id",
@@ -627,6 +829,7 @@ def test_partial_status_surface_is_fixed_to_public_ids_counts_and_hashes() -> No
         "active_task_position",
         "completed_positions",
         "evidence",
+        "observability",
     )
     assert tuple(field.name for field in fields(LearningNotStartedRunSuffix)) == (
         "run_id",
@@ -721,16 +924,17 @@ def test_parallel_lanes_allow_later_ordinal_complete_while_peer_is_partial() -> 
                 evidence=_seal("d", 13),
             ),
         ),
-        remaining_not_started=(
-            LearningNotStartedRunSuffix("run-1", 1, (2,)),
-        ),
+        remaining_not_started=(LearningNotStartedRunSuffix("run-1", 1, (2,)),),
         reason=LearningPartialReason.EXECUTION_INTERRUPTED,
     )
 
-    assert decode_learning_execution_status(
-        encode_learning_execution_status(status),
-        manifest_bytes=manifest_bytes,
-    ) == status
+    assert (
+        decode_learning_execution_status(
+            encode_learning_execution_status(status),
+            manifest_bytes=manifest_bytes,
+        )
+        == status
+    )
 
 
 def test_parallel_lanes_can_seal_two_partial_runs_without_global_prefix() -> None:
@@ -743,9 +947,9 @@ def test_parallel_lanes_can_seal_two_partial_runs_without_global_prefix() -> Non
         completed_runs=(),
         partial_runs=(
             LearningPartialRunCommitment("run-1", 1, 1, (), _seal("d", 13)),
-            LearningPartialRunCommitment("run-2", 2, 2, (
-                LearningPositionCommitment(1, _seal("e", 17)),
-            ), _seal("f", 19)),
+            LearningPartialRunCommitment(
+                "run-2", 2, 2, (LearningPositionCommitment(1, _seal("e", 17)),), _seal("f", 19)
+            ),
         ),
         remaining_not_started=(
             LearningNotStartedRunSuffix("run-1", 1, (2,)),
@@ -754,10 +958,13 @@ def test_parallel_lanes_can_seal_two_partial_runs_without_global_prefix() -> Non
         reason=LearningPartialReason.EXECUTION_INTERRUPTED,
     )
 
-    assert decode_learning_execution_status(
-        encode_learning_execution_status(status),
-        manifest_bytes=manifest_bytes,
-    ) == status
+    assert (
+        decode_learning_execution_status(
+            encode_learning_execution_status(status),
+            manifest_bytes=manifest_bytes,
+        )
+        == status
+    )
 
 
 def test_completed_status_rejects_incomplete_manifest_position_coverage() -> None:
@@ -784,9 +991,7 @@ def test_partial_status_rejects_lane_fifo_and_not_started_suffix_drift() -> None
         manifest_source=build_learning_manifest_source_seal(manifest_bytes),
         completed_runs=(later_completed,),
         partial_runs=(),
-        remaining_not_started=(
-            LearningNotStartedRunSuffix("run-1", 1, (1,)),
-        ),
+        remaining_not_started=(LearningNotStartedRunSuffix("run-1", 1, (1,)),),
         reason=LearningPartialReason.EXECUTION_INTERRUPTED,
     )
 
@@ -798,9 +1003,7 @@ def test_partial_status_rejects_lane_fifo_and_not_started_suffix_drift() -> None
 
     complete_suffix = replace(
         status,
-        remaining_not_started=(
-            LearningNotStartedRunSuffix("run-1", 1, (1, 2)),
-        ),
+        remaining_not_started=(LearningNotStartedRunSuffix("run-1", 1, (1, 2)),),
     )
     with pytest.raises(LearningStatusWireError, match="lane order"):
         decode_learning_execution_status(
@@ -876,9 +1079,7 @@ def test_partial_status_seals_actual_active_evidence_and_never_becomes_formal() 
     assert type(status) is LearningExecutionPartial
     assert status.partial_runs[0].evidence == seal_learning_sequence_partial(partial)
     assert status.partial_runs[0].evidence != changed_status.partial_runs[0].evidence
-    assert status.remaining_not_started == (
-        LearningNotStartedRunSuffix("run-1", 1, (2,)),
-    )
+    assert status.remaining_not_started == (LearningNotStartedRunSuffix("run-1", 1, (2,)),)
     assert status.reason is LearningPartialReason.EXECUTION_INTERRUPTED
     assert status.protocol_complete is False
     assert status.memory_audit_completed is False
@@ -896,10 +1097,7 @@ def test_partial_status_seals_actual_active_evidence_and_never_becomes_formal() 
         results=(close_failed,),
     )
     assert type(close_failed_status) is LearningExecutionPartial
-    assert (
-        close_failed_status.reason
-        is LearningPartialReason.POSITION_CLOSE_UNPROVEN
-    )
+    assert close_failed_status.reason is LearningPartialReason.POSITION_CLOSE_UNPROVEN
 
 
 def test_public_evidence_encoder_has_no_raw_or_private_field_names() -> None:
@@ -912,9 +1110,7 @@ def test_public_evidence_encoder_has_no_raw_or_private_field_names() -> None:
     )
     partial = replace(partial, close_evidence=_close(plan, 1))
 
-    encoded = encode_learning_position_result(position) + encode_learning_sequence_partial(
-        partial
-    )
+    encoded = encode_learning_position_result(position) + encode_learning_sequence_partial(partial)
 
     assert b'"capture_timing"' in encoded
     assert b'"agent_phase_close_timing"' in encoded
@@ -937,6 +1133,75 @@ def test_public_evidence_encoder_has_no_raw_or_private_field_names() -> None:
         b"rendered_text",
     ):
         assert forbidden_name not in encoded
+
+
+def test_public_evidence_encoder_retains_allowlisted_diagnostic_close_failure() -> None:
+    payload = _diagnostic_control_step_payload(
+        DiagnosticControlStepEvidence(
+            step=DiagnosticControlStep.REVOKE,
+            status=DiagnosticControlStepStatus.COMPLETION_UNPROVEN,
+            started_monotonic=600.0,
+            deadline_monotonic=630.0,
+            ended_monotonic=602.0,
+            agent_close_failure=DiagnosticAgentCloseFailureObservation(
+                category=DiagnosticAgentCloseFailureCategory.OPERATION_FAILED,
+                failed_operation=DiagnosticAgentCloseOperation.USAGE_SEALED,
+                failure_reason=(AgentPhaseCloseFailureReason.MODEL_OBSERVATION_INEXACT),
+                completed_operation_count=6,
+            ),
+        )
+    )
+
+    assert payload["agent_close_failure"] == {
+        "category": "operation_failed",
+        "completed_operation_count": 6,
+        "failed_operation": "usage_sealed",
+        "failure_reason": "model_observation_inexact",
+    }
+    assert "raw_credentials" not in str(payload)
+    assert "provider_payload" not in str(payload)
+
+
+def test_public_status_prefers_typed_response_stream_close_failure() -> None:
+    plan = _run_plan("run-close-stream-incomplete", 1, position_count=1)
+    partial = _partial_result(
+        plan,
+        active_task_position=1,
+        active_candidate_tree_sha256="a" * 64,
+    )
+    close = replace(
+        _close(plan, 1),
+        agent_phase_close_completed=False,
+        agent_write_grant_revoked=False,
+        finalization_completed=False,
+        finalization_failure_reason=(
+            LearningFinalizationFailureReason.ENVIRONMENT_PHASE_ENTER_FAILED
+        ),
+        agent_phase_close_failure_category=(
+            LearningAgentPhaseCloseFailureCategory.OPERATION_FAILED
+        ),
+        agent_phase_close_failed_operation=LearningAgentPhaseCloseOperation.USAGE_SEALED,
+        agent_phase_close_failure_reason=(
+            AgentPhaseCloseFailureReason.RESPONSE_STREAM_INCOMPLETE
+        ),
+    )
+    partial = replace(
+        partial,
+        failure_code=LearningPartialReason.POSITION_CLOSE_UNPROVEN,
+        close_evidence=close,
+    )
+
+    status = build_learning_execution_status(
+        manifest_bytes=_manifest_bytes(plan),
+        results=(partial,),
+    )
+
+    assert type(status) is LearningExecutionPartial
+    assert status.partial_runs[0].observability is not None
+    assert status.partial_runs[0].observability.partial_subreason is not None
+    assert status.partial_runs[0].observability.partial_subreason.value == (
+        "agent_phase_close_response_stream_incomplete"
+    )
 
 
 def test_position_seal_revalidates_normal_agent_close_completion_facts() -> None:
@@ -991,10 +1256,13 @@ def test_builder_partitions_sparse_parallel_lane_results_and_missing_runs_exactl
         LearningNotStartedRunSuffix("run-codex", 1, (3,)),
         LearningNotStartedRunSuffix("run-codex-later", 3, (1, 2)),
     )
-    assert decode_learning_execution_status(
-        encode_learning_execution_status(status),
-        manifest_bytes=manifest_bytes,
-    ) == status
+    assert (
+        decode_learning_execution_status(
+            encode_learning_execution_status(status),
+            manifest_bytes=manifest_bytes,
+        )
+        == status
+    )
 
 
 def test_builder_only_completes_exact_finished_cover_and_rejects_manifest_drift() -> None:
@@ -1024,9 +1292,7 @@ def test_builder_only_completes_exact_finished_cover_and_rejects_manifest_drift(
     )
 
     assert type(incomplete) is LearningExecutionPartial
-    assert incomplete.remaining_not_started == (
-        LearningNotStartedRunSuffix("run-codex", 1, (1,)),
-    )
+    assert incomplete.remaining_not_started == (LearningNotStartedRunSuffix("run-codex", 1, (1,)),)
     assert type(completed) is LearningExecutionCompleted
     assert tuple(run.run_id for run in completed.completed_runs) == (
         "run-codex",
@@ -1077,15 +1343,18 @@ def test_bridge_commits_schedule_continuity_liveness_and_lifecycle_evidence() ->
         timing=_timing(active_candidate.timing.evidence_id, 10.0, 599.0),
     )
     for changed_candidate in (changed_generation, changed_timing):
-        assert seal_learning_sequence_partial(
-            replace(
-                partial,
-                active_position_evidence=replace(
-                    partial.active_position_evidence,
-                    active_candidate=changed_candidate,
-                ),
+        assert (
+            seal_learning_sequence_partial(
+                replace(
+                    partial,
+                    active_position_evidence=replace(
+                        partial.active_position_evidence,
+                        active_candidate=changed_candidate,
+                    ),
+                )
             )
-        ) != candidate_partial_seal
+            != candidate_partial_seal
+        )
     with pytest.raises(ValueError, match="durable memory continuity"):
         replace(
             partial,
@@ -1102,9 +1371,9 @@ def test_bridge_commits_schedule_continuity_liveness_and_lifecycle_evidence() ->
         reason=AgentPhaseStopReason.NO_PROGRESS_TIMEOUT,
         started_monotonic=10.0,
         stopped_monotonic=610.0,
-        absolute_timeout_seconds=1200,
+        absolute_timeout_seconds=1800,
         no_progress_timeout_seconds=600,
-        absolute_deadline_monotonic=1210.0,
+        absolute_deadline_monotonic=1810.0,
         inactivity_deadline_monotonic=610.0,
         last_trusted_progress_sequence_number=None,
         last_trusted_progress_monotonic=10.0,
@@ -1216,9 +1485,12 @@ def test_bridge_commits_schedule_continuity_liveness_and_lifecycle_evidence() ->
             diagnostic_stop_lifecycle=changed_lifecycle,
         ),
     ):
-        assert seal_learning_sequence_partial(
-            replace(partial, active_position_evidence=changed_active)
-        ) != baseline_partial_seal
+        assert (
+            seal_learning_sequence_partial(
+                replace(partial, active_position_evidence=changed_active)
+            )
+            != baseline_partial_seal
+        )
 
     with pytest.raises(ValueError, match="close session"):
         replace(
@@ -1247,9 +1519,7 @@ def test_bridge_commits_schedule_continuity_liveness_and_lifecycle_evidence() ->
             )
             for step in diagnostic_lifecycle.steps
         ),
-        aggregate_deadline_monotonic=(
-            diagnostic_lifecycle.aggregate_started_monotonic + 4000.0
-        ),
+        aggregate_deadline_monotonic=(diagnostic_lifecycle.aggregate_started_monotonic + 4000.0),
     )
     overlong_partial = replace(
         partial,

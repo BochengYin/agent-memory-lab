@@ -108,7 +108,7 @@ def _candidate() -> CandidateDiagnosticEvidence:
         semantic_commitment=_semantic_commitment(),
         timing=_timing("agent:run-1:task-1:attempt-1", 0.0, 1.0),
         reasoning_effort=LearningPhaseEffort.MEDIUM,
-        absolute_timeout_seconds=1200,
+        absolute_timeout_seconds=1800,
         no_progress_timeout_seconds=600,
     )
 
@@ -116,7 +116,7 @@ def _candidate() -> CandidateDiagnosticEvidence:
 def _resolved_policies() -> ResolvedPolicies:
     attempts = AttemptPolicy(
         max_attempts_per_coding_task=3,
-        agent_phase_timeout_seconds=1200,
+        agent_phase_timeout_seconds=1800,
     )
     deadlines = PhaseDeadlinePolicy(120, 900, 1800, 3780, 180, 180, 180, 120)
     return ResolvedPolicies(

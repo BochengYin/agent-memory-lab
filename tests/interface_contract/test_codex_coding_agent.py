@@ -11,6 +11,7 @@ from agent_memory_lab.interfaces.coding_agent import (
     AgentOutputParserError,
     AgentSessionContinuityError,
     AgentTransportError,
+    CodingAgentError,
 )
 from agent_memory_lab.interfaces.execution_environment import (
     AgentPhaseDeadlineExceeded,
@@ -62,6 +63,12 @@ class SequencedTransport(AgentProcessTransport):
     def execute_agent_process(self, request: AgentProcessRequest) -> AgentProcessResult:
         self.requests.append(request)
         return next(self._results)
+
+
+class RequestCapExhaustedTransport(SequencedTransport):
+    @property
+    def model_request_limit_exhausted(self) -> bool:
+        return True
 
 
 def start_session(
@@ -285,6 +292,51 @@ def test_codex_deduplicates_a_tool_across_its_item_lifecycle() -> None:
     assert result.tool_action_count == 1
 
 
+def test_codex_counts_exact_v0144_collab_tool_call_as_one_tool_action() -> None:
+    events: list[dict[str, object]] = [
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "turn.started"},
+    ]
+    events.extend(
+        {
+            "type": lifecycle_event,
+            "item": {"id": "collab-1", "type": "collab_tool_call"},
+        }
+        for lifecycle_event in ("item.started", "item.updated", "item.completed")
+    )
+    events.append({"type": "turn.completed"})
+    output = "".join(json.dumps(event) + "\n" for event in events)
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+
+    result = session.run_agent_phase(
+        phase("attempt-1", "Implement the task."),
+        SequencedTransport([AgentProcessResult(0, output, "")]),
+    )
+
+    assert result.tool_action_count == 1
+
+
+def test_codex_accepts_exact_v0144_nonfatal_error_item_without_tool_count() -> None:
+    events = (
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {"id": "error-1", "type": "error"},
+        },
+        {"type": "turn.completed"},
+    )
+    output = "".join(json.dumps(event) + "\n" for event in events)
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+
+    result = session.run_agent_phase(
+        phase("attempt-1", "Implement the task."),
+        SequencedTransport([AgentProcessResult(0, output, "")]),
+    )
+
+    assert result.tool_action_count == 0
+
+
 def test_codex_rejects_an_unknown_item_lifecycle_type() -> None:
     events = (
         {"type": "thread.started", "thread_id": "thread-123"},
@@ -298,11 +350,13 @@ def test_codex_rejects_an_unknown_item_lifecycle_type() -> None:
     output = "".join(json.dumps(event) + "\n" for event in events)
     session = start_session(CodexCodingAgent(executable="codex-fixture"))
 
-    with pytest.raises(AgentOutputParserError, match="Codex output schema"):
+    with pytest.raises(AgentOutputParserError, match="Codex output schema") as error:
         session.run_agent_phase(
             phase("attempt-1", "Implement the task."),
             SequencedTransport([AgentProcessResult(0, output, "")]),
         )
+
+    assert error.value.safe_reason_code == "tool_action_schema_invalid"
 
 
 def test_codex_rejects_a_changed_thread_identity_on_resume() -> None:
@@ -351,13 +405,47 @@ def test_codex_maps_malformed_output_and_nonzero_exit_to_typed_failures() -> Non
     assert "sensitive provider stderr" not in str(error.value)
 
 
+def test_codex_accepts_one_failed_turn_only_at_authoritative_request_cap() -> None:
+    events = (
+        {"type": "thread.started", "thread_id": "thread-capped"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {"id": "tool-capped", "type": "command_execution"},
+        },
+        {"type": "turn.failed", "error": {"message": "PRIVATE_PROVIDER_DETAIL"}},
+    )
+    capped_output = "".join(json.dumps(event) + "\n" for event in events)
+
+    capped_session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    result = capped_session.run_agent_phase(
+        phase("attempt-capped", "Implement the task."),
+        RequestCapExhaustedTransport(
+            [AgentProcessResult(17, capped_output, "PRIVATE_PROVIDER_STDERR")]
+        ),
+    )
+
+    assert result.termination_reason is AgentPhaseTerminationReason.COMPLETED
+    assert result.model_turn_count == 1
+    assert result.tool_action_count == 1
+
+    uncapped_session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    with pytest.raises(AgentTransportError, match="Codex process exited unsuccessfully"):
+        uncapped_session.run_agent_phase(
+            phase("attempt-uncapped", "Implement the task."),
+            SequencedTransport(
+                [AgentProcessResult(17, capped_output, "PRIVATE_PROVIDER_STDERR")]
+            ),
+        )
+
+
 def test_codex_fails_closed_when_a_process_result_has_no_provider_thread() -> None:
     session = start_session(CodexCodingAgent(executable="codex-fixture"))
     transport = SequencedTransport([AgentProcessResult(17, "", "sensitive provider stderr")])
 
     with pytest.raises(
-        AgentSessionContinuityError,
-        match="Codex provider thread could not be proven",
+        AgentTransportError,
+        match="Codex process exited unsuccessfully",
     ) as error:
         session.run_agent_phase(phase("attempt-1", "Implement the task."), transport)
 
@@ -379,12 +467,13 @@ def test_codex_fails_closed_when_transport_cannot_return_thread_evidence(
             raise transport_error
 
     with pytest.raises(
-        AgentSessionContinuityError,
-        match="Codex provider thread could not be proven",
+        AgentTransportError,
+        match="Codex process transport failed",
     ) as error:
         session.run_agent_phase(phase("attempt-1", "Implement the task."), RaisingTransport())
 
     assert "sensitive" not in str(error.value)
+    assert error.value.__cause__ is transport_error
 
 
 def test_codex_preserves_typed_agent_phase_deadline() -> None:
@@ -562,3 +651,83 @@ def test_codex_starts_a_fresh_logical_session_for_the_next_coding_task() -> None
     second = start_session(agent, "task-2")
 
     assert first.agent_session_id != second.agent_session_id
+
+
+@pytest.fixture
+def synthetic_transport_only(monkeypatch):
+    """These failure repros must never execute a CLI or contact a provider."""
+    import socket
+    import subprocess
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("synthetic transport test attempted an external process or socket")
+
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(socket, "socket", forbidden)
+
+
+@pytest.mark.parametrize("error_type", (AgentTransportError, CodingAgentError, AgentOutputParserError, AgentSessionContinuityError))
+def test_codex_preserves_typed_transport_coding_agent_error(synthetic_transport_only, error_type):
+    expected = error_type("safe typed transport failure", safe_reason_code="event_schema_invalid")
+
+    class RaisingTransport(AgentProcessTransport):
+        def execute_agent_process(self, request):
+            raise expected
+
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    with pytest.raises(error_type) as observed:
+        session.run_agent_phase(phase("attempt-typed", "Implement the task."), RaisingTransport())
+    assert observed.value is expected
+    assert observed.value.safe_reason_code == "event_schema_invalid"
+
+
+def test_codex_unexpected_transport_failure_keeps_cause_without_copying_its_text(synthetic_transport_only):
+    cause = RuntimeError("SYNTHETIC_SECRET_DO_NOT_COPY")
+
+    class RaisingTransport(AgentProcessTransport):
+        def __init__(self):
+            self.calls = 0
+
+        def execute_agent_process(self, request):
+            self.calls += 1
+            raise cause
+
+    transport = RaisingTransport()
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    with pytest.raises(AgentTransportError) as observed:
+        session.run_agent_phase(phase("attempt-error", "Implement the task."), transport)
+    assert str(observed.value) == "Codex process transport failed"
+    assert observed.value.__cause__ is cause
+    assert "SYNTHETIC_SECRET" not in str(observed.value)
+    with pytest.raises(AgentSessionContinuityError):
+        session.run_agent_phase(phase("attempt-later", "Try again."), transport)
+    assert transport.calls == 1
+
+
+@pytest.mark.parametrize("request_capped", (False, True))
+def test_codex_nonzero_without_thread_reports_exit_before_missing_identity(synthetic_transport_only, request_capped):
+    transport_type = RequestCapExhaustedTransport if request_capped else SequencedTransport
+    transport = transport_type([AgentProcessResult(17,
+        json.dumps({"type": "turn.failed", "error": {"message": "SYNTHETIC_STDOUT_SECRET"}}),
+        "SYNTHETIC_STDERR_SECRET")])
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    with pytest.raises(AgentTransportError) as observed:
+        session.run_agent_phase(phase("attempt-exit", "Implement the task."), transport)
+    assert str(observed.value) == "Codex process exited unsuccessfully"
+    assert not hasattr(observed.value, "partial_stdout") and not hasattr(observed.value, "partial_stderr")
+    with pytest.raises(AgentSessionContinuityError):
+        session.run_agent_phase(phase("attempt-later", "Try again."), transport)
+    assert len(transport.requests) == 1
+
+
+def test_codex_nonzero_still_rejects_a_proven_changed_thread(synthetic_transport_only):
+    transport = SequencedTransport([
+        AgentProcessResult(0, codex_output("thread-original"), ""),
+        AgentProcessResult(17, codex_output("thread-changed"), "SYNTHETIC_STDERR_SECRET"),
+    ])
+    session = start_session(CodexCodingAgent(executable="codex-fixture"))
+    session.run_agent_phase(phase("attempt-first", "Implement the task."), transport)
+    with pytest.raises(AgentSessionContinuityError, match="thread identity changed") as observed:
+        session.run_agent_phase(phase("attempt-second", "Try again."), transport)
+    assert "SYNTHETIC_STDERR_SECRET" not in str(observed.value)

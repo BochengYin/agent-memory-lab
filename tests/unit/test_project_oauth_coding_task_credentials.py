@@ -153,6 +153,7 @@ class _QueuedReusableOAuthRunner:
         self.materialized_payload_owners: list[bytearray] = []
         self.exported_payload_owners: list[bytearray] = []
         self.observed_deadlines: list[float] = []
+        self.observed_export_target_ids: list[str] = []
 
     def prepare_store(self, **_kwargs: object) -> DockerOAuthProcessCapture:
         self.observed_deadlines.append(
@@ -217,6 +218,9 @@ class _QueuedReusableOAuthRunner:
     ) -> DockerOAuthProcessCapture:
         self.observed_deadlines.append(  # type: ignore[attr-defined]
             request.absolute_work_deadline_monotonic
+        )
+        self.observed_export_target_ids.append(  # type: ignore[attr-defined]
+            request.target.agent_container_id
         )
         self.calls.append("export")
         payload = self.exported_payloads.popleft()
@@ -598,6 +602,63 @@ def test_each_stopped_attempt_is_registered_and_persisted_exactly_once() -> None
     assert bytes(final_payload) == attempt_2_refresh
     final_payload.clear()
     reused.abandon()
+
+
+def test_learning_capture_rotation_exports_from_the_active_phase_container() -> None:
+    initial_refresh = b"synthetic-claude-refresh-token-initial"
+    immediate_refresh = b"synthetic-claude-refresh-token-immediate"
+    diagnostic_refresh = b"synthetic-claude-refresh-token-diagnostic"
+    capture_refresh = b"synthetic-claude-refresh-token-capture"
+    _backend, store = _enrolled_store(
+        AgentProvider.CLAUDE_CODE,
+        initial_refresh,
+    )
+    runner = _QueuedReusableOAuthRunner(
+        scanner_batches=(
+            _claude_scanned_values("initial", initial_refresh),
+            _claude_scanned_values("immediate", immediate_refresh),
+            _claude_scanned_values("diagnostic", diagnostic_refresh),
+            _claude_scanned_values("capture", capture_refresh),
+        ),
+        exported_payloads=(
+            immediate_refresh,
+            diagnostic_refresh,
+            capture_refresh,
+        ),
+    )
+    controller = _controller(
+        provider=AgentProvider.CLAUDE_CODE,
+        store=store,
+        runner=runner,
+    )
+    controller.materialize_and_persist_initial_generation(timeout_seconds=30.0)
+    observation = CredentialRotationObservationPoint(
+        agent_processes_stopped=True,
+        agent_phase_seal_started=False,
+    )
+    controller.register_and_persist_attempt_rotation(
+        attempt_id="diagnostic-1",
+        observation_point=observation,
+        timeout_seconds=10.0,
+    )
+    capture_target = ContainerCredentialStoreTarget(
+        agent_container_id="d" * 64,
+        gateway_identity=_plan(AgentProvider.CLAUDE_CODE).gateway_identity,
+    )
+
+    controller.register_and_persist_attempt_rotation(
+        attempt_id="capture-1",
+        observation_point=observation,
+        timeout_seconds=10.0,
+        active_target=capture_target,
+    )
+
+    assert runner.observed_export_target_ids == [
+        CONTAINER_ID,
+        CONTAINER_ID,
+        "d" * 64,
+    ]
+    controller.release_after_materialization_destroyed(destruction_proven=True)
 
 
 def test_controller_materializes_and_rotates_with_provider_granted_scopes() -> None:

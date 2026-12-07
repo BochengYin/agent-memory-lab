@@ -1054,3 +1054,52 @@ def test_self_improvement_plan_materializes_all_provider_surfaces_and_reconciles
     assert context.resolved_agent_setup_bindings == ()
     assert context.resolved_mount_bindings == ()
     assert not context.task_surface_root.exists()
+
+
+def test_self_improvement_managed_surface_rejects_candidate_drift_and_reconciles(
+    tmp_path: Path,
+) -> None:
+    mechanism = SelfImprovementLoopMemory()
+    capabilities = frozenset(
+        {
+            AgentCapability.INSTRUCTIONS,
+            AgentCapability.SKILLS,
+            AgentCapability.HOOKS,
+            AgentCapability.DURABLE_STATE,
+        }
+    )
+    plan = mechanism.build_coding_task_setup(
+        MemorySetupContext(
+            benchmark_run_id="run-1",
+            scenario_id="agent-setup-scenario",
+            coding_task_id="task-1",
+            task_position=1,
+            public_task_specification="Implement the task.",
+            agent_capabilities=capabilities,
+            memory_state_view=MemoryStateView(()),
+        )
+    )
+    scenario = _scenario(tmp_path)
+    context = _context(
+        tmp_path,
+        scenario=scenario,
+        renderer=ClaudeCodeAgentSetupRenderer(),
+        state_scopes=plan.state_scopes,
+    )
+    manager = create_filesystem_memory_setup_manager()
+    setup = manager.materialize(
+        plan,
+        journal_path=tmp_path / "self-improvement-drift.jsonl",
+        apply_context=context,
+        setup_phase_evidence_id="task-1:setup",
+    )
+    with pytest.raises(PermissionError):
+        context.candidate_source.joinpath("CLAUDE.md").write_bytes(b"candidate drift\n")
+
+    cleanup = manager.reconcile(
+        setup,
+        removal_context=context,
+        cleanup_phase_evidence_id="task-1:cleanup",
+    )
+
+    assert cleanup.status is MemoryCleanupStatus.CLEANED

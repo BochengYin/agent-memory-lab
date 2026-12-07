@@ -76,7 +76,7 @@ def runtime_binding() -> LearningRuntimeBinding:
                 "gpt-5.6-sol",
                 "gpt-5.6-sol",
                 LearningPhaseEffort.MEDIUM,
-                1200,
+                1800,
                 600,
                 "a" * 64,
                 "b" * 64,
@@ -176,7 +176,7 @@ def test_learning_protocol_manifest_roundtrips_exact_policy_and_phase_runtime() 
         decoded.require_production_runtime()
     assert decoded.learning_policy.diagnostic.effort is LearningPhaseEffort.MEDIUM
     assert decoded.learning_policy.capture.effort is LearningPhaseEffort.LOW
-    assert decoded.learning_policy.diagnostic.absolute_timeout_seconds == 1200
+    assert decoded.learning_policy.diagnostic.absolute_timeout_seconds == 1800
     assert decoded.learning_policy.diagnostic.no_progress_timeout_seconds == 600
     assert decoded.learning_policy.capture.absolute_timeout_seconds == 90
     assert (
@@ -243,7 +243,7 @@ def test_manifest_rejects_current_suite_bytes_or_runtime_profile_drift() -> None
     drifted = replace(
         runtime_binding(),
         profiles=(
-            replace(diagnostic, absolute_timeout_seconds=1199),
+            replace(diagnostic, absolute_timeout_seconds=1799),
             runtime_binding().profiles[1],
         ),
     )

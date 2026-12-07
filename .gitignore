@@ -9,3 +9,14 @@ __pycache__/
 dist/
 build/
 .private-artifacts/
+
+# Local experiment evidence and runtime state
+/artifacts/
+/artifacts-private/
+/.agent-workflow/
+/.transient/
+/transients/
+/.learning-production-transients/
+.env
+.env.*
+!.env.example

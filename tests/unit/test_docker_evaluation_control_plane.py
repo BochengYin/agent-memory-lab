@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import threading
 import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -15,6 +16,12 @@ from agent_memory_lab.implementations.execution.docker import (
     DockerExecutionError,
     EvaluatorResourceProfile,
     RepositoryRevisionEvaluatorBinding,
+)
+from agent_memory_lab.execution.learning_operation_supervisor import (
+    LearningOperationControlStep,
+)
+from agent_memory_lab.execution.learning_production_adapters import (
+    DockerLearningEvaluationOperation,
 )
 from agent_memory_lab.interfaces.evaluator import Evaluator
 from agent_memory_lab.models.benchmark import (
@@ -197,6 +204,27 @@ class CreateOSErrorRunner:
         raise AssertionError(arguments)
 
 
+class BlockingEvaluatorRunner(ScriptedDockerRunner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.wait_started = threading.Event()
+        self.removed = threading.Event()
+
+    def __call__(
+        self, arguments: tuple[str, ...], timeout: float | None
+    ) -> subprocess.CompletedProcess[str]:
+        if arguments[1] == "wait":
+            self.calls.append(arguments)
+            self.wait_started.set()
+            assert self.removed.wait(timeout or 1.0)
+            return subprocess.CompletedProcess(arguments, 1, "", "container removed")
+        if arguments[1] == "rm":
+            self.calls.append(arguments)
+            self.removed.set()
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+        return super().__call__(arguments, timeout)
+
+
 class SequenceClock:
     def __init__(self, values: list[float]) -> None:
         self._values = iter(values)
@@ -221,8 +249,15 @@ class PartitionRecordingEvaluator(Evaluator):
         self.partitions.append(partition)
         return ("true",)
 
-    def classify_completed_process(self, exit_code: int, output: str) -> ObservationOutcome:
-        del output
+    def classify_completed_process(
+        self,
+        exit_code: int,
+        output: str,
+        *,
+        guard: AuthoritativeGuardDescriptor,
+        partition: EvaluationPartition | None = None,
+    ) -> ObservationOutcome:
+        del output, guard, partition
         return ObservationOutcome.PASS if exit_code == 0 else ObservationOutcome.FAIL
 
 
@@ -271,6 +306,50 @@ def evaluation_request(tmp_path: Path) -> EvaluationPhaseRequest:
         "policy-1",
         resolved_policies(deadlines),
     )
+
+
+def test_learning_evaluation_operation_cancels_stops_reaps_and_drains(
+    tmp_path: Path,
+) -> None:
+    runner = BlockingEvaluatorRunner()
+    cancellation = threading.Event()
+    request = replace(
+        evaluation_request(tmp_path),
+        cancellation_signal=cancellation,
+    )
+    environment = DockerExecutionEnvironment(
+        agent_image="unused",
+        evaluator_image="pytest-image",
+        evaluator=PytestEvaluator(),
+        command_runner=runner,
+        monotonic_clock=lambda: runner.clock[0],
+    )
+    operation = DockerLearningEvaluationOperation(
+        execution_environment=environment,
+        request=request,
+    )
+
+    class Sink:
+        def completed(self, value):
+            raise AssertionError("cancelled evaluator result must not be consumed")
+
+        def failed(self):
+            pass
+
+    operation.start_async(Sink())
+    assert runner.wait_started.wait(1)
+    controls = (
+        operation.begin_cancel(),
+        operation.begin_stop(),
+        operation.begin_reap(),
+        operation.begin_drain(),
+    )
+
+    assert tuple(control.wait(1).step for control in controls) == tuple(
+        LearningOperationControlStep
+    )
+    assert cancellation.is_set()
+    assert environment.learning_evaluation_quiescent is True
 
 
 def test_evaluator_removal_failure_is_infrastructure_not_pass(tmp_path: Path) -> None:

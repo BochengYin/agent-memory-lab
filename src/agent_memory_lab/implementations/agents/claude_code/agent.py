@@ -162,9 +162,18 @@ class _ClaudeCodeCodingTaskSession(CodingTaskSession):
                 "Claude Code session identity changed during CodingTask"
             )
         if process_result.exit_code != 0:
-            raise AgentTransportError("Claude Code process exited unsuccessfully")
-
-        parsed = _parse_claude_code_turn(process_result.stdout)
+            try:
+                parsed = _parse_claude_code_turn(
+                    process_result.stdout,
+                    allow_result_error_flag=(transport.model_request_limit_exhausted),
+                )
+            except AgentOutputParserError as error:
+                raise AgentTransportError(
+                    "Claude Code process exited unsuccessfully",
+                    safe_reason_code=error.safe_reason_code,
+                ) from None
+        else:
+            parsed = _parse_claude_code_turn(process_result.stdout)
         if parsed.session_id != self._provider_session_id:
             raise AgentSessionContinuityError(
                 "Claude Code session identity changed during CodingTask"
@@ -240,58 +249,119 @@ def _extract_claude_code_session_id_best_effort(output: str) -> str | None:
     return next(iter(session_ids))
 
 
-def _parse_claude_code_turn(output: str) -> _ParsedClaudeCodeTurn:
+def _parse_claude_code_turn(
+    output: str,
+    *,
+    allow_result_error_flag: bool = False,
+) -> _ParsedClaudeCodeTurn:
+    if type(allow_result_error_flag) is not bool:
+        raise ValueError("allow_result_error_flag must be a bool")
     session_ids: set[str] = set()
     result_event: dict[str, object] | None = None
     tool_ids: set[str] = set()
+    lines = output.splitlines()
+    if not lines:
+        raise AgentOutputParserError(
+            "Claude Code output schema is invalid",
+            safe_reason_code="event_schema_invalid",
+        )
     try:
-        lines = output.splitlines()
-        if not lines:
-            raise ValueError
         for line in lines:
             event = json.loads(line)
             if not isinstance(event, dict) or not isinstance(event.get("type"), str):
-                raise ValueError
+                raise AgentOutputParserError(
+                    "Claude Code output schema is invalid",
+                    safe_reason_code="event_schema_invalid",
+                )
             session_id = event.get("session_id")
             if session_id is not None:
                 if not isinstance(session_id, str) or not session_id:
-                    raise ValueError
+                    raise AgentOutputParserError(
+                        "Claude Code output schema is invalid",
+                        safe_reason_code="session_identity_invalid",
+                    )
                 session_ids.add(session_id)
             if event["type"] == "assistant":
                 message = event.get("message")
                 if not isinstance(message, dict):
-                    raise ValueError
+                    raise AgentOutputParserError(
+                        "Claude Code output schema is invalid",
+                        safe_reason_code="tool_action_schema_invalid",
+                    )
                 content = message.get("content", [])
                 if not isinstance(content, list):
-                    raise ValueError
+                    raise AgentOutputParserError(
+                        "Claude Code output schema is invalid",
+                        safe_reason_code="tool_action_schema_invalid",
+                    )
                 for block in content:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
                         continue
                     tool_id = block.get("id")
                     if not isinstance(tool_id, str) or not tool_id:
-                        raise ValueError
+                        raise AgentOutputParserError(
+                            "Claude Code output schema is invalid",
+                            safe_reason_code="tool_action_schema_invalid",
+                        )
                     tool_ids.add(tool_id)
             elif event["type"] == "result":
-                if result_event is not None:
-                    raise ValueError
-                result_event = event
-        if len(session_ids) != 1 or result_event is None:
-            raise ValueError
+                # Pinned Claude stream JSON can replay an identical terminal
+                # object.  Collapse only exact replays; divergent terminals
+                # remain an invalid provider response.
+                if result_event is not None and event != result_event:
+                    raise AgentOutputParserError(
+                        "Claude Code output schema is invalid",
+                        safe_reason_code="result_cardinality_invalid",
+                    )
+                if result_event is None:
+                    result_event = event
+        if len(session_ids) != 1:
+            raise AgentOutputParserError(
+                "Claude Code output schema is invalid",
+                safe_reason_code="session_identity_invalid",
+            )
+        if result_event is None:
+            raise AgentOutputParserError(
+                "Claude Code output schema is invalid",
+                safe_reason_code="result_cardinality_invalid",
+            )
         result_session_id = result_event.get("session_id")
         subtype = result_event.get("subtype")
         model_turn_count = result_event.get("num_turns")
         if (
-            result_event.get("is_error") is not False
+            (
+                result_event.get("is_error") is not False
+                and not (
+                    allow_result_error_flag
+                    and result_event.get("is_error") is True
+                )
+            )
             or not isinstance(subtype, str)
             or not subtype.startswith("success")
-            or result_session_id not in session_ids
-            or isinstance(model_turn_count, bool)
+        ):
+            raise AgentOutputParserError(
+                "Claude Code output schema is invalid",
+                safe_reason_code="result_status_invalid",
+            )
+        if result_session_id not in session_ids:
+            raise AgentOutputParserError(
+                "Claude Code output schema is invalid",
+                safe_reason_code="session_identity_invalid",
+            )
+        if (
+            isinstance(model_turn_count, bool)
             or not isinstance(model_turn_count, int)
             or model_turn_count <= 0
         ):
-            raise ValueError
+            raise AgentOutputParserError(
+                "Claude Code output schema is invalid",
+                safe_reason_code="model_turn_count_invalid",
+            )
     except (json.JSONDecodeError, TypeError, ValueError):
-        raise AgentOutputParserError("Claude Code output schema is invalid") from None
+        raise AgentOutputParserError(
+            "Claude Code output schema is invalid",
+            safe_reason_code="event_schema_invalid",
+        ) from None
     return _ParsedClaudeCodeTurn(
         session_id=next(iter(session_ids)),
         model_turn_count=model_turn_count,

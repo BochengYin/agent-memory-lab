@@ -1,21 +1,37 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from queue import Empty, Queue
 
 import pytest
 
 from agent_memory_lab.execution.learning_diagnostic_supervisor import (
+    DiagnosticActivityKind,
+    DiagnosticCandidateSnapshotFailureReason,
     DiagnosticControlCompletion,
     DiagnosticControlStep,
     DiagnosticControlStepStatus,
     DiagnosticEventSink,
+    DiagnosticExecutionFailureKind,
     DiagnosticStopLifecycleEvidence,
     LearningDiagnosticSupervisor,
 )
 from agent_memory_lab.execution.learning_liveness import (
     TrustedProgressEvent,
     TrustedProgressKind,
+)
+from agent_memory_lab.execution.learning_operation_supervisor import (
+    LearningOperationControlStep,
+    LearningOperationControlStepEvidence,
+    LearningOperationControlStepStatus,
+    LearningOperationPhase,
+    LearningOperationStopLifecycleEvidence,
+)
+from agent_memory_lab.execution.learning_production_adapters import (
+    SupervisedLearningOperationBlocked,
+    SupervisedLearningOperationFailed,
+    SupervisedLearningOperationStopped,
 )
 from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     CandidateDiagnosticEvidence,
@@ -25,7 +41,10 @@ from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     LearningCaptureRequest,
     LearningDiagnosticAttemptRequest,
     LearningEvaluationRunner,
+    LearningFinalizationFailureReason,
+    LearningMemoryCleanupFailureReason,
     LearningPositionCloseEvidence,
+    LearningPositionOpenFailed,
     LearningPositionOpenRequest,
     LearningPositionStopReason,
     LearningSequenceFinished,
@@ -36,6 +55,7 @@ from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
     summarize_learning_sequence,
 )
 from agent_memory_lab.experiment_orchestrator.learning_evidence_encoder import (
+    encode_learning_sequence_partial,
     seal_learning_position_result,
     seal_learning_sequence_finished,
     seal_learning_sequence_partial,
@@ -50,6 +70,7 @@ from agent_memory_lab.experiment_orchestrator.learning_manifest import (
 from agent_memory_lab.experiment_orchestrator.learning_status import (
     LearningStatusWireError,
     build_learning_execution_status,
+    build_learning_run_observability_projection,
 )
 from agent_memory_lab.models.experiment import (
     FormalExecutionDispatchPolicy,
@@ -63,7 +84,10 @@ from agent_memory_lab.models.learning_evidence import (
     NotRunTiming,
     ReusedTiming,
 )
-from agent_memory_lab.models.learning_execution import LearningPartialReason
+from agent_memory_lab.models.learning_execution import (
+    LearningPartialReason,
+    LearningPartialSubreason,
+)
 from agent_memory_lab.models.learning_feedback import (
     EvaluationPartition,
     EvaluationPartitionStatus,
@@ -149,6 +173,30 @@ class DeadlineAdvancingWaiter:
             return None
 
 
+class TrustedProgressUntilAbsoluteWaiter:
+    """Keep inactivity live, then let the immutable absolute deadline win."""
+
+    def __init__(
+        self,
+        clock: ManualClock,
+        handle: NeverCompletingDiagnosticHandle,
+    ) -> None:
+        self.clock = clock
+        self.handle = handle
+
+    def wait(self, events: Queue[object], timeout_seconds: float) -> object | None:
+        absolute_deadline = 1900.0
+        if self.clock.value + timeout_seconds >= absolute_deadline:
+            self.clock.value = absolute_deadline
+            return None
+        self.clock.value += min(timeout_seconds, 500.0)
+        assert self.handle.events is not None
+        self.handle.events.trusted_progress(
+            TrustedProgressKind.MODEL_RESPONSE_COMPLETED,
+        )
+        return events.get_nowait()
+
+
 class NeverCompletingDiagnosticHandle:
     def __init__(self, *, blocked_step: DiagnosticControlStep | None = None) -> None:
         self.blocked_step = blocked_step
@@ -177,6 +225,34 @@ class NeverCompletingDiagnosticHandle:
         return self._begin(DiagnosticControlStep.DRAIN)
 
 
+class FailingDiagnosticHandle:
+    def __init__(
+        self,
+        failure_kind: DiagnosticExecutionFailureKind,
+        candidate_snapshot_failure_reason: (DiagnosticCandidateSnapshotFailureReason | None) = None,
+    ) -> None:
+        self.failure_kind = failure_kind
+        self.candidate_snapshot_failure_reason = candidate_snapshot_failure_reason
+
+    def start_async(self, events: DiagnosticEventSink) -> None:
+        events.candidate_failed(
+            self.failure_kind,
+            candidate_snapshot_failure_reason=(self.candidate_snapshot_failure_reason),
+        )
+
+    def begin_revoke(self):
+        raise AssertionError("completed failure must not enter stop control")
+
+    def begin_stop(self):
+        raise AssertionError("completed failure must not enter stop control")
+
+    def begin_reap(self):
+        raise AssertionError("completed failure must not enter stop control")
+
+    def begin_drain(self):
+        raise AssertionError("completed failure must not enter stop control")
+
+
 class UnprovenControlOperation:
     def wait(self, timeout_seconds: float) -> None:
         assert timeout_seconds > 0
@@ -198,12 +274,8 @@ class FakePositionSession:
         self.capture_requests: list[LearningCaptureRequest] = []
         self.closed = False
         self.close_calls = 0
-        self.close_diagnostic_lifecycles: list[
-            DiagnosticStopLifecycleEvidence | None
-        ] = []
-        self.terminal_memory_state_sha256 = (
-            self.request.prior_memory_state_sha256 or "1" * 64
-        )
+        self.close_diagnostic_lifecycles: list[DiagnosticStopLifecycleEvidence | None] = []
+        self.terminal_memory_state_sha256 = self.request.prior_memory_state_sha256 or "1" * 64
 
     @staticmethod
     def semantic_commitment() -> EvaluationSemanticCommitment:
@@ -231,9 +303,7 @@ class FakePositionSession:
             attempt_number=request.attempt_number,
             agent_session_id=self.session_id,
             provider_session_generation=self.request.task_position,
-            memory_state_at_session_start_sha256=(
-                self.request.prior_memory_state_sha256
-            ),
+            memory_state_at_session_start_sha256=(self.request.prior_memory_state_sha256),
             candidate_evidence_id=f"candidate:{request.attempt_id}",
             delta_base_tree_sha256=delta_base,
             evaluator_snapshot_tree_sha256=tree,
@@ -261,9 +331,7 @@ class FakePositionSession:
             source_attempt_id=request.source_attempt_id,
             source_feedback_id=request.source_feedback_id,
             agent_session_id=self.session_id,
-            read_only_workspace_lease_id=(
-                request.read_only_workspace_lease.lease_id
-            ),
+            read_only_workspace_lease_id=(request.read_only_workspace_lease.lease_id),
             read_only_workspace_enforcement_evidence_id=(
                 request.read_only_workspace_lease.enforcement_evidence_id
             ),
@@ -295,19 +363,13 @@ class FakePositionSession:
         if diagnostic_stop_lifecycle is None:
             agent_close_facts = (True, True, True, True, True)
         else:
-            statuses = {
-                step.step: step.status for step in diagnostic_stop_lifecycle.steps
-            }
+            statuses = {step.step: step.status for step in diagnostic_stop_lifecycle.steps}
             agent_close_facts = (
                 diagnostic_stop_lifecycle.completed,
-                statuses[DiagnosticControlStep.REVOKE]
-                is DiagnosticControlStepStatus.COMPLETED,
-                statuses[DiagnosticControlStep.STOP]
-                is DiagnosticControlStepStatus.COMPLETED,
-                statuses[DiagnosticControlStep.REAP]
-                is DiagnosticControlStepStatus.COMPLETED,
-                statuses[DiagnosticControlStep.DRAIN]
-                is DiagnosticControlStepStatus.COMPLETED,
+                statuses[DiagnosticControlStep.REVOKE] is DiagnosticControlStepStatus.COMPLETED,
+                statuses[DiagnosticControlStep.STOP] is DiagnosticControlStepStatus.COMPLETED,
+                statuses[DiagnosticControlStep.REAP] is DiagnosticControlStepStatus.COMPLETED,
+                statuses[DiagnosticControlStep.DRAIN] is DiagnosticControlStepStatus.COMPLETED,
             )
         return LearningPositionCloseEvidence(
             task_position=self.request.task_position,
@@ -319,23 +381,18 @@ class FakePositionSession:
             agent_process_reaped=agent_close_facts[3],
             agent_streams_drained=agent_close_facts[4],
             finalization_completed=True,
+            finalization_failure_reason=LearningFinalizationFailureReason.NONE,
             memory_cleanup_completed=self.close_safe,
             environment_closed=self.close_safe,
             credential_state_destroyed=self.close_safe,
             isolation_proven=self.close_safe,
-            diagnostic_stop_lifecycle_reused=(
-                diagnostic_stop_lifecycle is not None
-            ),
+            diagnostic_stop_lifecycle_reused=(diagnostic_stop_lifecycle is not None),
             timing=MeasuredTiming(
                 evidence_id=f"close:position-{self.request.task_position}",
                 clock_domain_id="fake-monotonic",
-                started_monotonic=(
-                    90.0 if diagnostic_stop_lifecycle is None else 91.0
-                ),
+                started_monotonic=(90.0 if diagnostic_stop_lifecycle is None else 91.0),
                 ended_monotonic=94.0,
-                duration_seconds=(
-                    4.0 if diagnostic_stop_lifecycle is None else 3.0
-                ),
+                duration_seconds=(4.0 if diagnostic_stop_lifecycle is None else 3.0),
             ),
             agent_phase_close_timing=(
                 timing(
@@ -344,15 +401,11 @@ class FakePositionSession:
                 )
                 if diagnostic_stop_lifecycle is None
                 else ReusedTiming(
-                    evidence_id=(
-                        f"agent-close-reuse:position-{self.request.task_position}"
-                    ),
+                    evidence_id=(f"agent-close-reuse:position-{self.request.task_position}"),
                     source_evidence_id=diagnostic_stop_lifecycle.evidence_id,
                 )
             ),
-            finalization_timing=timing(
-                f"finalize:position-{self.request.task_position}", 91.0
-            ),
+            finalization_timing=timing(f"finalize:position-{self.request.task_position}", 91.0),
             memory_cleanup_timing=timing(
                 f"memory-cleanup:position-{self.request.task_position}", 92.0
             ),
@@ -451,6 +504,20 @@ class FakeEvaluator:
         )
 
 
+class FailedOperationEvaluator(FakeEvaluator):
+    def evaluate(self, candidate: CandidateDiagnosticEvidence) -> DiagnosticEvaluationEvidence:
+        self.calls.append(candidate)
+        raise SupervisedLearningOperationFailed(
+            phase=LearningOperationPhase.EVALUATION,
+            lifecycle=None,
+            message="payload-free evaluation operation failure",
+            clock_domain_id="fake-monotonic",
+            started_monotonic=40.0,
+            terminal_monotonic=41.0,
+            deadline_monotonic=100.0,
+        )
+
+
 def run_plan(task_count: int) -> LearningRunPlan:
     return LearningRunPlan(
         run_id="run-1",
@@ -480,6 +547,20 @@ def execute_learning(factory: FakeSessionFactory, evaluator: FakeEvaluator, task
         session_factory=factory,
         evaluator=evaluator,
     ).run()
+
+
+def test_evaluation_operation_failure_keeps_operation_typed_reason() -> None:
+    result = execute_learning(
+        FakeSessionFactory({1: ("a" * 64,)}),
+        FailedOperationEvaluator(set()),
+        1,
+    )
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code is LearningPartialReason.EVALUATION_OPERATION_FAILED
+    assert result.active_position_evidence.active_candidate is not None
+    assert result.close_evidence is not None
+    assert result.close_evidence.continuation_safe
 
 
 def protocol_manifest(plan: LearningRunPlan) -> LearningProtocolManifest:
@@ -527,8 +608,7 @@ def test_three_failed_diagnostics_publish_final_feedback_then_capture_once() -> 
     assert [attempt.attempt_number for attempt in position.attempts] == [1, 2, 3]
     assert all(attempt.feedback is not None for attempt in position.attempts)
     assert all(
-        type(attempt.feedback_projection_timing) is MeasuredTiming
-        for attempt in position.attempts
+        type(attempt.feedback_projection_timing) is MeasuredTiming for attempt in position.attempts
     )
     assert all(
         type(attempt.feedback.payload) is StructuredDiagnosticFeedback
@@ -558,14 +638,12 @@ def test_three_failed_diagnostics_publish_final_feedback_then_capture_once() -> 
     assert position.capture.read_only_workspace_enforcement_evidence_id == (
         capture_request.read_only_workspace_lease.enforcement_evidence_id
     )
-    assert (
-        factory.sessions[0].capture_requests[0].feedback
-        is position.attempts[-1].feedback
-    )
-    assert "Target checks did not pass" in (
-        factory.sessions[0].capture_requests[0].input_text
-    )
-    assert "test_" not in factory.sessions[0].capture_requests[0].input_text
+    assert factory.sessions[0].capture_requests[0].feedback is position.attempts[-1].feedback
+    capture_input = factory.sessions[0].capture_requests[0].input_text
+    assert "Target checks did not pass" in capture_input
+    assert "Make at most one durable-memory update" in capture_input
+    assert "terminate immediately" in capture_input
+    assert "test_" not in capture_input
     assert factory.sessions[0].closed is True
     contradictory_close = replace(
         position.close_evidence,
@@ -598,6 +676,79 @@ def test_three_failed_diagnostics_publish_final_feedback_then_capture_once() -> 
                     **{field_name: False},
                 ),
             )
+
+
+def test_memory_cleanup_failure_reasons_are_typed_canonical_and_failure_only() -> None:
+    result = execute_learning(
+        FakeSessionFactory({1: ("a" * 64, "b" * 64, "c" * 64)}),
+        FakeEvaluator(set()),
+        1,
+    )
+
+    assert type(result) is LearningSequenceFinished
+    close = result.positions[0].close_evidence
+    mount_failure = LearningMemoryCleanupFailureReason.MOUNT_DETACH_FAILED
+    deadline_failure = LearningMemoryCleanupFailureReason.DEADLINE_EXCEEDED
+
+    with pytest.raises(ValueError, match="completed memory cleanup"):
+        replace(close, memory_cleanup_failure_reasons=(mount_failure,))
+    with pytest.raises(ValueError, match="exact typed tuple"):
+        replace(
+            close,
+            memory_cleanup_completed=False,
+            memory_cleanup_failure_reasons=[mount_failure],  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="unique and canonical"):
+        replace(
+            close,
+            memory_cleanup_completed=False,
+            memory_cleanup_failure_reasons=(deadline_failure, mount_failure),
+        )
+    with pytest.raises(ValueError, match="unique and canonical"):
+        replace(
+            close,
+            memory_cleanup_completed=False,
+            memory_cleanup_failure_reasons=(mount_failure, mount_failure),
+        )
+
+
+def test_memory_cleanup_failure_reason_reaches_sanitized_observability() -> None:
+    result = execute_learning(
+        FakeSessionFactory({1: ("a" * 64, "b" * 64, "c" * 64)}),
+        FakeEvaluator(set()),
+        1,
+    )
+
+    assert type(result) is LearningSequenceFinished
+    position = result.positions[0]
+    unsafe_close = replace(
+        position.close_evidence,
+        memory_cleanup_completed=False,
+        isolation_proven=False,
+        memory_cleanup_failure_reasons=(
+            LearningMemoryCleanupFailureReason.RECONCILIATION_HARNESS_FAILED,
+        ),
+    )
+    partial = LearningSequencePartial(
+        run_id=result.run_id,
+        run_plan_sha256=result.run_plan_sha256,
+        completed_positions=(),
+        active_task_position=1,
+        failure_code=LearningPartialReason.POSITION_CLOSE_UNPROVEN,
+        close_evidence=unsafe_close,
+        active_position_evidence=LearningActivePositionEvidence(
+            task_position=1,
+            attempts=position.attempts,
+            active_candidate=None,
+            diagnostic_stop=None,
+            capture=position.capture,
+        ),
+    )
+
+    projection = build_learning_run_observability_projection(partial)
+
+    assert projection.partial_subreason is not None
+    assert projection.partial_subreason.value == "reconciliation_harness_failed"
 
 
 def test_completed_status_rejects_capture_policy_drift() -> None:
@@ -890,9 +1041,7 @@ def test_unsolved_position_continues_to_next_position_in_a_fresh_session() -> No
         factory.sessions[0].provider_session_generation
         != factory.sessions[1].provider_session_generation
     )
-    assert factory.open_requests[1].prior_capture_ids == (
-        result.positions[0].capture.capture_id,
-    )
+    assert factory.open_requests[1].prior_capture_ids == (result.positions[0].capture.capture_id,)
     assert (
         factory.open_requests[1].prior_memory_state_sha256
         == result.positions[0].capture.memory_after_sha256
@@ -902,10 +1051,7 @@ def test_unsolved_position_continues_to_next_position_in_a_fresh_session() -> No
         == result.positions[0].capture.memory_after_sha256
     )
     assert type(result.positions[1].capture_timing) is NotRunTiming
-    assert (
-        result.positions[1].capture_timing.reason_code
-        is NotRunReasonCode.TASK_SOLVED
-    )
+    assert result.positions[1].capture_timing.reason_code is NotRunReasonCode.TASK_SOLVED
 
     with pytest.raises(ValueError, match="capture terminal memory state"):
         replace(
@@ -972,10 +1118,7 @@ def test_exact_unchanged_candidate_reuses_evaluation_and_stops_at_cutoff() -> No
         position.attempts[2].feedback_projection_timing.source_evidence_id
         == position.attempts[1].feedback_projection_timing.evidence_id
     )
-    assert (
-        position.stop_reason
-        is LearningPositionStopReason.CONSECUTIVE_UNCHANGED_LIMIT
-    )
+    assert position.stop_reason is LearningPositionStopReason.CONSECUTIVE_UNCHANGED_LIMIT
     assert position.capture is not None
 
 
@@ -1066,10 +1209,7 @@ def test_changed_candidate_resets_unchanged_streak_and_is_evaluated_fresh() -> N
     assert len(evaluator.calls) == 2
     assert result.positions[0].attempts[1].evaluation_reuse is not None
     assert result.positions[0].attempts[2].evaluation_reuse is None
-    assert (
-        result.positions[0].stop_reason
-        is LearningPositionStopReason.MAX_DIAGNOSTIC_ATTEMPTS
-    )
+    assert result.positions[0].stop_reason is LearningPositionStopReason.MAX_DIAGNOSTIC_ATTEMPTS
 
 
 def test_candidate_lineage_drift_fails_closed_without_another_evaluator_call() -> None:
@@ -1089,6 +1229,198 @@ def test_candidate_lineage_drift_fails_closed_without_another_evaluator_call() -
     assert result.active_position_evidence.active_candidate is not None
     assert result.active_position_evidence.active_candidate.attempt_number == 2
     assert factory.sessions[0].closed is True
+
+
+def test_typed_agent_execution_failure_is_not_candidate_lineage() -> None:
+    factory = FakeSessionFactory({1: ("a" * 64,)})
+    evaluator = FakeEvaluator(set())
+    original = FakePositionSession.start_diagnostic_attempt
+    clock = ManualClock(100.0)
+    supervisor = LearningDiagnosticSupervisor(monotonic_clock=clock)
+
+    class GatewayTransportFailingHandle(FailingDiagnosticHandle):
+        def start_async(self, events: DiagnosticEventSink) -> None:
+            events.observe_activity(
+                DiagnosticActivityKind.AGENT_PROCESS_STARTED,
+                source_sequence_number=1,
+            )
+            clock.value = 107.0
+            events.observe_activity(
+                DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_FAILED,
+                source_sequence_number=2,
+            )
+            super().start_async(events)
+
+    FakePositionSession.start_diagnostic_attempt = lambda self, request: (
+        GatewayTransportFailingHandle(DiagnosticExecutionFailureKind.AGENT_EXECUTION)
+    )
+    try:
+        plan = run_plan(1)
+        result = LearningEvaluationRunner(
+            protocol_manifest=protocol_manifest(plan),
+            run_id=plan.run_id,
+            session_factory=factory,
+            evaluator=evaluator,
+            diagnostic_supervisor=supervisor,
+        ).run()
+    finally:
+        FakePositionSession.start_diagnostic_attempt = original
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code is LearningPartialReason.DIAGNOSTIC_AGENT_EXECUTION_FAILED
+    assert result.active_position_evidence.attempts == ()
+    failure = result.active_position_evidence.diagnostic_failure
+    assert failure is not None
+    assert failure.failure_kind is DiagnosticExecutionFailureKind.AGENT_EXECUTION
+    assert failure.agent_failure_reason.value == (
+        DiagnosticActivityKind.AGENT_PROCESS_GATEWAY_CONTROL_TRANSPORT_FAILED.value
+    )
+    assert failure.timing.duration_seconds == 7.0
+    assert result.close_evidence is not None
+    assert result.close_evidence.continuation_safe is True
+    assert evaluator.calls == []
+    projection = build_learning_run_observability_projection(result)
+    assert projection.diagnostic_attempt_count == 1
+    assert projection.fresh_evaluation_count == 0
+    assert projection.reused_evaluation_count == 0
+    assert projection.agent_timing.measured_count == 1
+    assert projection.agent_timing.measured_seconds == 7.0
+    assert projection.evaluation_timing.not_run_count == 1
+    assert projection.partial_subreason.value == ("agent_process_gateway_control_transport_failed")
+
+    payload = json.loads(encode_learning_sequence_partial(result))
+    assert payload["active_position"]["diagnostic_failure"] == {
+        "attempt_id": "run-1:task-1:attempt-1",
+        "attempt_number": 1,
+        "task_position": 1,
+        "failure_kind": "agent_execution",
+        "agent_failure_reason": "agent_process_gateway_control_transport_failed",
+        "timing": {
+            "kind": "measured",
+            "evidence_id": "diagnostic-failure:run-1:task-1:attempt-1",
+            "clock_domain_id": "learning-diagnostic-supervisor-monotonic",
+            "started_monotonic": 100.0,
+            "ended_monotonic": 107.0,
+            "duration_seconds": 7.0,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "activity_kind",
+    (
+        DiagnosticActivityKind.AGENT_PROCESS_MODEL_REQUEST_LIMIT_EXHAUSTED,
+        DiagnosticActivityKind.AGENT_SESSION_TURN_FAILED,
+    ),
+)
+def test_agent_execution_failure_projects_terminal_activity_subreason(
+    activity_kind: DiagnosticActivityKind,
+) -> None:
+    factory = FakeSessionFactory({1: ("a" * 64,)})
+    original = FakePositionSession.start_diagnostic_attempt
+
+    class ActivityFailingHandle(FailingDiagnosticHandle):
+        def start_async(self, events: DiagnosticEventSink) -> None:
+            events.observe_activity(activity_kind, source_sequence_number=1)
+            super().start_async(events)
+
+    FakePositionSession.start_diagnostic_attempt = lambda self, request: (
+        ActivityFailingHandle(DiagnosticExecutionFailureKind.AGENT_EXECUTION)
+    )
+    try:
+        result = execute_learning(factory, FakeEvaluator(set()), 1)
+    finally:
+        FakePositionSession.start_diagnostic_attempt = original
+
+    assert type(result) is LearningSequencePartial
+    failure = result.active_position_evidence.diagnostic_failure
+    assert failure is not None
+    assert failure.agent_failure_reason.value == activity_kind.value
+
+
+def test_unsafe_close_overrides_diagnostic_failure_without_losing_evidence() -> None:
+    factory = FakeSessionFactory({1: ("a" * 64,)}, close_safe=False)
+    original = FakePositionSession.start_diagnostic_attempt
+
+    class RequestLimitFailingHandle(FailingDiagnosticHandle):
+        def start_async(self, events: DiagnosticEventSink) -> None:
+            events.observe_activity(
+                DiagnosticActivityKind.AGENT_PROCESS_MODEL_REQUEST_LIMIT_EXHAUSTED,
+                source_sequence_number=1,
+            )
+            super().start_async(events)
+
+    FakePositionSession.start_diagnostic_attempt = lambda self, request: (
+        RequestLimitFailingHandle(DiagnosticExecutionFailureKind.AGENT_EXECUTION)
+    )
+    try:
+        result = execute_learning(factory, FakeEvaluator(set()), 1)
+    finally:
+        FakePositionSession.start_diagnostic_attempt = original
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code is LearningPartialReason.POSITION_CLOSE_UNPROVEN
+    assert result.close_evidence is not None
+    assert result.close_evidence.continuation_safe is False
+    assert result.active_position_evidence.diagnostic_failure is not None
+
+
+@pytest.mark.parametrize(
+    ("failure_kind", "expected_reason"),
+    (
+        (
+            DiagnosticExecutionFailureKind.CANDIDATE_SNAPSHOT,
+            LearningPartialReason.CANDIDATE_SNAPSHOT_FAILED,
+        ),
+        (
+            DiagnosticExecutionFailureKind.CANDIDATE_TREE_HASH,
+            LearningPartialReason.CANDIDATE_TREE_HASH_FAILED,
+        ),
+        (
+            DiagnosticExecutionFailureKind.CANDIDATE_PROJECTION,
+            LearningPartialReason.CANDIDATE_EVIDENCE_PROJECTION_FAILED,
+        ),
+    ),
+)
+def test_candidate_sealing_failure_keeps_exact_payload_free_substage(
+    failure_kind: DiagnosticExecutionFailureKind,
+    expected_reason: LearningPartialReason,
+) -> None:
+    factory = FakeSessionFactory({1: ("a" * 64,)})
+    evaluator = FakeEvaluator(set())
+    original = FakePositionSession.start_diagnostic_attempt
+    FakePositionSession.start_diagnostic_attempt = lambda self, request: (
+        FailingDiagnosticHandle(
+            failure_kind,
+            (
+                DiagnosticCandidateSnapshotFailureReason.FILESYSTEM_OPERATION_FAILED
+                if failure_kind is DiagnosticExecutionFailureKind.CANDIDATE_SNAPSHOT
+                else None
+            ),
+        )
+    )
+    try:
+        result = execute_learning(factory, evaluator, 1)
+    finally:
+        FakePositionSession.start_diagnostic_attempt = original
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code is expected_reason
+    assert result.active_position_evidence.candidate_snapshot_failure_reason is (
+        DiagnosticCandidateSnapshotFailureReason.FILESYSTEM_OPERATION_FAILED
+        if failure_kind is DiagnosticExecutionFailureKind.CANDIDATE_SNAPSHOT
+        else None
+    )
+    assert result.active_position_evidence.attempts == ()
+    assert result.close_evidence is not None
+    assert result.close_evidence.continuation_safe
+    assert evaluator.calls == []
+    projection = build_learning_run_observability_projection(result)
+    if failure_kind is DiagnosticExecutionFailureKind.CANDIDATE_SNAPSHOT:
+        assert projection.partial_subreason is not None
+        assert projection.partial_subreason.value == "filesystem_operation_failed"
+    else:
+        assert projection.partial_subreason is None
 
 
 def test_partial_evidence_rejects_cross_session_attempt_candidate_capture_and_close() -> None:
@@ -1224,6 +1556,135 @@ def test_capture_cannot_mutate_candidate_or_leave_grant_cleanup_incomplete() -> 
     assert factory.sessions[0].closed is True
 
 
+def test_capture_deadline_stop_is_not_reported_as_invalid_capture_evidence() -> None:
+    factory = FakeSessionFactory({1: ("a" * 64, "b" * 64, "c" * 64)})
+    original = FakePositionSession.run_learning_capture
+
+    def stop_at_deadline(self, request):
+        self.capture_requests.append(request)
+        steps = tuple(
+            LearningOperationControlStepEvidence(
+                step=step,
+                status=LearningOperationControlStepStatus.COMPLETED,
+                started_monotonic=170.0 + index / 10,
+                deadline_monotonic=171.0 + index / 10,
+                ended_monotonic=170.1 + index / 10,
+            )
+            for index, step in enumerate(LearningOperationControlStep)
+        )
+        lifecycle = LearningOperationStopLifecycleEvidence(
+            evidence_id=f"capture-stop-lifecycle:{request.capture_id}",
+            phase=LearningOperationPhase.CAPTURE,
+            steps=steps,
+            aggregate_started_monotonic=170.0,
+            aggregate_deadline_monotonic=174.0,
+        )
+        raise SupervisedLearningOperationStopped(
+            phase=LearningOperationPhase.CAPTURE,
+            lifecycle=lifecycle,
+            message="capture operation stopped at its deadline",
+            clock_domain_id="fake-monotonic",
+            started_monotonic=80.0,
+            terminal_monotonic=170.0,
+            deadline_monotonic=170.0,
+        )
+
+    FakePositionSession.run_learning_capture = stop_at_deadline
+    try:
+        result = execute_learning(factory, FakeEvaluator(set()), 1)
+    finally:
+        FakePositionSession.run_learning_capture = original
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code.value == "capture_deadline_stopped"
+    assert len(result.active_position_evidence.attempts) == 3
+    assert result.active_position_evidence.capture_failure is not None
+    assert result.close_evidence is not None
+    assert result.close_evidence.continuation_safe is True
+    assert seal_learning_sequence_partial(result).byte_count > 0
+    projection = build_learning_run_observability_projection(result)
+    assert projection.partial_reason is LearningPartialReason.CAPTURE_DEADLINE_STOPPED
+    assert projection.diagnostic_attempt_count == 3
+    assert projection.fresh_evaluation_count == 3
+    assert projection.capture_attempt_count == 1
+    assert projection.memory_write_observed_count == 0
+    assert projection.capture_timing.measured_count == 1
+    assert projection.capture_timing.measured_seconds == 90.0
+
+
+@pytest.mark.parametrize(
+    "error_type,expected_reason,blocked",
+    (
+        (
+            SupervisedLearningOperationBlocked,
+            "capture_stop_blocked",
+            True,
+        ),
+        (
+            SupervisedLearningOperationFailed,
+            "capture_operation_failed",
+            False,
+        ),
+    ),
+)
+def test_capture_supervision_failure_keeps_its_typed_reason(
+    error_type,
+    expected_reason: str,
+    blocked: bool,
+) -> None:
+    factory = FakeSessionFactory({1: ("a" * 64, "b" * 64, "c" * 64)})
+    original = FakePositionSession.run_learning_capture
+
+    def fail_capture(self, request):
+        self.capture_requests.append(request)
+        lifecycle = None
+        terminal = 100.0
+        if blocked:
+            steps = tuple(
+                LearningOperationControlStepEvidence(
+                    step=step,
+                    status=(
+                        LearningOperationControlStepStatus.COMPLETION_UNPROVEN
+                        if index == 1
+                        else LearningOperationControlStepStatus.COMPLETED
+                    ),
+                    started_monotonic=170.0 + index / 10,
+                    deadline_monotonic=171.0 + index / 10,
+                    ended_monotonic=170.1 + index / 10,
+                )
+                for index, step in enumerate(LearningOperationControlStep)
+            )
+            lifecycle = LearningOperationStopLifecycleEvidence(
+                evidence_id=f"capture-stop-lifecycle:{request.capture_id}",
+                phase=LearningOperationPhase.CAPTURE,
+                steps=steps,
+                aggregate_started_monotonic=170.0,
+                aggregate_deadline_monotonic=174.0,
+            )
+            terminal = 170.0
+        raise error_type(
+            phase=LearningOperationPhase.CAPTURE,
+            lifecycle=lifecycle,
+            message="payload-free capture supervision failure",
+            clock_domain_id="fake-monotonic",
+            started_monotonic=80.0,
+            terminal_monotonic=terminal,
+            deadline_monotonic=170.0,
+        )
+
+    FakePositionSession.run_learning_capture = fail_capture
+    try:
+        result = execute_learning(factory, FakeEvaluator(set()), 1)
+    finally:
+        FakePositionSession.run_learning_capture = original
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code.value == expected_reason
+    assert result.active_position_evidence.capture_failure is not None
+    assert result.close_evidence is not None
+    assert result.close_evidence.continuation_safe is True
+
+
 def test_capture_transient_write_then_restore_fails_read_only_lease_contract() -> None:
     factory = FakeSessionFactory({1: ("a" * 64, "b" * 64, "c" * 64)})
     original = FakePositionSession.run_learning_capture
@@ -1253,11 +1714,7 @@ def test_capture_transient_write_then_restore_fails_read_only_lease_contract() -
     "drift",
     (
         {"read_only_workspace_lease_id": "forged-capture-lease"},
-        {
-            "read_only_workspace_enforcement_evidence_id": (
-                "forged-capture-enforcement"
-            )
-        },
+        {"read_only_workspace_enforcement_evidence_id": ("forged-capture-enforcement")},
     ),
 )
 def test_capture_evidence_binds_exact_read_only_lease_identity(
@@ -1420,6 +1877,13 @@ def test_capture_is_measured_as_recalled_and_applied_only_at_position_n_plus_1()
     assert score.captured_signal_count == 1
     assert score.recalled_at_next_position_count == 1
     assert score.applied_at_next_position_count == 1
+    projection = build_learning_run_observability_projection(result)
+    assert projection.capture_attempt_count == 1
+    assert projection.memory_write_observed_count == 1
+    assert projection.n_plus_1_recall_opportunity_count == 1
+    assert projection.n_plus_1_recall_observed_count == 1
+    assert projection.n_plus_1_application_opportunity_count == 1
+    assert projection.n_plus_1_application_observed_count == 1
 
     with pytest.raises(ValueError, match=r"derived from position N\+1 candidates"):
         replace(
@@ -1536,9 +2000,7 @@ def test_finished_sequence_rejects_reference_to_non_written_capture() -> None:
         second_attempt,
         candidate=replace(
             second_attempt.candidate,
-            memory_state_at_session_start_sha256=(
-                non_written_capture.memory_after_sha256
-            ),
+            memory_state_at_session_start_sha256=(non_written_capture.memory_after_sha256),
             memory_use_observed=True,
             recalled_capture_ids=(non_written_capture.capture_id,),
         ),
@@ -1553,9 +2015,7 @@ def test_finished_sequence_rejects_reference_to_non_written_capture() -> None:
                     capture=non_written_capture,
                     close_evidence=replace(
                         first_position.close_evidence,
-                        terminal_memory_state_sha256=(
-                            non_written_capture.memory_after_sha256
-                        ),
+                        terminal_memory_state_sha256=(non_written_capture.memory_after_sha256),
                     ),
                 ),
                 replace(second_position, attempts=(non_written_reference,)),
@@ -1760,13 +2220,7 @@ def test_seal_and_status_recursively_revalidate_nested_evidence(
     plan = run_plan(1)
     result = execute_learning(
         FakeSessionFactory(
-            {
-                1: (
-                    ("a" * 64,)
-                    if tamper_kind != "feedback"
-                    else ("a" * 64, "b" * 64, "c" * 64)
-                )
-            }
+            {1: (("a" * 64,) if tamper_kind != "feedback" else ("a" * 64, "b" * 64, "c" * 64))}
         ),
         FakeEvaluator({(1, 1)} if tamper_kind != "feedback" else set()),
         1,
@@ -1794,8 +2248,7 @@ def test_seal_and_status_recursively_revalidate_nested_evidence(
             EvaluationPartitionStatus.INFRASTRUCTURE_FAILURE,
         )
         expected_message = (
-            "projected feedback drifted|"
-            "infrastructure failure cannot become structured feedback"
+            "projected feedback drifted|" "infrastructure failure cannot become structured feedback"
         )
 
     with pytest.raises(ValueError, match=expected_message):
@@ -2015,9 +2468,7 @@ def test_finished_result_rejects_cross_position_close_evidence_stitching(
     if identity_kind == "credential":
         stitched_close = replace(
             second_close,
-            credential_destruction_evidence_id=(
-                first_close.credential_destruction_evidence_id
-            ),
+            credential_destruction_evidence_id=(first_close.credential_destruction_evidence_id),
         )
     elif identity_kind == "isolation":
         stitched_close = replace(
@@ -2239,9 +2690,7 @@ def test_unchanged_capture_memory_is_still_bound_into_the_next_session() -> None
     assert capture is not None
     assert capture.memory_write_observed is False
     assert (
-        result.positions[1]
-        .attempts[0]
-        .candidate.memory_state_at_session_start_sha256
+        result.positions[1].attempts[0].candidate.memory_state_at_session_start_sha256
         == capture.memory_after_sha256
     )
 
@@ -2308,6 +2757,29 @@ def test_next_position_rejects_reused_provider_session_generation() -> None:
         replace(result, failure_code="private-provider-detail")
 
 
+def test_runner_projects_environment_open_failure_without_private_detail() -> None:
+    class EnvironmentOpenFailureFactory:
+        def open_position(self, request):
+            del request
+            try:
+                raise RuntimeError("private environment detail")
+            except RuntimeError:
+                raise LearningPositionOpenFailed(
+                    LearningPartialReason.POSITION_ENVIRONMENT_OPEN_FAILED
+                ) from None
+
+    result = execute_learning(
+        EnvironmentOpenFailureFactory(),
+        FakeEvaluator(set()),
+        1,
+    )
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code is LearningPartialReason.POSITION_ENVIRONMENT_OPEN_FAILED
+    assert result.close_evidence is None
+    assert result.active_position_evidence.attempts == ()
+
+
 def test_formal_score_rejects_a_finished_prefix_of_the_manifest_run_plan() -> None:
     result = execute_learning(
         FakeSessionFactory({1: ("a" * 64,)}),
@@ -2334,9 +2806,7 @@ def test_runner_rejects_candidate_evaluator_semantics_not_bound_by_run_plan() ->
     )
     evaluator = FakeEvaluator({(1, 1)})
     result = LearningEvaluationRunner(
-        protocol_manifest=protocol_manifest(
-            replace(plan, positions=(drifted_position,))
-        ),
+        protocol_manifest=protocol_manifest(replace(plan, positions=(drifted_position,))),
         run_id=plan.run_id,
         session_factory=FakeSessionFactory({1: ("a" * 64,)}),
         evaluator=evaluator,
@@ -2377,17 +2847,14 @@ def test_never_completing_diagnostic_is_stopped_before_any_follow_on_work() -> N
         FakePositionSession.start_diagnostic_attempt = original
 
     assert type(result) is LearningSequencePartial
-    assert result.failure_code is LearningPartialReason.DIAGNOSTIC_LIVENESS_STOPPED
+    assert result.failure_code is LearningPartialReason.DIAGNOSTIC_NO_PROGRESS_STOPPED
     assert result.formal_score_allowed is False
     assert result.completed_positions == ()
     assert result.active_position_evidence.attempts == ()
     assert result.active_position_evidence.active_candidate is None
     assert result.active_position_evidence.capture is None
     assert result.active_position_evidence.diagnostic_stop is not None
-    assert (
-        result.active_position_evidence.diagnostic_stop.reason.value
-        == "no_progress_timeout"
-    )
+    assert result.active_position_evidence.diagnostic_stop.reason.value == "no_progress_timeout"
     lifecycle = result.active_position_evidence.diagnostic_stop_lifecycle
     assert lifecycle is not None
     assert lifecycle.completed is True
@@ -2409,8 +2876,7 @@ def test_never_completing_diagnostic_is_stopped_before_any_follow_on_work() -> N
     assert result.close_evidence.diagnostic_stop_lifecycle_reused is True
     assert type(result.close_evidence.agent_phase_close_timing) is ReusedTiming
     assert (
-        result.close_evidence.agent_phase_close_timing.source_evidence_id
-        == lifecycle.evidence_id
+        result.close_evidence.agent_phase_close_timing.source_evidence_id == lifecycle.evidence_id
     )
     assert result.close_evidence.timing.duration_seconds == 3.0
     assert (
@@ -2419,6 +2885,18 @@ def test_never_completing_diagnostic_is_stopped_before_any_follow_on_work() -> N
     )
     assert result.close_evidence.credential_state_destroyed is True
     assert result.close_evidence.isolation_proven is True
+    projection = build_learning_run_observability_projection(result)
+    assert projection.partial_reason is LearningPartialReason.DIAGNOSTIC_NO_PROGRESS_STOPPED
+    assert (
+        projection.partial_subreason
+        is LearningPartialSubreason.DIAGNOSTIC_NO_PROGRESS_TIMEOUT
+    )
+    assert projection.diagnostic_attempt_count == 1
+    assert projection.agent_timing.measured_count == 1
+    assert projection.agent_timing.measured_seconds == 600.0
+    assert projection.evaluation_timing.not_run_count == 1
+    assert projection.cleanup_timing.measured_count == 3
+    assert projection.cleanup_timing.reused_count == 1
 
     stop = result.active_position_evidence.diagnostic_stop
     assert stop is not None
@@ -2505,11 +2983,47 @@ def test_never_completing_diagnostic_is_stopped_before_any_follow_on_work() -> N
         replace(result, close_evidence=non_reusing_close)
 
 
+def test_absolute_diagnostic_stop_has_a_distinct_public_reason() -> None:
+    original = FakePositionSession.start_diagnostic_attempt
+    handle = NeverCompletingDiagnosticHandle()
+    clock = ManualClock(100.0)
+    supervisor = LearningDiagnosticSupervisor(
+        monotonic_clock=clock,
+        event_waiter=TrustedProgressUntilAbsoluteWaiter(clock, handle),
+    )
+    factory = FakeSessionFactory({1: ("a" * 64,)})
+    plan = run_plan(1)
+
+    FakePositionSession.start_diagnostic_attempt = lambda self, request: handle
+    try:
+        result = LearningEvaluationRunner(
+            protocol_manifest=protocol_manifest(plan),
+            run_id=plan.run_id,
+            session_factory=factory,
+            evaluator=FakeEvaluator({(1, 1)}),
+            diagnostic_supervisor=supervisor,
+        ).run()
+    finally:
+        FakePositionSession.start_diagnostic_attempt = original
+
+    assert type(result) is LearningSequencePartial
+    assert result.failure_code is LearningPartialReason.DIAGNOSTIC_ABSOLUTE_TIMEOUT_STOPPED
+    stop = result.active_position_evidence.diagnostic_stop
+    assert stop is not None
+    assert stop.reason.value == "absolute_timeout"
+    assert stop.stopped_monotonic == stop.absolute_deadline_monotonic
+    assert stop.stopped_monotonic < stop.inactivity_deadline_monotonic
+    projection = build_learning_run_observability_projection(result)
+    assert projection.partial_reason is LearningPartialReason.DIAGNOSTIC_ABSOLUTE_TIMEOUT_STOPPED
+    assert (
+        projection.partial_subreason
+        is LearningPartialSubreason.DIAGNOSTIC_ABSOLUTE_TIMEOUT
+    )
+
+
 def test_unproven_diagnostic_cleanup_is_typed_scoreless_partial() -> None:
     original = FakePositionSession.start_diagnostic_attempt
-    handle = NeverCompletingDiagnosticHandle(
-        blocked_step=DiagnosticControlStep.REAP
-    )
+    handle = NeverCompletingDiagnosticHandle(blocked_step=DiagnosticControlStep.REAP)
     clock = ManualClock()
     supervisor = LearningDiagnosticSupervisor(
         monotonic_clock=clock,
@@ -2573,8 +3087,8 @@ def test_candidate_adapter_cannot_override_supervisor_timing() -> None:
                 evidence_id=candidate.timing.evidence_id,
                 clock_domain_id="fake-monotonic",
                 started_monotonic=0.0,
-                ended_monotonic=1200.001,
-                duration_seconds=1200.001,
+                ended_monotonic=1800.001,
+                duration_seconds=1800.001,
             ),
             trusted_progress_events=(
                 TrustedProgressEvent(
@@ -2584,7 +3098,7 @@ def test_candidate_adapter_cannot_override_supervisor_timing() -> None:
                 ),
                 TrustedProgressEvent(
                     sequence_number=2,
-                    observed_monotonic=1099.0,
+                    observed_monotonic=1699.0,
                     kind=TrustedProgressKind.AUTHORITATIVE_TOOL_ACTION_COMPLETED,
                 ),
             ),
@@ -2605,10 +3119,8 @@ def test_candidate_adapter_cannot_override_supervisor_timing() -> None:
     assert result.formal_score_allowed is False
     assert len(evaluator.calls) == 1
     candidate = evaluator.calls[0]
-    assert candidate.timing.evidence_id == (
-        "diagnostic-supervisor:run-1:task-1:attempt-1"
-    )
-    assert candidate.timing.duration_seconds < 1200
+    assert candidate.timing.evidence_id == ("diagnostic-supervisor:run-1:task-1:attempt-1")
+    assert candidate.timing.duration_seconds < 1800
     assert candidate.trusted_progress_events == ()
 
 

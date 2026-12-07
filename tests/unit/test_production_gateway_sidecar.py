@@ -39,6 +39,17 @@ def test_source_contains_the_exact_three_surface_bindings_and_bounded_control_in
     assert "raw !== canonicalJson(payload)" in source
 
 
+def test_progress_history_capacity_is_separate_from_bounded_control_pages() -> None:
+    source = PRODUCTION_GATEWAY_SIDECAR_SOURCE
+
+    assert "MAX_PROGRESS_EVENTS_PER_PAGE = 256" in source
+    assert "MAX_PROGRESS_BUFFER_EVENTS = 4096" in source
+    assert "segment.progressEvents.length >= MAX_PROGRESS_BUFFER_EVENTS" in source
+    assert ".slice(0, MAX_PROGRESS_EVENTS_PER_PAGE)" in source
+    assert "function progressHistoryCapacityIsSufficient" in source
+    assert "eventBound <= MAX_PROGRESS_BUFFER_EVENTS" in source
+
+
 def test_source_orders_revoke_before_cancellation_drain_and_seal() -> None:
     source = PRODUCTION_GATEWAY_SIDECAR_SOURCE
     revoke = source.index("function beginAttemptRevoke")
@@ -65,6 +76,7 @@ def test_source_has_known_request_usage_ownership_and_discards_unknown_late_usag
     assert "response.completed" in source
     assert "message_start" in source
     assert "message_delta" in source
+    assert "message_stop" in source
 
 
 def test_model_envelope_is_bounded_and_validated_before_any_provider_write() -> None:

@@ -15,17 +15,19 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, nullcontext
+from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
 
 from agent_memory_lab.execution.bounded_subprocess import (
     BoundedSubprocessEvidenceUnproven,
     BoundedSubprocessOutputLimitExceeded,
+    BoundedSubprocessOutputStream,
     BoundedSubprocessResult,
     run_bounded_subprocess,
 )
+from agent_memory_lab.execution.agent_session_trace import AgentSessionJsonlProjector
 from agent_memory_lab.execution.host_deadline import (
     HostDeadlineControlError,
     HostDeadlineExpired,
@@ -93,8 +95,13 @@ from agent_memory_lab.models.execution import (
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
+from agent_memory_lab.models.learning_production import (
+    ExternallySupervisedOpenAgentPhaseRequest,
+    LearningCaptureWorkspaceLeaseEvidence,
+)
 from agent_memory_lab.models.experiment_execution import PauseSignal, pause_is_requested
 from agent_memory_lab.models.learning_feedback import EvaluationPartition
+from agent_memory_lab.models.learning_runtime import LearningWorkPhase
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
     LifecyclePhaseEvidence,
@@ -121,6 +128,50 @@ AgentProcessRunner = Callable[
     [tuple[str, ...], float, int, float],
     BoundedSubprocessResult,
 ]
+
+
+@dataclass(frozen=True)
+class DockerEnvironmentDestructionComponentEvidence:
+    """Payload-free component verdicts behind one environment close result."""
+
+    extra_container_removed: bool
+    unresolved_containers_removed: bool
+    capture_container_removed: bool
+    agent_container_removed: bool
+    mediator_container_removed: bool
+    hook_dispatch_container_removed: bool
+    unresolved_volumes_removed: bool
+    socket_volume_removed: bool
+    home_state_volume_removed: bool
+    credential_state_volume_removed: bool
+    credential_source_finalized: bool
+    additional_resources_removed: bool
+    close_deadline_satisfied: bool
+
+    def __post_init__(self) -> None:
+        if any(
+            type(value) is not bool
+            for value in (
+                self.extra_container_removed,
+                self.unresolved_containers_removed,
+                self.capture_container_removed,
+                self.agent_container_removed,
+                self.mediator_container_removed,
+                self.hook_dispatch_container_removed,
+                self.unresolved_volumes_removed,
+                self.socket_volume_removed,
+                self.home_state_volume_removed,
+                self.credential_state_volume_removed,
+                self.credential_source_finalized,
+                self.additional_resources_removed,
+                self.close_deadline_satisfied,
+            )
+        ):
+            raise ValueError("destruction component evidence values must be booleans")
+
+    @property
+    def session_state_removed(self) -> bool:
+        return self.home_state_volume_removed and self.credential_state_volume_removed
 
 _DEFAULT_AGENT_PROCESS_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
 PRODUCTION_AGENT_UID_GID = "10001:10001"
@@ -472,6 +523,10 @@ class _InvocationDeadlineExpired(_InvocationInfrastructureFailure):
     pass
 
 
+class _EvaluationCancellationRequested(_InvocationInfrastructureFailure):
+    pass
+
+
 def _subprocess_runner(
     arguments: tuple[str, ...], timeout: float | None
 ) -> subprocess.CompletedProcess[str]:
@@ -489,12 +544,25 @@ def _bounded_agent_process_runner(
     timeout_seconds: float,
     output_limit_bytes: int,
     termination_timeout_seconds: float,
+    *,
+    output_observer: Callable[[], None] | None = None,
+    output_stream_observer: Callable[[BoundedSubprocessOutputStream], None] | None = None,
+    process_running_observer: Callable[[], None] | None = None,
+    process_running_observation_interval_seconds: float = 60.0,
+    session_projector: AgentSessionJsonlProjector | None = None,
 ) -> BoundedSubprocessResult:
     return run_bounded_subprocess(
         arguments,
         timeout_seconds=timeout_seconds,
         termination_timeout_seconds=termination_timeout_seconds,
         output_limit_bytes=output_limit_bytes,
+        output_observer=output_observer,
+        output_stream_observer=output_stream_observer,
+        process_running_observer=process_running_observer,
+        process_running_observation_interval_seconds=(
+            process_running_observation_interval_seconds
+        ),
+        session_projector=session_projector,
     )
 
 
@@ -593,10 +661,147 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         self._agent_process_output_limit_bytes = agent_process_output_limit_bytes
         self._monotonic_clock = monotonic_clock
         self._production_run_id = production_run_id
+        self._learning_evaluation_lock = threading.Lock()
+        self._learning_evaluator_container_names: set[str] = set()
+        self._new_five_native_build_scope = None
+        self._new_five_execution_started = False
+        self._public_repository_link_scope = None
+        self._pytest_cache_execution_scope = None
+        self._matplotlib_diagnostic_artifact_scope = None
+        self._matplotlib_diagnostic_artifact_preparations = {}
+
+    def configure_matplotlib_diagnostic_artifacts(self, scope):
+        from agent_memory_lab.execution.new_five_matplotlib_artifacts import MatplotlibDiagnosticArtifactScope
+        if type(scope) is not MatplotlibDiagnosticArtifactScope:
+            raise ValueError("exact Matplotlib diagnostic artifact scope required")
+        scope.require_image(self._agent_image)
+        if (self._new_five_execution_started or self._matplotlib_diagnostic_artifact_scope not in (None, scope)
+                or not self.learning_evaluation_quiescent):
+            raise ValueError("Matplotlib diagnostic artifact scope is immutable after execution")
+        self._matplotlib_diagnostic_artifact_scope = scope
+        return scope.metadata()
+
+    @property
+    def matplotlib_diagnostic_artifact_scope(self):
+        return self._matplotlib_diagnostic_artifact_scope
+
+    def prepare_matplotlib_diagnostic_artifacts(self, workspace_manager, bindings=()):
+        from agent_memory_lab.workspace.manager import WorkspaceManager
+        scope = self._matplotlib_diagnostic_artifact_scope
+        if scope is None:
+            return
+        if type(workspace_manager) is not WorkspaceManager:
+            raise ValueError("exact owned workspace manager required")
+        seal = workspace_manager.prepare_matplotlib_diagnostic_artifacts(owner=self, scope=scope, bindings=bindings)
+        if seal.candidate in self._matplotlib_diagnostic_artifact_preparations:
+            raise ValueError("diagnostic artifact mountpoint was already prepared")
+        self._matplotlib_diagnostic_artifact_preparations[seal.candidate] = seal
+
+    def _matplotlib_artifact_preparation(self, request, candidate_source, bindings):
+        scope = self._matplotlib_diagnostic_artifact_scope
+        if scope is None:
+            return None
+        if not getattr(request, "learning_session", False):
+            raise ValueError("Matplotlib diagnostic policy requires an actual learning session")
+        seal = self._matplotlib_diagnostic_artifact_preparations.get(candidate_source)
+        if seal is None:
+            raise ValueError("Matplotlib diagnostic output preparation is absent")
+        seal.require(owner=self, scope=scope, task_id=request.coding_task_id,
+            candidate=candidate_source, bindings=bindings)
+        return seal
+
+    def configure_pytest_cache_execution(self, scope):
+        from agent_memory_lab.execution.new_five_pytest_cache import NewFivePytestCacheScope
+        if type(scope) is not NewFivePytestCacheScope:
+            raise ValueError("exact finite Pytest cache execution scope required")
+        scope.require_image(self._agent_image)
+        if (self._new_five_execution_started or self._pytest_cache_execution_scope not in (None, scope)
+                or not self.learning_evaluation_quiescent):
+            raise ValueError("Pytest cache execution scope is immutable after task execution begins")
+        self._pytest_cache_execution_scope = scope
+        return scope.metadata()
+
+    @property
+    def pytest_cache_execution_scope(self):
+        return self._pytest_cache_execution_scope
+
+    def configure_public_repository_links(self, scope):
+        from agent_memory_lab.execution.new_five_public_links import NewFivePublicLinkScope
+        if type(scope) is not NewFivePublicLinkScope:
+            raise ValueError("exact finite public repository link scope required")
+        metadata = scope.metadata()
+        if (self._new_five_execution_started or self._public_repository_link_scope not in (None, scope)
+                or not self.learning_evaluation_quiescent):
+            raise ValueError("public repository link scope is immutable after task execution begins")
+        self._public_repository_link_scope = scope
+        return metadata
+
+    @property
+    def public_repository_link_scope(self):
+        return self._public_repository_link_scope
+
+    def configure_new_five_native_build(self, scope):
+        """Bind one source-pinned scientific task scope before any task opens."""
+        from agent_memory_lab.execution.new_five_native_build import NewFiveNativeBuildScope
+        if type(scope) is not NewFiveNativeBuildScope:
+            raise ValueError("exact new-five native build scope required")
+        scope.__post_init__()
+        scope.require_image(self._agent_image)
+        if (self._new_five_execution_started or self._new_five_native_build_scope not in (None, scope)
+                or not self.learning_evaluation_quiescent):
+            raise ValueError("native build execution scope is immutable while owned by this environment")
+        self._new_five_native_build_scope = scope
+        return scope.metadata()
+
+    @property
+    def new_five_native_build_scope(self):
+        return self._new_five_native_build_scope
+
+    @property
+    def learning_evaluation_quiescent(self) -> bool:
+        with self._learning_evaluation_lock:
+            return not self._learning_evaluator_container_names
+
+    def stop_learning_evaluation_containers(self, timeout_seconds: float) -> bool:
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be positive")
+        with self._learning_evaluation_lock:
+            names = tuple(sorted(self._learning_evaluator_container_names))
+        if not names:
+            return True
+        deadline = self._monotonic_clock() + float(timeout_seconds)
+        removed = True
+        for name in names:
+            remaining = deadline - self._monotonic_clock()
+            if remaining <= 0:
+                return False
+            removed = self._remove_container(name, remaining) and removed
+        return removed
+
+    @contextmanager
+    def _track_learning_evaluator_container(self, container_name: str) -> Iterator[None]:
+        with self._learning_evaluation_lock:
+            if container_name in self._learning_evaluator_container_names:
+                raise DockerExecutionError("evaluator container identity was reused")
+            self._learning_evaluator_container_names.add(container_name)
+        try:
+            yield
+        finally:
+            with self._learning_evaluation_lock:
+                self._learning_evaluator_container_names.discard(container_name)
 
     def open_coding_task_environment(
         self, request: OpenCodingTaskEnvironmentRequest
     ) -> CodingTaskEnvironment:
+        if self._new_five_native_build_scope is not None:
+            self._new_five_native_build_scope.require_task(request.coding_task_id)
+        if self._pytest_cache_execution_scope is not None:
+            self._pytest_cache_execution_scope.require_task(request.coding_task_id)
+        self._new_five_execution_started = True
         candidate_source = request.candidate_source.resolve()
         try:
             _require_docker_bind_source(candidate_source, label="candidate")
@@ -675,6 +880,9 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             production_run_id=self._production_run_id,
             authoritative_tool_mediator_enabled=bool(request.authoritative_tool_descriptors),
             authoritative_hook_handlers=request.authoritative_hook_handlers,
+            learning_session=getattr(request, "learning_session", False),
+            new_five_native_build_scope=self._new_five_native_build_scope,
+            matplotlib_diagnostic_artifact_preparation=self._matplotlib_artifact_preparation(request, candidate_source, memory_mount_bindings),
         )
 
     @staticmethod
@@ -759,6 +967,11 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         return tuple(resolved)
 
     def run_evaluation_phase(self, request: EvaluationPhaseRequest) -> EvaluationPhaseExecution:
+        if self._pytest_cache_execution_scope is not None:
+            if request.repository_source is None:
+                raise ValueError("Pytest cache evaluation requires its pinned repository source")
+            self._pytest_cache_execution_scope.require_revision(request.repository_source.revision)
+        self._new_five_execution_started = True
         invocations = request.invocation_plan.invocations_for(request.phase)
         if not invocations:
             raise DockerExecutionError("evaluation phase has no required invocations")
@@ -829,6 +1042,15 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                     raise DockerExecutionError(str(error)) from error
                 self._materialize_verified_guards(scenario_root, guards.values(), overlay)
                 for index, invocation in enumerate(invocations):
+                    if (
+                        request.cancellation_signal is not None
+                        and request.cancellation_signal.is_set()
+                    ):
+                        infrastructure_reason = "evaluation cancelled by external supervisor"
+                        observations.extend(
+                            self._not_run_observations(invocations[index:], infrastructure_reason)
+                        )
+                        break
                     if phase_tracker.remaining_seconds() <= 0:
                         infrastructure_reason = "evaluation phase deadline expired"
                         observations.extend(
@@ -848,6 +1070,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         parent_deadline_monotonic=phase_tracker.deadline_monotonic,
                     )
                     guard = guards[invocation.guard_id]
+                    container_name = f"agent-memory-lab-evaluator-{uuid.uuid4().hex}"
                     with self._evaluation_candidate_for_guard(
                         candidate=candidate,
                         guard_overlay=overlay,
@@ -855,29 +1078,32 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                         repository_source=request.repository_source,
                         scenario_root=scenario_root,
                     ) as invocation_candidate:
-                        (
-                            observation,
-                            detail,
-                            removed,
-                            failure,
-                            evidence,
-                        ) = self._run_guard_invocation(
-                            candidate=invocation_candidate,
-                            candidate_python_path=request.candidate_python_path,
-                            guard_overlay=overlay,
-                            guard=guard,
-                            evaluator_binding=evaluator_binding,
-                            invocation_id=invocation.invocation_id,
-                            partition=invocation.partition,
-                            invocation_tracker=invocation_tracker,
-                            invocation_timeout=float(
-                                request.phase_deadline_policy.evaluation_invocation_timeout_seconds
-                            ),
-                            phase_deadline=phase_tracker.deadline_monotonic,
-                            removal_timeout=float(
-                                request.phase_deadline_policy.environment_close_timeout_seconds
-                            ),
-                        )
+                        with self._track_learning_evaluator_container(container_name):
+                            (
+                                observation,
+                                detail,
+                                removed,
+                                failure,
+                                evidence,
+                            ) = self._run_guard_invocation(
+                                candidate=invocation_candidate,
+                                candidate_python_path=request.candidate_python_path,
+                                guard_overlay=overlay,
+                                guard=guard,
+                                evaluator_binding=evaluator_binding,
+                                invocation_id=invocation.invocation_id,
+                                partition=invocation.partition,
+                                invocation_tracker=invocation_tracker,
+                                invocation_timeout=float(
+                                    request.phase_deadline_policy.evaluation_invocation_timeout_seconds
+                                ),
+                                phase_deadline=phase_tracker.deadline_monotonic,
+                                removal_timeout=float(
+                                    request.phase_deadline_policy.environment_close_timeout_seconds
+                                ),
+                                container_name=container_name,
+                                cancellation_signal=request.cancellation_signal,
+                            )
                     observations.append(observation)
                     details.append(detail)
                     invocation_evidence.append(evidence)
@@ -1056,6 +1282,11 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             raise GuardAssetDivergence("repository baseline bundle escaped its scenario")
         with tempfile.TemporaryDirectory(prefix="agent-memory-lab-repository-test-") as staging_raw:
             try:
+                public_link_scope = self._public_repository_link_scope
+                if (public_link_scope is not None
+                        and repository_source.revision not in {revision for _, revision in public_link_scope.task_revisions}):
+                    raise GuardAssetDivergence("repository source revision differs from its pinned public-link scope")
+                native_scope = getattr(self, "_new_five_native_build_scope", None)
                 staged = stage_repository_test_candidate(
                     candidate=candidate,
                     patch=patch,
@@ -1064,6 +1295,9 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                     baseline_revision=repository_source.revision,
                     baseline_sha256=repository_source.content_sha256,
                     test_plan=guard.repository_test,
+                    **({"public_repository_link_scope": public_link_scope} if public_link_scope is not None else {}),
+                    **({"formal_test_artifact_directory": "/workspace/result_images"}
+                       if native_scope is not None and native_scope.repo_id == "matplotlib" else {}),
                 )
             except RepositoryTestStagingError as error:
                 raise GuardAssetDivergence(str(error)) from error
@@ -1083,25 +1317,32 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
         invocation_timeout: float,
         phase_deadline: float,
         removal_timeout: float,
+        container_name: str,
+        cancellation_signal: object | None,
     ) -> tuple[TestObservation, PrivateTestDetail, bool, str | None, LifecyclePhaseEvidence,]:
         container_id: str | None = None
         uncertain_container_name: str | None = None
         uncertain_cleanup_deadline: float | None = None
         termination_reason = LifecycleTerminationReason.COMPLETED
         termination_attribution: IncidentActor | None = None
-        container_name = f"agent-memory-lab-evaluator-{uuid.uuid4().hex}"
+        exit_code: int | None = None
         try:
+            if cancellation_signal is not None and cancellation_signal.is_set():
+                raise _EvaluationCancellationRequested(
+                    "evaluation cancelled by external supervisor"
+                )
             try:
+                create_command = self._evaluator_create_command(
+                    candidate,
+                    candidate_python_path,
+                    guard_overlay,
+                    guard,
+                    evaluator_binding,
+                    partition=partition,
+                    container_name=container_name,
+                )
                 created = self._run_command(
-                    self._evaluator_create_command(
-                        candidate,
-                        candidate_python_path,
-                        guard_overlay,
-                        guard,
-                        evaluator_binding,
-                        partition=partition,
-                        container_name=container_name,
-                    ),
+                    create_command,
                     self._remaining_invocation_seconds(invocation_tracker),
                 )
             except (OSError, subprocess.TimeoutExpired):
@@ -1112,6 +1353,10 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 reason = created.stderr.strip() or "evaluator container creation failed"
                 raise _InvocationInfrastructureFailure(reason)
             container_id = created.stdout.strip()
+            if cancellation_signal is not None and cancellation_signal.is_set():
+                raise _EvaluationCancellationRequested(
+                    "evaluation cancelled by external supervisor"
+                )
             started = self._run_command(
                 ("docker", "start", container_id),
                 self._remaining_invocation_seconds(invocation_tracker),
@@ -1119,6 +1364,10 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             if started.returncode != 0:
                 reason = started.stderr.strip() or "evaluator container start failed"
                 raise _InvocationInfrastructureFailure(reason)
+            if cancellation_signal is not None and cancellation_signal.is_set():
+                raise _EvaluationCancellationRequested(
+                    "evaluation cancelled by external supervisor"
+                )
             parent_deadline_is_tighter = phase_deadline < (
                 invocation_tracker.started_monotonic + invocation_timeout
             )
@@ -1152,6 +1401,10 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 termination_reason = LifecycleTerminationReason.DEADLINE
                 termination_attribution = IncidentActor.CANDIDATE
             else:
+                if cancellation_signal is not None and cancellation_signal.is_set():
+                    raise _EvaluationCancellationRequested(
+                        "evaluation cancelled by external supervisor"
+                    )
                 if waited.returncode != 0:
                     raise _InvocationInfrastructureFailure(
                         waited.stderr.strip() or "evaluator wait failed"
@@ -1166,6 +1419,10 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                     ("docker", "logs", container_id),
                     self._remaining_invocation_seconds(invocation_tracker),
                 )
+                if cancellation_signal is not None and cancellation_signal.is_set():
+                    raise _EvaluationCancellationRequested(
+                        "evaluation cancelled by external supervisor"
+                    )
                 if logs.returncode != 0:
                     raise _InvocationInfrastructureFailure(
                         logs.stderr.strip() or "evaluator logs were unavailable"
@@ -1174,6 +1431,8 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 outcome = evaluator_binding.evaluator.classify_completed_process(
                     exit_code,
                     output,
+                    guard=guard,
+                    partition=partition,
                 )
                 invocation_result = (
                     TestObservation(
@@ -1190,6 +1449,12 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 )
         except _InvocationDeadlineExpired as error:
             termination_reason = LifecycleTerminationReason.DEADLINE
+            termination_attribution = IncidentActor.INFRASTRUCTURE
+            invocation_result = self._infrastructure_invocation_result(
+                invocation_id, guard, partition, str(error)
+            )
+        except _EvaluationCancellationRequested as error:
+            termination_reason = LifecycleTerminationReason.ERROR
             termination_attribution = IncidentActor.INFRASTRUCTURE
             invocation_result = self._infrastructure_invocation_result(
                 invocation_id, guard, partition, str(error)
@@ -1249,6 +1514,9 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
                 absence_is_success=False,
             )
         observation, detail, failure = invocation_result
+        # Preserve a successful docker-wait observation even if a later logs or
+        # cleanup operation fails. No exit code is invented for timeout/not-run.
+        detail = replace(detail, process_exit_code=exit_code)
         if uncertain_container_name is not None and not removed:
             reason = "evaluator container cleanup was not proven after uncertain creation"
             failure = reason
@@ -1308,6 +1576,25 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             raise DockerExecutionError(str(error)) from error
         python_path = PurePosixPath("/workspace").joinpath(*candidate_python_path.parts)
         resources = evaluator_binding.resources
+        cache_scope = self._pytest_cache_execution_scope
+        if cache_scope is not None:
+            from agent_memory_lab.implementations.evaluators.swebench_evaluator import SWEBenchEvaluator
+            if type(evaluator_binding.evaluator) is not SWEBenchEvaluator:
+                raise ValueError("finite Pytest cache policy requires the trusted SWE evaluator")
+            cache_scope.require_image(evaluator_binding.evaluator_image, formal=True)
+            cache_scope.require_revision(evaluator_binding.repository_revision)
+        native_arguments = ()
+        scope = self._new_five_native_build_scope
+        if scope is not None:
+            from agent_memory_lab.execution.new_five_native_build import native_container_arguments, native_resources, native_build_execution
+            scope.require_image(evaluator_binding.evaluator_image, formal=True)
+            if (evaluator_binding.repository_revision not in scope.repository_revisions
+                    or asdict(resources) != native_resources(native_build_execution(scope.repo_id))):
+                raise ValueError("formal native build revision or resources differ from the pinned scope")
+            if scope.repo_id == "matplotlib":
+                from agent_memory_lab.execution.new_five_native_build import require_formal_artifact_mountpoint
+                require_formal_artifact_mountpoint(candidate)
+            native_arguments = native_container_arguments(scope, formal=True)
         return (
             "docker",
             "create",
@@ -1331,6 +1618,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             resources.memory,
             "--tmpfs",
             f"/tmp:rw,noexec,nosuid,nodev,size={resources.tmpfs_size}",
+            *native_arguments,
             "--mount",
             f"type=bind,src={candidate},dst=/workspace,readonly",
             "--mount",
@@ -1347,6 +1635,7 @@ class DockerExecutionEnvironment(ExecutionEnvironment):
             *evaluator_binding.evaluator.build_process_arguments(
                 guard,
                 partition=partition,
+                **({"pytest_cache_execution_scope": cache_scope} if cache_scope is not None else {}),
             ),
         )
 
@@ -1866,7 +2155,12 @@ class _AgentPhaseCloseController:
     def pause_requested(self) -> bool:
         return self._pause_requested.is_set()
 
-    def start_watchdog(self) -> None:
+    def start_watchdog(self, *, enforce_agent_deadline: bool = True) -> None:
+        if type(enforce_agent_deadline) is not bool:
+            raise ValueError("enforce_agent_deadline must be a bool")
+        if not enforce_agent_deadline:
+            self._start_pause_watchdog()
+            return
         remaining = self._agent_deadline_monotonic - self._monotonic_clock()
         if remaining <= 0:
             self._expire()
@@ -2156,8 +2450,13 @@ while True:
         production_run_id: str | None,
         authoritative_tool_mediator_enabled: bool,
         authoritative_hook_handlers: tuple[HarnessHookHandlerBinding, ...],
+        learning_session: bool = False,
+        new_five_native_build_scope=None,
+        matplotlib_diagnostic_artifact_preparation=None,
     ) -> None:
         self._candidate_source = candidate_source
+        self._matplotlib_diagnostic_artifact_preparation = matplotlib_diagnostic_artifact_preparation
+        self._matplotlib_diagnostic_artifact_observations = []
         self._visible_guard_root = visible_guard_root
         self._memory_mount_bindings = memory_mount_bindings
         self._bind_source_seals = bind_source_seals
@@ -2173,6 +2472,8 @@ while True:
         self._production_run_id = production_run_id
         self._authoritative_tool_mediator_enabled = authoritative_tool_mediator_enabled
         self._authoritative_hook_handlers = authoritative_hook_handlers
+        self._learning_session = learning_session
+        self._new_five_native_build_scope = new_five_native_build_scope
         self._authoritative_hook_dispatch_enabled = bool(authoritative_hook_handlers)
         self._state = _LeaseState.QUIESCENT
         self._environment_close_timeout = float(
@@ -2182,9 +2483,17 @@ while True:
         self._unresolved_volume_names: set[str] = set()
         self._destruction_proven = False
         self._environment_close_result: EnvironmentCloseResult | None = None
+        self._last_destruction_component_evidence: (
+            DockerEnvironmentDestructionComponentEvidence | None
+        ) = None
         self._memory_mount_bindings_detached = False
         self._tool_mediator_container_id = ""
         self._runtime_socket_volume_name = ""
+        self._learning_home_state_volume_name = ""
+        self._learning_credential_state_volume_name = ""
+        self._learning_capture_container_id = ""
+        self._learning_capture_container_paused = False
+        self._active_agent_phase_container_id = ""
         self._tool_mediator_container_paused = False
         self._hook_dispatch_container_id = ""
         self._hook_dispatch_container_paused = False
@@ -2203,16 +2512,110 @@ while True:
                     resource_disposition=EnvironmentResourceDisposition.NOT_CREATED,
                 )
             self._open_authoritative_hook_dispatch()
+        if self._learning_session:
+            try:
+                self._ensure_learning_session_state_volumes()
+            except BaseException as error:
+                close_result = self._force_close_after_barrier_failure()
+                raise CodingTaskEnvironmentOpenError(
+                    "failed to create learning session state",
+                    resource_disposition=(
+                        EnvironmentResourceDisposition.DESTROYED
+                        if close_result.close_evidence.environment_closed
+                        else EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+                    ),
+                    close_result=close_result,
+                ) from error
         self._agent_container_id = self._create_container(
             candidate_read_only=False,
             initial_environment=True,
         )
         self._agent_container_paused = False
+        self._active_agent_phase_container_id = self._agent_container_id
         self._attempt_ids: set[str] = set()
+        self._learning_diagnostic_attempt_count = 0
+        self._learning_capture_started = False
+        self._last_learning_capture_workspace_evidence: (
+            LearningCaptureWorkspaceLeaseEvidence | None
+        ) = None
+
+    @property
+    def last_learning_capture_workspace_evidence(
+        self,
+    ) -> LearningCaptureWorkspaceLeaseEvidence:
+        if self._last_learning_capture_workspace_evidence is None:
+            raise DockerExecutionError(
+                "capture workspace evidence is unavailable before restored capture"
+            )
+        return self._last_learning_capture_workspace_evidence
+
+    @property
+    def last_destruction_component_evidence(
+        self,
+    ) -> DockerEnvironmentDestructionComponentEvidence:
+        if self._last_destruction_component_evidence is None:
+            raise DockerExecutionError(
+                "environment destruction component evidence is unavailable"
+            )
+        return self._last_destruction_component_evidence
 
     @contextmanager
     def agent_phase(self, request: OpenAgentPhaseRequest) -> Iterator[AgentPhaseLease]:
-        _require_agent_phase_interrupt_support()
+        externally_supervised = (
+            type(request) is ExternallySupervisedOpenAgentPhaseRequest
+            and request.externally_supervised is True
+        )
+        if not externally_supervised:
+            with self._agent_phase_impl(request) as transport:
+                yield transport
+            return
+
+        if not self._learning_session:
+            raise DockerExecutionError(
+                "externally supervised learning requires a learning session"
+            )
+
+        self._require_quiescent()
+        phase = request.learning_phase
+        if phase is LearningWorkPhase.DIAGNOSTIC:
+            if self._learning_capture_started:
+                raise DockerExecutionError("learning diagnostic cannot follow capture")
+        else:
+            if self._learning_capture_started:
+                raise DockerExecutionError("learning capture cannot be repeated")
+            if self._learning_diagnostic_attempt_count == 0:
+                raise DockerExecutionError(
+                    "learning capture requires a completed diagnostic"
+                )
+            self._open_learning_capture_container()
+            self._learning_capture_started = True
+
+        phase_entered = False
+        try:
+            with self._agent_phase_impl(request) as transport:
+                phase_entered = True
+                yield transport
+        finally:
+            if phase is LearningWorkPhase.DIAGNOSTIC and phase_entered:
+                self._learning_diagnostic_attempt_count += 1
+            if phase is LearningWorkPhase.CAPTURE and self._learning_capture_container_id:
+                self._close_learning_capture_container(
+                    timeout_seconds=float(
+                        request.phase_deadline_policy.agent_phase_close_timeout_seconds
+                    )
+                )
+
+    @contextmanager
+    def _agent_phase_impl(
+        self,
+        request: OpenAgentPhaseRequest,
+    ) -> Iterator[AgentPhaseLease]:
+        externally_supervised = (
+            type(request) is ExternallySupervisedOpenAgentPhaseRequest
+            and request.externally_supervised is True
+        )
+        if not externally_supervised:
+            _require_agent_phase_interrupt_support()
         self._require_quiescent()
         if (
             request.attempt_policy != self._policies.attempt_policy
@@ -2233,7 +2636,21 @@ while True:
             resolved_close_timeout=resolved_close_timeout,
         )
         self._state = _LeaseState.ACTIVE
-        if self._agent_container_paused:
+        active_is_capture = (
+            self._active_agent_phase_container_id
+            == self._learning_capture_container_id
+            and bool(self._learning_capture_container_id)
+        )
+        active_container_paused = (
+            self._learning_capture_container_paused
+            if active_is_capture
+            else self._agent_container_paused
+        )
+        if (
+            active_container_paused
+            or self._tool_mediator_container_paused
+            or self._hook_dispatch_container_paused
+        ):
             try:
                 if self._tool_mediator_container_paused:
                     mediator_resumed = self._run_command(
@@ -2259,10 +2676,16 @@ while True:
                     if hook_dispatch_resumed.returncode != 0:
                         raise DockerExecutionError("failed to resume authoritative hook dispatch")
                     self._hook_dispatch_container_paused = False
-                resumed = self._run_command(
-                    ("docker", "unpause", self._agent_container_id),
-                    self._remaining_agent_seconds(agent_deadline),
-                )
+                resumed = None
+                if active_container_paused:
+                    resumed = self._run_command(
+                        (
+                            "docker",
+                            "unpause",
+                            self._active_agent_phase_container_id,
+                        ),
+                        self._remaining_agent_seconds(agent_deadline),
+                    )
             except AgentPhaseDeadlineExceeded as error:
                 close_result = self._force_close_after_barrier_failure()
                 raise AgentPhaseDeadlineExceeded(
@@ -2283,14 +2706,17 @@ while True:
                     evidence_integrity=close_result.close_evidence.evidence_integrity,
                     lifecycle_evidence=(close_result.phase_evidence,),
                 ) from error
-            if resumed.returncode != 0:
+            if resumed is not None and resumed.returncode != 0:
                 close_result = self._force_close_after_barrier_failure()
                 raise DockerExecutionError(
                     "failed to resume CodingTask container",
                     evidence_integrity=close_result.close_evidence.evidence_integrity,
                     lifecycle_evidence=(close_result.phase_evidence,),
                 )
-            self._agent_container_paused = False
+            if active_is_capture:
+                self._learning_capture_container_paused = False
+            else:
+                self._agent_container_paused = False
         controller = _AgentPhaseCloseController(
             environment=self,
             transport=transport,
@@ -2300,7 +2726,9 @@ while True:
             pause_signal=getattr(request, "pause_signal", None),
         )
         try:
-            controller.start_watchdog()
+            controller.start_watchdog(
+                enforce_agent_deadline=not externally_supervised,
+            )
         except BaseException as error:
             try:
                 controller.finish(error)
@@ -2324,10 +2752,15 @@ while True:
 
         body_error: BaseException | None = None
         try:
-            with _interrupt_at_agent_deadline(
-                deadline_monotonic=agent_deadline,
-                monotonic_clock=self._monotonic_clock,
-            ):
+            deadline_guard = (
+                nullcontext()
+                if externally_supervised
+                else _interrupt_at_agent_deadline(
+                    deadline_monotonic=agent_deadline,
+                    monotonic_clock=self._monotonic_clock,
+                )
+            )
+            with deadline_guard:
                 yield transport
         except _AgentPhaseDeadlineInterrupt as error:
             body_error = AgentPhaseDeadlineExceeded(str(error))
@@ -2339,6 +2772,64 @@ while True:
             finally:
                 if self._state is _LeaseState.REVOKED:
                     self._state = _LeaseState.QUIESCENT
+
+    def _create_learning_capture_container(self) -> str:
+        return self._create_container(
+            candidate_read_only=True,
+            initial_environment=False,
+            learning_capture=True,
+        )
+
+    def _open_learning_capture_container(self) -> None:
+        if not self._agent_container_paused:
+            raise DockerExecutionError(
+                "learning capture requires a quiescent paused diagnostic container"
+            )
+        if self._learning_capture_container_id:
+            raise DockerExecutionError("learning capture container already exists")
+        container_id = self._create_learning_capture_container()
+        self._learning_capture_container_id = container_id
+        self._learning_capture_container_paused = False
+        self._active_agent_phase_container_id = container_id
+
+    def _close_learning_capture_container(self, *, timeout_seconds: float) -> None:
+        container_id = self._learning_capture_container_id
+        if not container_id:
+            raise DockerExecutionError("learning capture container is unavailable")
+        removed = self._remove_container(
+            container_id,
+            close_deadline_monotonic=self._monotonic_clock() + timeout_seconds,
+        )
+        if not removed:
+            self._unresolved_container_names.add(container_id)
+            raise DockerExecutionError(
+                "learning capture container destruction is unproven"
+            )
+        self._unresolved_container_names.discard(container_id)
+        self._learning_capture_container_id = ""
+        self._learning_capture_container_paused = False
+        self._active_agent_phase_container_id = self._agent_container_id
+        self._last_learning_capture_workspace_evidence = (
+            LearningCaptureWorkspaceLeaseEvidence(
+                policy_id="candidate-read-only-workspace-lease-v1",
+                diagnostic_container_paused=True,
+                candidate_bind_read_only=True,
+                home_state_shared_tmpfs=True,
+                credential_state_shared_tmpfs=True,
+                memory_bindings_preserved=True,
+                gateway_network_preserved=True,
+                capture_container_removed=True,
+                capture_container_id_sha256=hashlib.sha256(
+                    container_id.encode("utf-8")
+                ).hexdigest(),
+                home_state_volume_name_sha256=hashlib.sha256(
+                    self._learning_home_state_volume_name.encode("utf-8")
+                ).hexdigest(),
+                credential_state_volume_name_sha256=hashlib.sha256(
+                    self._learning_credential_state_volume_name.encode("utf-8")
+                ).hexdigest(),
+            )
+        )
 
     def _open_agent_phase_transport(
         self,
@@ -2352,7 +2843,7 @@ while True:
         return (
             _DockerAgentPhaseLease(
                 attempt_id=request.attempt_id,
-                container_id=self._agent_container_id,
+                container_id=self._active_agent_phase_container_id,
                 timeout_seconds=resolved_agent_timeout,
                 close_timeout_seconds=resolved_close_timeout,
                 command_runner=self._run_command,
@@ -2382,18 +2873,27 @@ while True:
         try:
             transport.begin_revoking()
             self._state = _LeaseState.REVOKING
-            self._stop_agent_processes(close_deadline)
+            self._stop_agent_processes(
+                close_deadline,
+                container_id=self._active_agent_phase_container_id,
+            )
             transport.wait_until_drained(close_deadline)
-            self._stop_agent_processes(close_deadline)
+            self._stop_agent_processes(
+                close_deadline,
+                container_id=self._active_agent_phase_container_id,
+            )
             self._quiesce_authoritative_tool_mediator(close_deadline)
             self._quiesce_authoritative_hook_dispatch(close_deadline)
             paused = self._run_command(
-                ("docker", "pause", self._agent_container_id),
+                ("docker", "pause", self._active_agent_phase_container_id),
                 self._remaining_close_seconds(close_deadline),
             )
             if paused.returncode != 0:
                 raise DockerExecutionError("Agent phase close barrier failed")
-            self._agent_container_paused = True
+            if self._active_agent_phase_container_id == self._learning_capture_container_id:
+                self._learning_capture_container_paused = True
+            else:
+                self._agent_container_paused = True
             transport.seal_segments()
             transport.mark_revoked()
             self._state = _LeaseState.REVOKED
@@ -2489,12 +2989,17 @@ while True:
             raise DockerExecutionError("failed to pause authoritative hook dispatch")
         self._hook_dispatch_container_paused = True
 
-    def _stop_agent_processes(self, close_deadline: float) -> None:
+    def _stop_agent_processes(
+        self,
+        close_deadline: float,
+        *,
+        container_id: str,
+    ) -> None:
         stopped = self._run_command(
             (
                 "docker",
                 "exec",
-                self._agent_container_id,
+                container_id,
                 "python",
                 "-c",
                 self._STOP_AGENT_PROCESSES_SCRIPT,
@@ -2508,7 +3013,9 @@ while True:
     def finalization_phase(
         self, request: OpenFinalizationPhaseRequest
     ) -> Iterator[FinalizationPhaseLease]:
-        _require_agent_phase_interrupt_support()
+        externally_supervised = self._learning_session
+        if not externally_supervised:
+            _require_agent_phase_interrupt_support()
         self._require_quiescent()
         self._require_matching_task_context(
             task_position=request.task_position,
@@ -2572,10 +3079,15 @@ while True:
         self._state = _LeaseState.ACTIVE
         body_error: BaseException | None = None
         try:
-            with _interrupt_at_agent_deadline(
-                deadline_monotonic=finalization_deadline,
-                monotonic_clock=self._monotonic_clock,
-            ):
+            deadline_guard = (
+                nullcontext()
+                if externally_supervised
+                else _interrupt_at_agent_deadline(
+                    deadline_monotonic=finalization_deadline,
+                    monotonic_clock=self._monotonic_clock,
+                )
+            )
+            with deadline_guard:
                 yield transport
         except _AgentPhaseDeadlineInterrupt as error:
             body_error = _FinalizationPhaseDeadlineExceeded(str(error))
@@ -2775,6 +3287,14 @@ while True:
         if not self._memory_mount_bindings:
             self._memory_mount_bindings_detached = True
             return
+        if self._environment_close_result is not None:
+            close = self._environment_close_result.close_evidence
+            if close.environment_closed and close.evidence_integrity:
+                # Proven environment destruction has already removed every
+                # container that could own the bind.  Treat later reconciliation
+                # as an idempotent observation, not as a second detach attempt.
+                self._memory_mount_bindings_detached = True
+                return
         if self._state is not _LeaseState.QUIESCENT:
             raise DockerExecutionError(
                 "memory mount bindings can only detach from a quiescent environment"
@@ -2917,6 +3437,77 @@ while True:
         if created_volume.returncode != 0 or created_volume.stdout.strip() != socket_volume:
             raise DockerExecutionError("failed to create authoritative runtime sockets")
         return socket_volume
+
+    def _create_learning_tmpfs_volume(
+        self,
+        *,
+        role: str,
+        size: str,
+        mode: str,
+        uid: int,
+        gid: int,
+    ) -> str:
+        state_volume = f"agent-memory-lab-learning-{role}-{uuid.uuid4().hex}"
+        created_volume = self._run_command(
+            (
+                "docker",
+                "volume",
+                "create",
+                "--driver",
+                "local",
+                "--opt",
+                "type=tmpfs",
+                "--opt",
+                "device=tmpfs",
+                "--opt",
+                f"o=size={size},mode={mode},uid={uid},gid={gid}",
+                "--label",
+                "agent-memory-lab.managed=true",
+                "--label",
+                f"agent-memory-lab.resource-role=learning-{role}",
+                *(
+                    (
+                        "--label",
+                        f"agent-memory-lab.production-run={self._production_run_id}",
+                    )
+                    if self._production_run_id is not None
+                    else ()
+                ),
+                state_volume,
+            ),
+            self._environment_close_timeout,
+        )
+        if created_volume.returncode != 0 or created_volume.stdout.strip() != state_volume:
+            removed = self._remove_volume(
+                state_volume,
+                close_deadline_monotonic=(
+                    self._monotonic_clock() + self._environment_close_timeout
+                ),
+            )
+            if not removed:
+                self._unresolved_volume_names.add(state_volume)
+            raise DockerExecutionError("failed to create learning session tmpfs state")
+        return state_volume
+
+    def _ensure_learning_session_state_volumes(self) -> None:
+        if self._learning_home_state_volume_name or self._learning_credential_state_volume_name:
+            raise DockerExecutionError("learning session state volumes already exist")
+        self._learning_home_state_volume_name = self._create_learning_tmpfs_volume(
+            role="home-state",
+            size="64m",
+            mode="0700",
+            uid=10001,
+            gid=10001,
+        )
+        self._learning_credential_state_volume_name = (
+            self._create_learning_tmpfs_volume(
+                role="credential-state",
+                size="16m",
+                mode="0711",
+                uid=0,
+                gid=0,
+            )
+        )
 
     def _wait_for_authoritative_tool_socket(self) -> None:
         deadline = self._monotonic_clock() + self._environment_close_timeout
@@ -3154,6 +3745,7 @@ while True:
         candidate_read_only: bool,
         phase_deadline_monotonic: float | None = None,
         initial_environment: bool = False,
+        learning_capture: bool = False,
     ) -> str:
         container_name = f"agent-memory-lab-{uuid.uuid4().hex}"
         try:
@@ -3215,15 +3807,40 @@ while True:
         network_arguments = self._container_network_arguments(
             candidate_read_only=candidate_read_only,
             initial_environment=initial_environment,
+            learning_capture=learning_capture,
         )
         extra_arguments = self._container_extra_arguments(
             candidate_read_only=candidate_read_only,
             initial_environment=initial_environment,
+            learning_capture=learning_capture,
         )
         environment_arguments = self._container_environment_arguments(
             candidate_read_only=candidate_read_only,
             initial_environment=initial_environment,
+            learning_capture=learning_capture,
         )
+        home_state_arguments = self._container_home_state_arguments(
+            initial_environment=initial_environment,
+            learning_capture=learning_capture,
+        )
+        native_arguments = ()
+        native_scope = self._new_five_native_build_scope
+        if native_scope is not None:
+            from agent_memory_lab.execution.new_five_native_build import native_container_arguments
+            native_scope.require_task(self._coding_task_id)
+            native_scope.require_image(self._image)
+            native_arguments = native_container_arguments(native_scope)
+        artifact_arguments = ()
+        artifact_preparation = self._matplotlib_diagnostic_artifact_preparation
+        if artifact_preparation is not None:
+            from agent_memory_lab.execution.new_five_matplotlib_artifacts import diagnostic_container_arguments
+            artifact_arguments = diagnostic_container_arguments(artifact_preparation.scope,
+                learning_session=self._learning_session, initial_environment=initial_environment,
+                candidate_read_only=candidate_read_only, learning_capture=learning_capture)
+            if artifact_arguments:
+                artifact_preparation.require(owner=artifact_preparation.owner,
+                    scope=artifact_preparation.scope, task_id=self._coding_task_id,
+                    candidate=self._candidate_source, bindings=self._memory_mount_bindings)
         command = (
             "docker",
             "create",
@@ -3244,13 +3861,14 @@ while True:
             "--security-opt",
             "no-new-privileges",
             "--pids-limit",
-            "128",
+            "128" if native_scope is None else "512",
             "--memory",
-            "512m",
+            "512m" if native_scope is None else "2g",
             "--tmpfs",
             "/tmp:rw,noexec,nosuid,nodev,size=64m",
-            "--tmpfs",
-            "/home/agent:rw,nosuid,nodev,size=64m",
+            *native_arguments,
+            *artifact_arguments,
+            *home_state_arguments,
             *production_runtime_socket_arguments,
             *production_raw_tool_mask,
             "--mount",
@@ -3272,10 +3890,14 @@ while True:
             "PYTHONDONTWRITEBYTECODE=1",
             *environment_arguments,
             self._image,
-            "python",
-            "-c",
-            "import time; time.sleep(86400)",
+            *self._container_keepalive_arguments(initial_environment=initial_environment),
         )
+        artifact_observation = None
+        if artifact_preparation is not None:
+            from agent_memory_lab.execution.new_five_matplotlib_artifacts import diagnostic_command_observation
+            artifact_observation = diagnostic_command_observation(command,
+                learning_session=self._learning_session, initial_environment=initial_environment,
+                candidate_read_only=candidate_read_only, learning_capture=learning_capture)
         try:
             self._verify_bind_source_seals()
         except OSError as error:
@@ -3322,6 +3944,8 @@ while True:
                 )
             raise error
         container_id = container_name
+        if artifact_observation is not None:
+            self._matplotlib_diagnostic_artifact_observations.append(artifact_observation)
         try:
             self._verify_bind_source_seals()
         except OSError as error:
@@ -3401,8 +4025,9 @@ while True:
         *,
         candidate_read_only: bool,
         initial_environment: bool,
+        learning_capture: bool,
     ) -> tuple[str, ...]:
-        del candidate_read_only, initial_environment
+        del candidate_read_only, initial_environment, learning_capture
         return ("--network", "none")
 
     def _container_extra_arguments(
@@ -3410,18 +4035,53 @@ while True:
         *,
         candidate_read_only: bool,
         initial_environment: bool,
+        learning_capture: bool,
     ) -> tuple[str, ...]:
-        del candidate_read_only, initial_environment
+        del candidate_read_only
+        if self._learning_session and (initial_environment or learning_capture):
+            if not self._learning_credential_state_volume_name:
+                raise DockerExecutionError(
+                    "learning credential tmpfs volume is unavailable"
+                )
+            return (
+                "--mount",
+                (
+                    f"type=volume,source={self._learning_credential_state_volume_name},"
+                    "destination=/credential-store"
+                ),
+            )
         return ()
+
+    def _container_keepalive_arguments(self, *, initial_environment: bool) -> tuple[str, ...]:
+        return ("python", "-c", "import time; time.sleep(86400)")
 
     def _container_environment_arguments(
         self,
         *,
         candidate_read_only: bool,
         initial_environment: bool,
+        learning_capture: bool,
     ) -> tuple[str, ...]:
-        del candidate_read_only, initial_environment
+        del candidate_read_only, initial_environment, learning_capture
         return ()
+
+    def _container_home_state_arguments(
+        self,
+        *,
+        initial_environment: bool,
+        learning_capture: bool,
+    ) -> tuple[str, ...]:
+        if self._learning_session and (initial_environment or learning_capture):
+            if not self._learning_home_state_volume_name:
+                raise DockerExecutionError("learning HOME tmpfs volume is unavailable")
+            return (
+                "--mount",
+                (
+                    f"type=volume,source={self._learning_home_state_volume_name},"
+                    "destination=/home/agent"
+                ),
+            )
+        return ("--tmpfs", "/home/agent:rw,nosuid,nodev,size=64m")
 
     def _verify_bind_source_seals(self) -> None:
         for source_seal in self._bind_source_seals:
@@ -3510,6 +4170,22 @@ while True:
                     close_deadline_monotonic=close_deadline,
                 )
             )
+            learning_home_volume_removed = (
+                True
+                if not self._learning_home_state_volume_name
+                else self._remove_volume(
+                    self._learning_home_state_volume_name,
+                    close_deadline_monotonic=close_deadline,
+                )
+            )
+            learning_credential_volume_removed = (
+                True
+                if not self._learning_credential_state_volume_name
+                else self._remove_volume(
+                    self._learning_credential_state_volume_name,
+                    close_deadline_monotonic=close_deadline,
+                )
+            )
             additional_resources_removed = self._destroy_additional_resources(close_deadline)
             all_removed = (
                 removed
@@ -3518,6 +4194,8 @@ while True:
                 and hook_dispatch_removed
                 and unresolved_volumes_removed
                 and socket_volume_removed
+                and learning_home_volume_removed
+                and learning_credential_volume_removed
                 and additional_resources_removed
             )
             if all_removed:
@@ -3678,18 +4356,20 @@ while True:
             else self._remove_container(extra_container_id, close_deadline_monotonic=close_deadline)
         )
         unresolved_removed = self._remove_unresolved_containers(close_deadline)
+        learning_capture_removed = (
+            True
+            if not self._learning_capture_container_id
+            else self._remove_container(
+                self._learning_capture_container_id,
+                close_deadline_monotonic=close_deadline,
+            )
+        )
         agent_removed = (
             True
             if not self._agent_container_id
             else self._remove_container(
                 self._agent_container_id,
                 close_deadline_monotonic=close_deadline,
-            )
-        )
-        credential_source_finalized = (
-            self._finalize_credential_source_after_agent_container_removal(
-                agent_container_removed=agent_removed,
-                close_deadline=close_deadline,
             )
         )
         mediator_removed = (
@@ -3717,25 +4397,75 @@ while True:
                 close_deadline_monotonic=close_deadline,
             )
         )
+        learning_home_volume_removed = (
+            True
+            if not self._learning_home_state_volume_name
+            else self._remove_volume(
+                self._learning_home_state_volume_name,
+                close_deadline_monotonic=close_deadline,
+            )
+        )
+        learning_credential_volume_removed = (
+            True
+            if not self._learning_credential_state_volume_name
+            else self._remove_volume(
+                self._learning_credential_state_volume_name,
+                close_deadline_monotonic=close_deadline,
+                )
+            )
+        credential_source_finalized = (
+            self._finalize_credential_source_after_agent_container_removal(
+                agent_container_removed=agent_removed,
+                session_state_removed=(
+                    learning_home_volume_removed
+                    and learning_credential_volume_removed
+                ),
+                close_deadline=close_deadline,
+            )
+        )
         additional_resources_removed = self._destroy_additional_resources(close_deadline)
         self._destruction_proven = (
             extra_removed
             and unresolved_removed
+            and learning_capture_removed
             and agent_removed
             and credential_source_finalized
             and mediator_removed
             and hook_dispatch_removed
             and unresolved_volumes_removed
             and socket_volume_removed
+            and learning_home_volume_removed
+            and learning_credential_volume_removed
             and additional_resources_removed
         )
         if self._destruction_proven:
             phase_evidence = tracker.seal_completed_or_deadline(IncidentActor.INFRASTRUCTURE)
         else:
             phase_evidence = tracker.seal_failure(IncidentActor.INFRASTRUCTURE)
+        close_deadline_satisfied = (
+            phase_evidence.termination_reason is LifecycleTerminationReason.COMPLETED
+        )
+        self._last_destruction_component_evidence = (
+            DockerEnvironmentDestructionComponentEvidence(
+                extra_container_removed=extra_removed,
+                unresolved_containers_removed=unresolved_removed,
+                capture_container_removed=learning_capture_removed,
+                agent_container_removed=agent_removed,
+                mediator_container_removed=mediator_removed,
+                hook_dispatch_container_removed=hook_dispatch_removed,
+                unresolved_volumes_removed=unresolved_volumes_removed,
+                socket_volume_removed=socket_volume_removed,
+                home_state_volume_removed=learning_home_volume_removed,
+                credential_state_volume_removed=(
+                    learning_credential_volume_removed
+                ),
+                credential_source_finalized=credential_source_finalized,
+                additional_resources_removed=additional_resources_removed,
+                close_deadline_satisfied=close_deadline_satisfied,
+            )
+        )
         self._destruction_proven = (
-            self._destruction_proven
-            and phase_evidence.termination_reason is LifecycleTerminationReason.COMPLETED
+            self._destruction_proven and close_deadline_satisfied
         )
         close_evidence = EnvironmentCloseEvidence(
             task_position=self._task_position,
@@ -3758,9 +4488,10 @@ while True:
         self,
         *,
         agent_container_removed: bool,
+        session_state_removed: bool,
         close_deadline: float,
     ) -> bool:
-        del agent_container_removed, close_deadline
+        del agent_container_removed, session_state_removed, close_deadline
         return True
 
     def _destroy_additional_resources(self, close_deadline: float) -> bool:

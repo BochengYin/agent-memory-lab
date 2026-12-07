@@ -46,7 +46,12 @@ from agent_memory_lab.models.execution import (
     OpenCodingTaskEnvironmentRequest,
     OpenFinalizationPhaseRequest,
 )
+from agent_memory_lab.models.learning_production import (
+    ExternallySupervisedOpenAgentPhaseRequest,
+    LearningOpenCodingTaskEnvironmentRequest,
+)
 from agent_memory_lab.models.experiment_execution import PausableOpenAgentPhaseRequest
+from agent_memory_lab.models.learning_runtime import LearningWorkPhase
 from agent_memory_lab.models.feedback import FeedbackPolicy
 from agent_memory_lab.models.lifecycle import (
     DeadlinePolicyField,
@@ -102,8 +107,14 @@ def coding_task_request(
     phase_deadline_policy: PhaseDeadlinePolicy | None = None,
     attempt_policy: AttemptPolicy | None = None,
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
+    learning_session: bool = False,
 ) -> OpenCodingTaskEnvironmentRequest:
-    return OpenCodingTaskEnvironmentRequest(
+    request_type = (
+        LearningOpenCodingTaskEnvironmentRequest
+        if learning_session
+        else OpenCodingTaskEnvironmentRequest
+    )
+    return request_type(
         candidate_source=candidate,
         task_position=1,
         policy_resolution_id="policy-1",
@@ -136,6 +147,11 @@ class AgentControlPlaneRunner:
         self.fail_operation: str | None = None
         self.advance_after_operation: dict[str, float] = {}
         self.on_stop = None
+        self.removed_volumes: set[str] = set()
+        self.created_container_count = 0
+        self.volume_create_count = 0
+        self.fail_volume_create_number: int | None = None
+        self.fail_volume_removal = False
 
     def __call__(
         self, arguments: tuple[str, ...], timeout: float | None
@@ -155,8 +171,36 @@ class AgentControlPlaneRunner:
                 self.on_stop()
             self.release_agent_process.set()
             result = subprocess.CompletedProcess(arguments, 0, "", "")
+        elif operation == "volume-create":
+            self.volume_create_count += 1
+            if self.volume_create_count == self.fail_volume_create_number:
+                result = subprocess.CompletedProcess(
+                    arguments, 1, "", "volume creation failed"
+                )
+            else:
+                result = subprocess.CompletedProcess(
+                    arguments, 0, f"{arguments[-1]}\n", ""
+                )
+        elif operation == "volume-rm":
+            if self.fail_volume_removal:
+                result = subprocess.CompletedProcess(
+                    arguments, 1, "", "volume removal failed"
+                )
+            else:
+                self.removed_volumes.add(arguments[-1])
+                result = subprocess.CompletedProcess(arguments, 0, "", "")
+        elif operation == "volume-inspect" and arguments[-1] in self.removed_volumes:
+            result = subprocess.CompletedProcess(
+                arguments, 1, "", "Error: no such volume"
+            )
         elif operation == "create":
-            result = subprocess.CompletedProcess(arguments, 0, "agent-container\n", "")
+            self.created_container_count += 1
+            result = subprocess.CompletedProcess(
+                arguments,
+                0,
+                f"agent-container-{self.created_container_count}\n",
+                "",
+            )
         elif operation == "pause":
             self.pause_seen.set()
             result = subprocess.CompletedProcess(arguments, 0, "", "")
@@ -206,6 +250,8 @@ class AgentControlPlaneRunner:
     @staticmethod
     def _operation(arguments: tuple[str, ...]) -> str:
         operation = arguments[1]
+        if operation == "volume":
+            return f"volume-{arguments[2]}"
         if operation != "exec":
             return operation
         if len(arguments) > 2 and arguments[2] == "--workdir":
@@ -221,6 +267,7 @@ def open_environment(
     phase_deadline_policy: PhaseDeadlinePolicy | None = None,
     attempt_policy: AttemptPolicy | None = None,
     memory_mount_bindings: tuple[HarnessMemoryMountBinding, ...] = (),
+    learning_session: bool = False,
 ):
     candidate = tmp_path / "candidate"
     candidate.mkdir()
@@ -237,8 +284,264 @@ def open_environment(
             phase_deadline_policy=phase_deadline_policy,
             attempt_policy=attempt_policy,
             memory_mount_bindings=memory_mount_bindings,
+            learning_session=learning_session,
         )
     )
+
+
+def test_externally_supervised_learning_phase_can_run_in_worker_thread(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner, learning_session=True)
+    policies = resolved_policies()
+    pause_signal = threading.Event()
+    errors: list[BaseException] = []
+
+    def run_phase() -> None:
+        try:
+            with environment.agent_phase(
+                ExternallySupervisedOpenAgentPhaseRequest(
+                    attempt_id="attempt-1",
+                    attempt_policy=policies.attempt_policy,
+                    phase_deadline_policy=policies.phase_deadline_policy,
+                    learning_phase=LearningWorkPhase.DIAGNOSTIC,
+                    pause_signal=pause_signal,
+                )
+            ):
+                pass
+        except BaseException as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=run_phase)
+    worker.start()
+    worker.join(2)
+
+    assert worker.is_alive() is False
+    assert errors == []
+    assert environment.close().close_evidence.environment_closed is True
+
+
+def test_externally_supervised_learning_phase_does_not_race_its_external_deadline(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(
+        tmp_path,
+        runner,
+        monotonic_clock=time.monotonic,
+        attempt_policy=AttemptPolicy(1, 1),
+        learning_session=True,
+    )
+    policies = resolved_policies(attempt_policy=AttemptPolicy(1, 1))
+    pause_signal = threading.Event()
+
+    try:
+        with (
+            pytest.raises(AgentPhasePauseRequested) as raised,
+            environment.agent_phase(
+                ExternallySupervisedOpenAgentPhaseRequest(
+                    attempt_id="attempt-external-deadline-owner",
+                    attempt_policy=policies.attempt_policy,
+                    phase_deadline_policy=policies.phase_deadline_policy,
+                    learning_phase=LearningWorkPhase.DIAGNOSTIC,
+                    pause_signal=pause_signal,
+                )
+            ) as lease,
+        ):
+            # The external supervisor owns the work deadline.  Its stop signal
+            # may arrive just after the identically valued Agent policy clock;
+            # the Agent context must still preserve the independent close window.
+            time.sleep(1.05)
+            pause_signal.set()
+            assert runner.pause_seen.wait(1.0)
+
+        assert raised.value.evidence == lease.evidence
+        assert lease.evidence.exit_reason is AgentPhaseExitReason.EXCEPTION
+        assert lease.evidence.grant_state is AttemptGrantState.REVOKED
+        assert lease.evidence.environment_quiescent is True
+        assert lease.evidence.close_deadline_monotonic > lease.evidence.agent_deadline_monotonic
+    finally:
+        environment.close()
+
+
+def test_learning_session_volumes_preserve_exact_home_and_credential_root_modes(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+
+    environment = open_environment(tmp_path, runner, learning_session=True)
+
+    volume_creates = tuple(
+        call
+        for call in runner.calls
+        if call[:3] == ("docker", "volume", "create")
+    )
+    assert len(volume_creates) == 2
+    assert "o=size=64m,mode=0700,uid=10001,gid=10001" in volume_creates[0]
+    assert "o=size=16m,mode=0711,uid=0,gid=0" in volume_creates[1]
+    assert environment.close().close_evidence.environment_closed is True
+
+
+def test_learning_capture_uses_same_session_with_candidate_read_only_then_restores_modes(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner, learning_session=True)
+    candidate = tmp_path / "candidate"
+    source = candidate / "module.py"
+    package = candidate / "package"
+    package.mkdir()
+    nested = package / "data.txt"
+    source.write_text("value = 1\n", encoding="utf-8")
+    nested.write_text("data\n", encoding="utf-8")
+    candidate.chmod(0o751)
+    package.chmod(0o775)
+    source.chmod(0o764)
+    nested.chmod(0o640)
+    original_modes = {
+        path: path.stat().st_mode & 0o7777
+        for path in (candidate, package, source, nested)
+    }
+    policies = resolved_policies()
+
+    with environment.agent_phase(
+        ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id="diagnostic-1",
+            attempt_policy=policies.attempt_policy,
+            phase_deadline_policy=policies.phase_deadline_policy,
+            learning_phase=LearningWorkPhase.DIAGNOSTIC,
+            pause_signal=threading.Event(),
+        )
+    ):
+        assert all(path.stat().st_mode & 0o222 for path in original_modes)
+
+    with environment.agent_phase(
+        ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id="capture-1",
+            attempt_policy=policies.attempt_policy,
+            phase_deadline_policy=policies.phase_deadline_policy,
+            learning_phase=LearningWorkPhase.CAPTURE,
+            pause_signal=threading.Event(),
+        )
+    ):
+        capture_create = [
+            call for call in runner.calls if len(call) > 1 and call[1] == "create"
+        ][-1]
+        candidate_mount = next(
+            capture_create[index + 1]
+            for index, value in enumerate(capture_create[:-1])
+            if value == "--mount" and "dst=/workspace" in capture_create[index + 1]
+        )
+        assert candidate_mount.endswith(",readonly")
+
+    assert {
+        path: path.stat().st_mode & 0o7777
+        for path in original_modes
+    } == original_modes
+    evidence = environment.last_learning_capture_workspace_evidence
+    assert evidence.diagnostic_container_paused is True
+    assert evidence.candidate_bind_read_only is True
+    assert evidence.home_state_shared_tmpfs is True
+    assert evidence.credential_state_shared_tmpfs is True
+    assert evidence.capture_container_removed is True
+    assert environment.close().close_evidence.environment_closed is True
+
+
+def test_learning_phase_sequence_rejects_capture_before_diagnostic_and_after_capture(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner, learning_session=True)
+    policies = resolved_policies()
+
+    def request(attempt_id: str, phase: LearningWorkPhase):
+        return ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id=attempt_id,
+            attempt_policy=policies.attempt_policy,
+            phase_deadline_policy=policies.phase_deadline_policy,
+            learning_phase=phase,
+            pause_signal=threading.Event(),
+        )
+
+    with pytest.raises(DockerExecutionError, match="capture requires a completed diagnostic"):
+        with environment.agent_phase(request("capture-early", LearningWorkPhase.CAPTURE)):
+            pass
+
+    with environment.agent_phase(request("diagnostic-1", LearningWorkPhase.DIAGNOSTIC)):
+        pass
+    with environment.agent_phase(request("capture-1", LearningWorkPhase.CAPTURE)):
+        pass
+
+    with pytest.raises(DockerExecutionError, match="capture cannot be repeated"):
+        with environment.agent_phase(request("capture-2", LearningWorkPhase.CAPTURE)):
+            pass
+    with pytest.raises(DockerExecutionError, match="diagnostic cannot follow capture"):
+        with environment.agent_phase(request("diagnostic-2", LearningWorkPhase.DIAGNOSTIC)):
+            pass
+
+    assert environment.close().close_evidence.environment_closed is True
+
+
+def test_learning_session_volume_create_failure_proves_cleanup_before_open_returns(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    runner.fail_volume_create_number = 2
+
+    with pytest.raises(CodingTaskEnvironmentOpenError) as raised:
+        open_environment(tmp_path, runner, learning_session=True)
+
+    assert raised.value.resource_disposition is EnvironmentResourceDisposition.DESTROYED
+    assert runner.created_container_count == 0
+    assert len(runner.removed_volumes) == 2
+
+
+def test_learning_session_volume_create_failure_fails_closed_when_cleanup_unproven(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    runner.fail_volume_create_number = 2
+    runner.fail_volume_removal = True
+
+    with pytest.raises(CodingTaskEnvironmentOpenError) as raised:
+        open_environment(tmp_path, runner, learning_session=True)
+
+    assert (
+        raised.value.resource_disposition
+        is EnvironmentResourceDisposition.DESTRUCTION_UNPROVEN
+    )
+    assert runner.created_container_count == 0
+
+
+def test_learning_capture_removal_failure_withholds_lease_evidence_until_close_recovers(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    environment = open_environment(tmp_path, runner, learning_session=True)
+    policies = resolved_policies()
+
+    def request(attempt_id: str, phase: LearningWorkPhase):
+        return ExternallySupervisedOpenAgentPhaseRequest(
+            attempt_id=attempt_id,
+            attempt_policy=policies.attempt_policy,
+            phase_deadline_policy=policies.phase_deadline_policy,
+            learning_phase=phase,
+            pause_signal=threading.Event(),
+        )
+
+    with environment.agent_phase(request("diagnostic-1", LearningWorkPhase.DIAGNOSTIC)):
+        pass
+    runner.fail_operation = "rm"
+    with pytest.raises(DockerExecutionError, match="destruction is unproven"):
+        with environment.agent_phase(request("capture-1", LearningWorkPhase.CAPTURE)):
+            pass
+    with pytest.raises(DockerExecutionError, match="evidence is unavailable"):
+        _ = environment.last_learning_capture_workspace_evidence
+
+    runner.fail_operation = None
+    close = environment.close()
+    assert close.close_evidence.environment_closed is True
 
 
 def test_memory_mount_sources_are_validated_before_container_creation(tmp_path: Path) -> None:
@@ -715,6 +1018,33 @@ def test_detach_memory_mount_bindings_releases_container_before_environment_clos
     assert close_result.close_evidence.environment_closed is True
     assert close_result.close_evidence.credential_state_destroyed is True
     assert len([call for call in runner.calls if call[1:3] == ("rm", "-f")]) == 2
+
+
+def test_detach_memory_mount_bindings_is_idempotent_after_proven_force_close(
+    tmp_path: Path,
+) -> None:
+    runner = AgentControlPlaneRunner([0.0])
+    state_root = tmp_path / "state"
+    state_root.mkdir()
+    environment = open_environment(
+        tmp_path,
+        runner,
+        memory_mount_bindings=(
+            HarnessMemoryMountBinding(
+                state_root,
+                PurePosixPath(".agent-memory/state"),
+                True,
+            ),
+        ),
+    )
+
+    close_result = environment._force_close_after_barrier_failure()
+    calls_after_close = tuple(runner.calls)
+    assert close_result.close_evidence.environment_closed is True
+
+    environment.detach_memory_mount_bindings(deadline_monotonic=1.0)
+
+    assert tuple(runner.calls) == calls_after_close
 
 
 def test_memory_mount_source_cannot_inject_docker_mount_options(tmp_path: Path) -> None:

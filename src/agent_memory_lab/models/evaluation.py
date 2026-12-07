@@ -305,14 +305,60 @@ def derive_evaluation_partition_verdicts(
 
 
 @dataclass(frozen=True)
+class EvaluationInvocationScalar:
+    """Scalar-only diagnostics; not test identifiers or an alternative verdict."""
+
+    ordinal: int
+    partition: EvaluationPartition | None
+    execution_state: TestExecutionState
+    process_exit_code: int | None
+    # No trusted count instrument exists in the current evaluator. Unknown is
+    # deliberately not zero. A future instrument needs its own reviewed schema.
+    collected_test_count: None = None
+    executed_test_count: None = None
+
+    def __post_init__(self) -> None:
+        if type(self.ordinal) is not int or self.ordinal <= 0:
+            raise ValueError("scalar invocation ordinal must be a positive integer")
+        if self.partition is not None and type(self.partition) is not EvaluationPartition:
+            raise ValueError("scalar partition must be exact EvaluationPartition or None")
+        if type(self.execution_state) is not TestExecutionState:
+            raise ValueError("scalar execution_state must be exact TestExecutionState")
+        if self.process_exit_code is not None and type(self.process_exit_code) is not int:
+            raise ValueError("scalar process exit code must be an integer or unknown")
+        if self.collected_test_count is not None or self.executed_test_count is not None:
+            raise ValueError("count witnesses are unavailable in this scalar schema")
+
+    def as_dict(self) -> dict[str, object]:
+        self.__post_init__()
+        return {
+            "ordinal": self.ordinal,
+            "partition": None if self.partition is None else self.partition.value,
+            "execution_state": self.execution_state.value,
+            "process_exit_code": self.process_exit_code,
+            "process_exit_code_status": (
+                "UNKNOWN" if self.process_exit_code is None else "OBSERVED"
+            ),
+            "collected_test_count": None,
+            "executed_test_count": None,
+            "count_witness_status": "UNKNOWN_NO_TRUSTED_COUNT_INSTRUMENT",
+        }
+
+
+@dataclass(frozen=True)
 class PrivateTestDetail:
     invocation_id: str
     stdout: str
     stderr: str
+    # Trusted producer's docker-wait value, never parsed from evaluator prose.
+    # Excluded from legacy equality/repr; safe projection selects only this scalar.
+    process_exit_code: int | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.invocation_id) is not str or not self.invocation_id:
             raise ValueError("invocation_id must be a non-empty string")
+        if self.process_exit_code is not None and type(self.process_exit_code) is not int:
+            raise ValueError("process exit code must be an integer or unknown")
         for field_name in ("stdout", "stderr"):
             if type(getattr(self, field_name)) is not str:
                 raise ValueError(f"{field_name} must be a string")
@@ -449,6 +495,11 @@ class EvaluationPhaseRequest:
         compare=False,
         repr=False,
     )
+    cancellation_signal: object | None = field(
+        default=None,
+        compare=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy_resolution_id, str) or not self.policy_resolution_id:
@@ -462,6 +513,11 @@ class EvaluationPhaseRequest:
                 "evaluator_semantic_descriptor must be an "
                 "EvaluatorSemanticDescriptor or None"
             )
+        if self.cancellation_signal is not None and (
+            not callable(getattr(self.cancellation_signal, "is_set", None))
+            or not callable(getattr(self.cancellation_signal, "set", None))
+        ):
+            raise ValueError("cancellation_signal must expose callable is_set() and set()")
         if (
             not isinstance(self.candidate_python_path, PurePosixPath)
             or self.candidate_python_path.is_absolute()
@@ -575,12 +631,72 @@ class GuardAssetDivergenceOrigin(str, Enum):
     PROTECTED_CANDIDATE_SURFACE = "protected_candidate_surface"
 
 
+class CandidateSurfaceDiagnosticBranch(str, Enum):
+    CANDIDATE_ROOT = "candidate_root"
+    PRE_SNAPSHOT_SCAN = "pre_snapshot_scan"
+    COPY_SPECIAL_FILE = "copy_special_file"
+    POST_SNAPSHOT_SCAN = "post_snapshot_scan"
+    OVERLAY_BINDING_VALIDATION = "overlay_binding_validation"
+    OVERLAY_CANDIDATE_TARGET = "overlay_candidate_target"
+    OVERLAY_SNAPSHOT_TARGET = "overlay_snapshot_target"
+    OVERLAY_STAGED_SOURCE = "overlay_staged_source"
+    OVERLAY_PLACEHOLDER = "overlay_placeholder"
+    OVERLAY_PREEXISTING = "overlay_preexisting"
+    OVERLAY_CONTENT_HASH = "overlay_content_hash"
+
+
+class CandidateSurfaceEntryKind(str, Enum):
+    SYMLINK = "symlink"
+    SPECIAL_FILE = "special_file"
+    REGULAR_FILE = "regular_file"
+    DIRECTORY = "directory"
+    ROOT_NOT_DIRECTORY = "root_not_directory"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
+class CandidateSurfaceDiagnostic:
+    """Safe observation of a check; no path, target, message, or content bytes.
+
+    The digest identifies only a lexical candidate-relative entry. Entry kind
+    describes that candidate entry, including when another overlay copy fails.
+    """
+
+    branch: CandidateSurfaceDiagnosticBranch
+    relative_path_sha256: str | None
+    entry_kind: CandidateSurfaceEntryKind
+
+    def __post_init__(self) -> None:
+        if type(self.branch) is not CandidateSurfaceDiagnosticBranch:
+            raise ValueError("candidate surface branch must be typed")
+        if type(self.entry_kind) is not CandidateSurfaceEntryKind:
+            raise ValueError("candidate surface entry kind must be typed")
+        digest = self.relative_path_sha256
+        if digest is not None and (type(digest) is not str or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
+            raise ValueError("candidate relative path digest must be lowercase SHA256")
+
+
+def candidate_surface_diagnostic_projection(value: object) -> dict | None:
+    """Revalidate even a forged/mutated typed object before exporting facts."""
+    if type(value) is not CandidateSurfaceDiagnostic:
+        return None
+    try:
+        checked = CandidateSurfaceDiagnostic(value.branch, value.relative_path_sha256, value.entry_kind)
+        return {"branch": checked.branch.value,
+            "relative_path_sha256": checked.relative_path_sha256,
+            "entry_kind": checked.entry_kind.value}
+    except Exception:
+        return None
+
+
 @dataclass(frozen=True)
 class GuardAssetDivergenceEvidence:
     reason: str
     origin: GuardAssetDivergenceOrigin
     actor: IncidentActor
     evidence_integrity: bool = True
+    candidate_surface_diagnostic: CandidateSurfaceDiagnostic | None = None
 
     def __post_init__(self) -> None:
         if type(self.reason) is not str or not self.reason:
@@ -602,6 +718,11 @@ class GuardAssetDivergenceEvidence:
             raise ValueError("protected surface actor must be candidate, mechanism, or unknown")
         if not self.evidence_integrity:
             raise ValueError("guard asset divergence requires trustworthy evidence")
+        if self.candidate_surface_diagnostic is not None and (
+            self.origin is not GuardAssetDivergenceOrigin.PROTECTED_CANDIDATE_SURFACE
+            or candidate_surface_diagnostic_projection(self.candidate_surface_diagnostic) is None
+        ):
+            raise ValueError("candidate surface diagnostic requires typed protected candidate evidence")
 
 
 class GuardAssetDivergence(RuntimeError):
@@ -655,13 +776,17 @@ class GuardAssetDivergence(RuntimeError):
         *,
         actor: IncidentActor,
         lifecycle_evidence: tuple[LifecyclePhaseEvidence, ...] = (),
+        candidate_surface_diagnostic: CandidateSurfaceDiagnostic | None = None,
     ) -> GuardAssetDivergence:
+        safe_diagnostic = (candidate_surface_diagnostic
+            if candidate_surface_diagnostic_projection(candidate_surface_diagnostic) is not None else None)
         return cls(
             reason,
             evidence=GuardAssetDivergenceEvidence(
                 reason,
                 GuardAssetDivergenceOrigin.PROTECTED_CANDIDATE_SURFACE,
                 actor,
+                candidate_surface_diagnostic=safe_diagnostic,
             ),
             lifecycle_evidence=lifecycle_evidence,
         )

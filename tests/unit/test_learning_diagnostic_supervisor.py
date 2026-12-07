@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import signal
 import time
 from collections.abc import Callable
 from queue import Empty, Queue
@@ -9,16 +10,25 @@ import pytest
 
 from agent_memory_lab.execution.learning_diagnostic_supervisor import (
     CandidateCompleted,
+    DiagnosticActivityKind,
+    DiagnosticActivityObservation,
+    DiagnosticActivitySource,
+    DiagnosticAgentCloseFailureCategory,
+    DiagnosticAgentCloseFailureObservation,
+    DiagnosticAgentCloseOperation,
     DiagnosticControlCompletion,
     DiagnosticControlStep,
     DiagnosticControlStepEvidence,
     DiagnosticControlStepStatus,
     DiagnosticEventSink,
+    DiagnosticExecutionFailed,
     DiagnosticStopBlocked,
     DiagnosticStopLifecycleEvidence,
     DiagnosticStopped,
     LearningDiagnosticSupervisor,
+    validate_diagnostic_activity_trace,
 )
+from agent_memory_lab.model_gateway import AgentPhaseCloseFailureReason
 from agent_memory_lab.execution.learning_liveness import (
     AgentPhaseStopReason,
     TrustedProgressEvent,
@@ -160,6 +170,9 @@ def supervise(
     waiter: ScheduledEventWaiter,
     *,
     control_timeout: float = 0.1,
+    activity_observer=None,
+    control_observer=None,
+    checkpoint_interval=None,
 ):
     return supervisor_for(clock, waiter).supervise(
         handle,
@@ -167,6 +180,9 @@ def supervise(
         no_progress_timeout_seconds=600,
         control_operation_timeout_seconds=control_timeout,
         stop_lifecycle_evidence_id="diagnostic-stop-lifecycle:test-attempt",
+        activity_observer=activity_observer,
+        control_observer=control_observer,
+        supervision_checkpoint_interval_seconds=checkpoint_interval,
     )
 
 
@@ -199,12 +215,46 @@ def test_candidate_completed_replays_trusted_progress_chain() -> None:
         )
 
 
+def test_activity_trace_rejects_mismatched_trusted_progress_kind() -> None:
+    observations = (
+        DiagnosticActivityObservation(
+            sequence_number=1,
+            source_sequence_number=1,
+            observed_monotonic=100.0,
+            source=DiagnosticActivitySource.MODEL_GATEWAY,
+            kind=DiagnosticActivityKind.MODEL_RESPONSE_COMPLETED,
+            trusted_progress_sequence_number=1,
+        ),
+    )
+    trusted = (
+        TrustedProgressEvent(
+            sequence_number=1,
+            observed_monotonic=100.0,
+            kind=TrustedProgressKind.AUTHORITATIVE_TOOL_ACTION_COMPLETED,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="activity observations do not match"):
+        validate_diagnostic_activity_trace(
+            observations,
+            started_monotonic=0.0,
+            ended_monotonic=200.0,
+            trusted_progress_events=trusted,
+        )
+
+
 def test_never_returning_synchronous_agent_is_stopped_at_no_progress_deadline() -> None:
     clock = ManualClock(100.0)
     waiter = ScheduledEventWaiter(clock)
     handle = FakeDiagnosticHandle(run_never_returning_sync_agent=True)
 
-    result = supervise(handle, clock, waiter)
+    observed_control = []
+    result = supervise(
+        handle,
+        clock,
+        waiter,
+        control_observer=observed_control.append,
+    )
 
     assert type(result) is DiagnosticStopped
     assert result.stop_evidence.reason is AgentPhaseStopReason.NO_PROGRESS_TIMEOUT
@@ -212,6 +262,59 @@ def test_never_returning_synchronous_agent_is_stopped_at_no_progress_deadline() 
     assert handle.agent_entered.wait(0.1)
     assert handle.agent_stopped.is_set()
     assert handle.calls == list(DiagnosticControlStep)
+    assert observed_control == list(result.lifecycle.steps)
+
+
+def test_unproven_revoke_retains_allowlisted_agent_close_failure() -> None:
+    clock = ManualClock(100.0)
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle(
+        operation_modes={DiagnosticControlStep.REVOKE: "unproven"},
+    )
+    failure = DiagnosticAgentCloseFailureObservation(
+        category=DiagnosticAgentCloseFailureCategory.OPERATION_FAILED,
+        failed_operation=DiagnosticAgentCloseOperation.USAGE_SEALED,
+        failure_reason=AgentPhaseCloseFailureReason.MODEL_OBSERVATION_INEXACT,
+        completed_operation_count=6,
+    )
+    original_begin_revoke = handle.begin_revoke
+
+    def begin_revoke():
+        operation = original_begin_revoke()
+        operation.agent_close_failure = failure
+        return operation
+
+    handle.begin_revoke = begin_revoke  # type: ignore[method-assign]
+
+    result = supervise(handle, clock, waiter)
+
+    assert type(result) is DiagnosticStopBlocked
+    assert result.lifecycle.steps[0].agent_close_failure == failure
+    assert all(
+        step.agent_close_failure is None
+        for step in result.lifecycle.steps[1:]
+    )
+
+
+def test_payload_free_candidate_failure_is_returned_without_waiting_for_deadline() -> None:
+    clock = ManualClock(100.0)
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    waiter.at(
+        101.0,
+        lambda: handle.events.candidate_failed(),  # type: ignore[union-attr]
+    )
+
+    result = supervise(handle, clock, waiter)
+
+    assert result == DiagnosticExecutionFailed(
+        clock_domain_id="learning-diagnostic-supervisor-monotonic",
+        started_monotonic=100.0,
+        failed_monotonic=101.0,
+        absolute_deadline_monotonic=1300.0,
+        inactivity_deadline_monotonic=700.0,
+    )
+    assert handle.calls == []
 
 
 def test_continuous_trusted_progress_cannot_extend_absolute_deadline() -> None:
@@ -257,6 +360,239 @@ def test_stdout_and_heartbeats_have_no_api_and_do_not_reset_inactivity() -> None
     assert handle.events is not None
     assert not hasattr(handle.events, "stdout")
     assert not hasattr(handle.events, "heartbeat")
+
+
+def test_allowlisted_activity_is_retained_but_does_not_reset_inactivity() -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    for sequence, observed in enumerate((100.0, 200.0, 300.0, 400.0, 500.0), 1):
+        waiter.at(
+            observed,
+            lambda sequence=sequence: handle.events.observe_activity(  # type: ignore[union-attr]
+                DiagnosticActivityKind.AGENT_PROCESS_OUTPUT_OBSERVED,
+                source_sequence_number=sequence,
+            ),
+        )
+
+    result = supervise(handle, clock, waiter)
+
+    assert type(result) is DiagnosticStopped
+    assert result.stop_evidence.reason is AgentPhaseStopReason.NO_PROGRESS_TIMEOUT
+    assert result.stop_evidence.stopped_monotonic == 600.0
+    assert tuple(item.sequence_number for item in result.activity_observations) == (
+        1,
+        2,
+        3,
+        4,
+        5,
+    )
+    assert all(
+        item.trusted_progress_sequence_number is None
+        for item in result.activity_observations
+    )
+
+
+def test_supervisor_checkpoint_proves_trace_liveness_without_resetting_inactivity() -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    observed_activity = []
+
+    result = supervise(
+        handle,
+        clock,
+        waiter,
+        checkpoint_interval=60.0,
+        activity_observer=observed_activity.append,
+    )
+
+    assert type(result) is DiagnosticStopped
+    assert result.stop_evidence.reason is AgentPhaseStopReason.NO_PROGRESS_TIMEOUT
+    assert result.stop_evidence.stopped_monotonic == 600.0
+    assert [item.observed_monotonic for item in observed_activity] == [
+        60.0,
+        120.0,
+        180.0,
+        240.0,
+        300.0,
+        360.0,
+        420.0,
+        480.0,
+        540.0,
+    ]
+    assert all(
+        item.source is DiagnosticActivitySource.SUPERVISOR
+        and item.kind is DiagnosticActivityKind.SUPERVISOR_CHECKPOINT
+        and item.trusted_progress_sequence_number is None
+        for item in observed_activity
+    )
+    assert result.activity_observations == tuple(observed_activity)
+
+
+def test_noncompletion_session_envelope_activity_never_resets_inactivity() -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    kinds = (
+        DiagnosticActivityKind.AGENT_SESSION_INITIALIZED,
+        DiagnosticActivityKind.AGENT_SESSION_REASONING_ACTIVITY_OBSERVED,
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_ITEM_STARTED,
+        DiagnosticActivityKind.AGENT_SESSION_TURN_COMPLETED,
+    )
+    for sequence, (observed, kind) in enumerate(
+        zip((100.0, 250.0, 400.0, 550.0), kinds, strict=True),
+        1,
+    ):
+        waiter.at(
+            observed,
+            lambda sequence=sequence, kind=kind: handle.events.observe_activity(  # type: ignore[union-attr]
+                kind,
+                source_sequence_number=sequence,
+            ),
+        )
+
+    result = supervise(handle, clock, waiter)
+
+    assert type(result) is DiagnosticStopped
+    assert result.stop_evidence.reason is AgentPhaseStopReason.NO_PROGRESS_TIMEOUT
+    assert result.stop_evidence.stopped_monotonic == 600.0
+    assert tuple(item.source for item in result.activity_observations) == (
+        DiagnosticActivitySource.AGENT_SESSION,
+    ) * 4
+    assert all(
+        item.trusted_progress_sequence_number is None
+        for item in result.activity_observations
+    )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    (
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_RESULT_OBSERVED,
+        DiagnosticActivityKind.AGENT_SESSION_TOOL_ITEM_COMPLETED,
+    ),
+)
+def test_frozen_cli_tool_completion_extends_deadline_and_links_trace(kind) -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    waiter.at(
+        550.0,
+        lambda: handle.events.observe_activity(  # type: ignore[union-attr]
+            kind,
+            source_sequence_number=1,
+        ),
+    )
+    waiter.at(
+        700.0,
+        lambda: handle.events.candidate_completed("after-tool-completion"),  # type: ignore[union-attr]
+    )
+
+    result = supervise(handle, clock, waiter)
+
+    assert type(result) is CandidateCompleted
+    assert result.inactivity_deadline_monotonic == 1150.0
+    assert len(result.trusted_progress_events) == 1
+    assert (
+        result.trusted_progress_events[0].kind
+        is TrustedProgressKind.AGENT_SESSION_TOOL_COMPLETED
+    )
+    assert result.activity_observations[0].trusted_progress_sequence_number == 1
+
+
+def test_model_completion_activity_extends_deadline_and_links_trace() -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    waiter.at(
+        500.0,
+        lambda: handle.events.observe_activity(  # type: ignore[union-attr]
+            DiagnosticActivityKind.MODEL_RESPONSE_COMPLETED,
+            source_sequence_number=1,
+        ),
+    )
+    waiter.at(
+        700.0,
+        lambda: handle.events.candidate_completed("after-progress"),  # type: ignore[union-attr]
+    )
+
+    observed_activity = []
+    result = supervise(
+        handle,
+        clock,
+        waiter,
+        activity_observer=observed_activity.append,
+    )
+
+    assert type(result) is CandidateCompleted
+    assert result.inactivity_deadline_monotonic == 1100.0
+    assert len(result.trusted_progress_events) == 1
+    assert result.trusted_progress_events[0].kind is TrustedProgressKind.MODEL_RESPONSE_COMPLETED
+    assert len(result.activity_observations) == 1
+    assert result.activity_observations[0].trusted_progress_sequence_number == 1
+    assert observed_activity == list(result.activity_observations)
+
+
+def test_harness_owned_agent_process_completion_extends_candidate_seal_window() -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    waiter.at(
+        599.0,
+        lambda: handle.events.observe_activity(  # type: ignore[union-attr]
+            DiagnosticActivityKind.AGENT_PROCESS_COMPLETED,
+            source_sequence_number=1,
+        ),
+    )
+    waiter.at(
+        700.0,
+        lambda: handle.events.candidate_completed("sealed-after-process-exit"),  # type: ignore[union-attr]
+    )
+
+    result = supervise(handle, clock, waiter)
+
+    assert type(result) is CandidateCompleted
+    assert result.candidate == "sealed-after-process-exit"
+    assert result.inactivity_deadline_monotonic == 1199.0
+    assert len(result.trusted_progress_events) == 1
+    assert (
+        result.trusted_progress_events[0].kind
+        is TrustedProgressKind.AGENT_PROCESS_COMPLETED
+    )
+    assert result.activity_observations[0].trusted_progress_sequence_number == 1
+
+
+def test_agent_process_completion_never_extends_absolute_deadline() -> None:
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = FakeDiagnosticHandle()
+    for sequence_number, observed in enumerate((500.0, 1000.0), start=1):
+        waiter.at(
+            observed,
+            lambda sequence_number=sequence_number: handle.events.observe_activity(  # type: ignore[union-attr]
+                DiagnosticActivityKind.MODEL_RESPONSE_COMPLETED,
+                source_sequence_number=sequence_number,
+            ),
+        )
+    waiter.at(
+        1199.0,
+        lambda: handle.events.observe_activity(  # type: ignore[union-attr]
+            DiagnosticActivityKind.AGENT_PROCESS_COMPLETED,
+            source_sequence_number=1,
+        ),
+    )
+    waiter.at(
+        1200.001,
+        lambda: handle.events.candidate_completed("too-late"),  # type: ignore[union-attr]
+    )
+
+    result = supervise(handle, clock, waiter)
+
+    assert type(result) is DiagnosticStopped
+    assert result.stop_evidence.reason is AgentPhaseStopReason.ABSOLUTE_TIMEOUT
+    assert result.stop_evidence.stopped_monotonic == 1200.0
+    assert result.stop_evidence.inactivity_deadline_monotonic == 1799.0
 
 
 def test_candidate_completed_strictly_before_deadline_wins_without_stopping() -> None:
@@ -402,6 +738,40 @@ def test_hung_stop_wait_is_bounded_and_stop_is_started_exactly_once() -> None:
     assert stop.status is DiagnosticControlStepStatus.DEADLINE_EXCEEDED
     assert handle.calls == list(DiagnosticControlStep)
     assert handle.calls.count(DiagnosticControlStep.STOP) == 1
+
+
+def test_hung_control_worker_blocks_the_process_host_deadline_signal() -> None:
+    observed_masks: list[set[signal.Signals]] = []
+    wait_started = Event()
+    release_wait = Event()
+    wait_finished = Event()
+
+    class SignalObservingControl(FakeControlOperation):
+        def wait(self, timeout_seconds: float) -> DiagnosticControlCompletion | None:
+            assert timeout_seconds > 0
+            observed_masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+            wait_started.set()
+            release_wait.wait()
+            wait_finished.set()
+            return DiagnosticControlCompletion(self.step)
+
+    class SignalObservingHandle(FakeDiagnosticHandle):
+        def begin_stop(self) -> SignalObservingControl:
+            self.calls.append(DiagnosticControlStep.STOP)
+            self.agent_stopped.set()
+            return SignalObservingControl(DiagnosticControlStep.STOP)
+
+    clock = ManualClock()
+    waiter = ScheduledEventWaiter(clock)
+    handle = SignalObservingHandle()
+
+    result = supervise(handle, clock, waiter, control_timeout=0.01)
+
+    assert wait_started.is_set()
+    assert type(result) is DiagnosticStopBlocked
+    assert observed_masks == [{signal.SIGALRM}]
+    release_wait.set()
+    assert wait_finished.wait(0.1)
 
 
 def test_control_start_clock_rollback_is_typed_unproven_and_cleanup_continues() -> None:

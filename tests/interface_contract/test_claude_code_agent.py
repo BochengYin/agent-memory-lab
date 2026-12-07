@@ -265,7 +265,9 @@ def test_claude_code_maps_malformed_output_and_failed_process_to_typed_errors() 
     transport = RespondingTransport(
         lambda request, call_index: AgentProcessResult(
             17,
-            claude_output(request.arguments[request.arguments.index("--session-id") + 1]),
+            claude_init_output(
+                request.arguments[request.arguments.index("--session-id") + 1]
+            ),
             "sensitive provider stderr",
         )
     )
@@ -277,6 +279,172 @@ def test_claude_code_maps_malformed_output_and_failed_process_to_typed_errors() 
             phase("attempt-transport", "Implement the task."), transport
         )
     assert "sensitive provider stderr" not in str(error.value)
+
+
+def test_claude_code_accepts_a_canonical_success_result_despite_wrapper_exit() -> None:
+    """A sealed provider success outranks a later wrapper-process exit status."""
+
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
+    transport = RespondingTransport(
+        lambda request, call_index: AgentProcessResult(
+            17,
+            claude_output(request.arguments[request.arguments.index("--session-id") + 1]),
+            "sensitive wrapper stderr",
+        )
+    )
+
+    result = session.run_agent_phase(
+        phase("attempt-success-before-wrapper-exit", "Implement the task."),
+        transport,
+    )
+
+    assert result.termination_reason is AgentPhaseTerminationReason.COMPLETED
+    assert result.model_turn_count == 1
+
+
+def test_claude_code_nonzero_exit_exposes_payload_free_result_rejection_reason() -> None:
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
+
+    def rejected_success(request: AgentProcessRequest, call_index: int) -> AgentProcessResult:
+        del call_index
+        session_id = request.arguments[request.arguments.index("--session-id") + 1]
+        events = [
+            {"type": "system", "subtype": "init", "session_id": session_id},
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "session_id": session_id,
+                "num_turns": 100,
+            },
+        ]
+        return AgentProcessResult(
+            17,
+            "".join(json.dumps(event) + "\n" for event in events),
+            "PRIVATE_PROVIDER_STDERR",
+        )
+
+    with pytest.raises(AgentTransportError) as raised:
+        session.run_agent_phase(
+            phase("attempt-rejected-success", "Implement the task."),
+            RespondingTransport(rejected_success),
+        )
+
+    assert raised.value.safe_reason_code == "result_status_invalid"
+    assert "PRIVATE_PROVIDER_STDERR" not in str(raised.value)
+
+
+def test_claude_code_accepts_an_exactly_replayed_success_result() -> None:
+    """The pinned CLI may replay one identical terminal event in stream JSON."""
+
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
+
+    def replayed_result(request: AgentProcessRequest, call_index: int) -> AgentProcessResult:
+        del call_index
+        session_id = request.arguments[request.arguments.index("--session-id") + 1]
+        result = {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "session_id": session_id,
+            "num_turns": 3,
+        }
+        events = [
+            {"type": "system", "subtype": "init", "session_id": session_id},
+            result,
+            {"type": "system", "subtype": "init", "session_id": session_id},
+            dict(result),
+        ]
+        return AgentProcessResult(
+            0,
+            "".join(json.dumps(event) + "\n" for event in events),
+            "",
+        )
+
+    result = session.run_agent_phase(
+        phase("attempt-replayed-result", "Implement the task."),
+        RespondingTransport(replayed_result),
+    )
+
+    assert result.termination_reason is AgentPhaseTerminationReason.COMPLETED
+    assert result.model_turn_count == 3
+
+
+def test_claude_code_rejects_divergent_multiple_success_results() -> None:
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
+
+    def divergent_results(
+        request: AgentProcessRequest,
+        call_index: int,
+    ) -> AgentProcessResult:
+        del call_index
+        session_id = request.arguments[request.arguments.index("--session-id") + 1]
+        events = [
+            {"type": "system", "subtype": "init", "session_id": session_id},
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "session_id": session_id,
+                "num_turns": 1,
+            },
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "session_id": session_id,
+                "num_turns": 2,
+            },
+        ]
+        return AgentProcessResult(
+            0,
+            "".join(json.dumps(event) + "\n" for event in events),
+            "",
+        )
+
+    with pytest.raises(AgentOutputParserError) as raised:
+        session.run_agent_phase(
+            phase("attempt-divergent-results", "Implement the task."),
+            RespondingTransport(divergent_results),
+        )
+
+    assert raised.value.safe_reason_code == "result_cardinality_invalid"
+
+
+def test_claude_code_accepts_result_error_flag_only_at_authoritative_request_cap() -> None:
+    session = start_session(ClaudeCodeAgent(executable="claude-fixture"))
+
+    class ExhaustedTransport(RespondingTransport):
+        @property
+        def model_request_limit_exhausted(self) -> bool:
+            return True
+
+    def capped_result(request: AgentProcessRequest, call_index: int) -> AgentProcessResult:
+        del call_index
+        session_id = request.arguments[request.arguments.index("--session-id") + 1]
+        events = [
+            {"type": "system", "subtype": "init", "session_id": session_id},
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "session_id": session_id,
+                "num_turns": 100,
+            },
+        ]
+        return AgentProcessResult(
+            17,
+            "".join(json.dumps(event) + "\n" for event in events),
+            "PRIVATE_PROVIDER_STDERR",
+        )
+
+    result = session.run_agent_phase(
+        phase("attempt-request-cap", "Implement the task."),
+        ExhaustedTransport(capped_result),
+    )
+
+    assert result.termination_reason is AgentPhaseTerminationReason.COMPLETED
+    assert result.model_turn_count == 100
 
 
 def test_claude_code_fails_closed_when_a_process_result_has_no_provider_session() -> None:

@@ -55,6 +55,7 @@ _HARNESS_SOURCE_FILES = (
     Path("src/agent_memory_lab/authentication/models.py"),
     Path("src/agent_memory_lab/authentication/official_oauth.py"),
     Path("src/agent_memory_lab/execution/__init__.py"),
+    Path("src/agent_memory_lab/execution/agent_session_trace.py"),
     Path("src/agent_memory_lab/execution/bounded_subprocess.py"),
     Path("src/agent_memory_lab/execution/hook_dispatch_evidence.py"),
     Path("src/agent_memory_lab/execution/hook_dispatch_relay.py"),

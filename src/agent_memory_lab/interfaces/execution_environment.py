@@ -60,13 +60,32 @@ class ExecutionEnvironmentError(RuntimeError):
 class CodingTaskEnvironmentOpenError(ExecutionEnvironmentError):
     """A failed open with an explicit verdict for any partially created resources."""
 
+    _SAFE_REASON_CODES = frozenset(
+        {
+            "learning_session_admission_mismatch",
+            "credential_source_not_ready",
+            "tool_or_hook_admission_failed",
+            "docker_environment_open_failed",
+            "gateway_identity_invalid",
+            "gateway_deployment_failed",
+            "gateway_deployment_cleanup_unproven",
+            "agent_environment_construction_failed",
+            "agent_environment_construction_cleanup_unproven",
+            "credential_materialization_failed",
+            "environment_open_unclassified",
+        }
+    )
+
     def __init__(
         self,
         message: str,
         *,
         resource_disposition: EnvironmentResourceDisposition,
         close_result: EnvironmentCloseResult | None = None,
+        safe_reason_code: str | None = None,
     ) -> None:
+        if safe_reason_code is not None and safe_reason_code not in self._SAFE_REASON_CODES:
+            raise ValueError("safe_reason_code is not allowlisted")
         if not isinstance(resource_disposition, EnvironmentResourceDisposition):
             raise ValueError("resource_disposition must be an EnvironmentResourceDisposition")
         if resource_disposition is EnvironmentResourceDisposition.NOT_CREATED:
@@ -84,6 +103,7 @@ class CodingTaskEnvironmentOpenError(ExecutionEnvironmentError):
             lifecycle_evidence = (close_result.phase_evidence,)
         self.resource_disposition = resource_disposition
         self.close_result = close_result
+        self.safe_reason_code = safe_reason_code
         super().__init__(
             message,
             evidence_integrity=evidence_integrity,

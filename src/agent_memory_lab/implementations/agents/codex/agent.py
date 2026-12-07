@@ -35,6 +35,7 @@ from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
 
 _TOOL_ITEM_TYPES = frozenset(
     {
+        "collab_tool_call",
         "command_execution",
         "file_change",
         "mcp_tool_call",
@@ -44,6 +45,7 @@ _TOOL_ITEM_TYPES = frozenset(
 _NON_TOOL_ITEM_TYPES = frozenset(
     {
         "agent_message",
+        "error",
         "reasoning",
         "todo_list",
         "web_search",
@@ -181,10 +183,14 @@ class _CodexCodingTaskSession(CodingTaskSession):
             raise
         except ExecutionEnvironmentError:
             raise
-        except Exception:
-            raise AgentSessionContinuityError("Codex provider thread could not be proven") from None
+        except CodingAgentError:
+            raise
+        except Exception as error:
+            raise AgentTransportError("Codex process transport failed") from error
 
         observed_thread_id = _extract_thread_id_best_effort(process_result.stdout)
+        if process_result.exit_code != 0 and observed_thread_id is None:
+            raise AgentTransportError("Codex process exited unsuccessfully")
         if observed_thread_id is None:
             raise AgentSessionContinuityError("Codex provider thread could not be proven")
         if self._provider_thread_id is None:
@@ -192,9 +198,20 @@ class _CodexCodingTaskSession(CodingTaskSession):
         elif observed_thread_id != self._provider_thread_id:
             raise AgentSessionContinuityError("Codex thread identity changed during CodingTask")
         if process_result.exit_code != 0:
-            raise AgentTransportError("Codex process exited unsuccessfully")
-
-        parsed = _parse_codex_turn(process_result.stdout)
+            if not transport.model_request_limit_exhausted:
+                raise AgentTransportError("Codex process exited unsuccessfully")
+            try:
+                parsed = _parse_codex_turn(
+                    process_result.stdout,
+                    allow_failed_turn=True,
+                )
+            except AgentOutputParserError as error:
+                raise AgentTransportError(
+                    "Codex process exited unsuccessfully",
+                    safe_reason_code=error.safe_reason_code,
+                ) from None
+        else:
+            parsed = _parse_codex_turn(process_result.stdout)
         if parsed.thread_id != self._provider_thread_id:
             raise AgentSessionContinuityError("Codex thread identity changed during CodingTask")
         return AgentPhaseResult(
@@ -277,47 +294,87 @@ def _extract_thread_id_best_effort(output: str) -> str | None:
     return observed
 
 
-def _parse_codex_turn(output: str) -> _ParsedCodexTurn:
+def _parse_codex_turn(
+    output: str,
+    *,
+    allow_failed_turn: bool = False,
+) -> _ParsedCodexTurn:
     thread_id: str | None = None
     completed_turns = 0
+    failed_turns = 0
     tool_item_ids: set[str] = set()
-    try:
-        lines = output.splitlines()
-        if not lines:
-            raise ValueError
-        for line in lines:
+    lines = output.splitlines()
+    if not lines:
+        raise AgentOutputParserError(
+            "Codex output schema is invalid",
+            safe_reason_code="event_schema_invalid",
+        )
+    for line in lines:
+        try:
             event = json.loads(line)
-            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
-                raise ValueError
-            event_type = event["type"]
-            if event_type == "thread.started":
-                observed = event.get("thread_id")
-                if not isinstance(observed, str) or not observed:
-                    raise ValueError
-                if thread_id is not None and thread_id != observed:
-                    raise ValueError
-                thread_id = observed
-            elif event_type == "turn.completed":
-                completed_turns += 1
-            elif event_type in _ITEM_LIFECYCLE_EVENT_TYPES:
-                item = event.get("item")
-                if not isinstance(item, dict):
-                    raise ValueError
-                item_type = item.get("type")
-                if item_type not in _KNOWN_ITEM_TYPES:
-                    raise ValueError
-                if item_type not in _TOOL_ITEM_TYPES:
-                    continue
-                item_id = item.get("id")
-                if not isinstance(item_id, str) or not item_id:
-                    raise ValueError
-                tool_item_ids.add(item_id)
-        if thread_id is None or completed_turns != 1:
-            raise ValueError
-    except (json.JSONDecodeError, TypeError, ValueError):
-        raise AgentOutputParserError("Codex output schema is invalid") from None
+        except (json.JSONDecodeError, TypeError):
+            raise AgentOutputParserError(
+                "Codex output schema is invalid",
+                safe_reason_code="event_schema_invalid",
+            ) from None
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            raise AgentOutputParserError(
+                "Codex output schema is invalid",
+                safe_reason_code="event_schema_invalid",
+            )
+        event_type = event["type"]
+        if event_type == "thread.started":
+            observed = event.get("thread_id")
+            if not isinstance(observed, str) or not observed:
+                raise AgentOutputParserError(
+                    "Codex output schema is invalid",
+                    safe_reason_code="session_identity_invalid",
+                )
+            if thread_id is not None and thread_id != observed:
+                raise AgentOutputParserError(
+                    "Codex output schema is invalid",
+                    safe_reason_code="session_identity_invalid",
+                )
+            thread_id = observed
+        elif event_type == "turn.completed":
+            completed_turns += 1
+        elif event_type == "turn.failed":
+            failed_turns += 1
+        elif event_type in _ITEM_LIFECYCLE_EVENT_TYPES:
+            item = event.get("item")
+            if not isinstance(item, dict):
+                raise AgentOutputParserError(
+                    "Codex output schema is invalid",
+                    safe_reason_code="tool_action_schema_invalid",
+                )
+            item_type = item.get("type")
+            if item_type not in _KNOWN_ITEM_TYPES:
+                raise AgentOutputParserError(
+                    "Codex output schema is invalid",
+                    safe_reason_code="tool_action_schema_invalid",
+                )
+            if item_type not in _TOOL_ITEM_TYPES:
+                continue
+            item_id = item.get("id")
+            if not isinstance(item_id, str) or not item_id:
+                raise AgentOutputParserError(
+                    "Codex output schema is invalid",
+                    safe_reason_code="tool_action_schema_invalid",
+                )
+            tool_item_ids.add(item_id)
+    if thread_id is None:
+        raise AgentOutputParserError(
+            "Codex output schema is invalid",
+            safe_reason_code="session_identity_invalid",
+        )
+    terminal_turns = completed_turns + failed_turns
+    if terminal_turns != 1 or (failed_turns and not allow_failed_turn):
+        raise AgentOutputParserError(
+            "Codex output schema is invalid",
+            safe_reason_code="model_turn_count_invalid",
+        )
     return _ParsedCodexTurn(
         thread_id=thread_id,
-        model_turn_count=completed_turns,
+        model_turn_count=terminal_turns,
         tool_action_count=len(tool_item_ids),
     )

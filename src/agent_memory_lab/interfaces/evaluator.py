@@ -18,5 +18,12 @@ class Evaluator(ABC):
         """Build the harness-owned command for one authoritative guard."""
 
     @abstractmethod
-    def classify_completed_process(self, exit_code: int, output: str) -> TestOutcome:
+    def classify_completed_process(
+        self,
+        exit_code: int,
+        output: str,
+        *,
+        guard: AuthoritativeGuardDescriptor,
+        partition: EvaluationPartition | None = None,
+    ) -> TestOutcome:
         """Normalize a completed evaluator invocation without changing attribution."""

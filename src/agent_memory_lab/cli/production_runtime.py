@@ -100,9 +100,13 @@ from agent_memory_lab.model_gateway.policy import (
     parse_attempt_gateway_policy_payload,
 )
 from agent_memory_lab.model_gateway.production_sidecar import (
+    PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256,
     build_production_gateway_sidecar_program,
 )
-from agent_memory_lab.model_gateway.profile import ProductionGatewayProfile
+from agent_memory_lab.model_gateway.profile import (
+    ProductionGatewayProfile,
+    production_gateway_profile_content_sha256,
+)
 from agent_memory_lab.models.experiment import (
     ExecutionEnvironmentRuntimeDeclaration,
     ExecutionNetworkMode,
@@ -111,7 +115,10 @@ from agent_memory_lab.models.experiment import (
 )
 from agent_memory_lab.models.evaluator_catalog import EvaluatorCatalog
 from agent_memory_lab.models.hook_dispatch import HookCadenceEffectEvidence
-from agent_memory_lab.repository_scenario.evaluator_catalog import load_evaluator_catalog
+from agent_memory_lab.repository_scenario.evaluator_catalog import (
+    load_evaluator_catalog,
+    load_evaluator_catalog_metadata,
+)
 from agent_memory_lab.scheduler.balanced import build_experiment_schedule
 
 DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH = Path(__file__).with_name("core_v1_batch_1.runtime-lock.json")
@@ -325,6 +332,144 @@ def load_production_formal_runtime(
     return _compose_runtime_bindings(runtime, evaluator_catalog=evaluator_catalog)
 
 
+def load_learning_production_runtime_base(
+    planned_experiment: PlannedExperiment,
+    *,
+    historical_gateway_sidecar_source_sha256: str,
+    runtime_lock_path: Path = DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH,
+) -> FormalRuntimeBindings:
+    """Load frozen static pins while rebinding only the current learning sidecar.
+
+    This does not reuse the historical formal admission for the changed sidecar.
+    The returned runtime is only a base for fresh phase-specific learning probes;
+    those probes and a new exact production manifest remain mandatory.
+    """
+
+    if type(planned_experiment) is not PlannedExperiment:
+        raise TypeError("planned_experiment must be a PlannedExperiment")
+    if not _is_sha256(historical_gateway_sidecar_source_sha256):
+        raise ValueError("historical gateway sidecar digest must be SHA-256")
+    if not isinstance(runtime_lock_path, Path):
+        raise TypeError("runtime_lock_path must be a Path")
+    plan_kind = _require_supported_plan(planned_experiment)
+    if plan_kind is not _SupportedPlanKind.LONG_V1_BATCH:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.UNSUPPORTED_PLAN,
+            detail="learning runtime base requires the frozen long-v1 plan",
+        )
+    if not runtime_lock_path.is_file():
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_UNAVAILABLE,
+            missing_evidence_ids=(str(runtime_lock_path),),
+            detail="the exact repo-owned runtime lock is unavailable",
+        )
+    lock = _load_runtime_lock(runtime_lock_path)
+    _require_lock_plan(lock["plan"], planned_experiment, plan_kind=plan_kind)
+    missing = tuple(
+        entry["pin_id"]
+        for entry in lock["required_pins"]
+        if entry["content_sha256"] is None
+    )
+    if missing:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.FEASIBILITY_EVIDENCE_INCOMPLETE,
+            missing_evidence_ids=missing,
+            detail="exact production inputs are not all pinned",
+        )
+    pins = {entry["pin_id"]: entry["content_sha256"] for entry in lock["required_pins"]}
+    evaluator_catalog = _load_long_v1_evaluator_catalog(planned_experiment, plan_kind)
+    try:
+        runtime = _select_locked_runtime(
+            _parse_locked_runtime(
+                lock["runtime"],
+                pins,
+                provider_hook_sidecar_source_sha256=(
+                    historical_gateway_sidecar_source_sha256
+                ),
+            ),
+            planned_experiment,
+            plan_kind=plan_kind,
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
+            detail=f"the learning runtime base declaration is invalid: {error}",
+        ) from error
+    return _compose_runtime_bindings(
+        runtime,
+        evaluator_catalog=evaluator_catalog,
+        rebind_current_gateway_sidecar=True,
+    )
+
+
+def load_learning_production_runtime_metadata_base(
+    *,
+    historical_gateway_sidecar_source_sha256: str,
+    runtime_lock_path: Path = DEFAULT_PRODUCTION_RUNTIME_LOCK_PATH,
+) -> FormalRuntimeBindings:
+    """Compose frozen learning inputs without planning or expanding any suite.
+
+    Exact lock-plan metadata and catalog/build-lock bytes retain the frozen
+    commitments. Fresh selected-task validation, phase evidence and dispatch
+    admission remain the responsibility of their existing callers.
+    """
+    if not _is_sha256(historical_gateway_sidecar_source_sha256):
+        raise ValueError("historical gateway sidecar digest must be SHA-256")
+    if not isinstance(runtime_lock_path, Path):
+        raise TypeError("runtime_lock_path must be a Path")
+    if not runtime_lock_path.is_file():
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_UNAVAILABLE,
+            missing_evidence_ids=(str(runtime_lock_path),),
+            detail="the exact repo-owned runtime lock is unavailable",
+        )
+    lock = _load_runtime_lock(runtime_lock_path)
+    if lock["plan"] != _frozen_runtime_lock_plan():
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.UNSUPPORTED_PLAN,
+            detail="the frozen learning runtime lock plan metadata differs",
+        )
+    missing = tuple(entry["pin_id"] for entry in lock["required_pins"]
+                    if entry["content_sha256"] is None)
+    if missing:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.FEASIBILITY_EVIDENCE_INCOMPLETE,
+            missing_evidence_ids=missing,
+            detail="exact production inputs are not all pinned",
+        )
+    pins = {entry["pin_id"]: entry["content_sha256"] for entry in lock["required_pins"]}
+    catalog = _load_frozen_long_v1_evaluator_catalog_metadata()
+    try:
+        runtime = _parse_locked_runtime(
+            lock["runtime"], pins,
+            provider_hook_sidecar_source_sha256=historical_gateway_sidecar_source_sha256,
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
+            detail=f"the learning runtime base declaration is invalid: {error}",
+        ) from error
+    # The original LONG_V1_BATCH runtime selection is the identity operation.
+    return _compose_runtime_bindings(
+        runtime, evaluator_catalog=catalog, rebind_current_gateway_sidecar=True,
+    )
+
+
+def _load_frozen_long_v1_evaluator_catalog_metadata() -> EvaluatorCatalog:
+    try:
+        catalog = load_evaluator_catalog_metadata(DEFAULT_LONG_V1_EVALUATOR_CATALOG_PATH)
+        build_lock_sha256 = hashlib.sha256(
+            DEFAULT_LONG_V1_EVALUATOR_IMAGE_BUILD_LOCK_PATH.read_bytes()
+        ).hexdigest()
+    except (OSError, ValueError) as error:
+        raise ProductionRuntimeGateError(
+            ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
+            detail=f"the long-v1 evaluator catalog is invalid: {error}",
+        ) from error
+    _require_frozen_long_v1_evaluator_catalog_identity(catalog, build_lock_sha256)
+    return catalog
+
+
 def _load_long_v1_evaluator_catalog(
     planned: PlannedExperiment,
     plan_kind: _SupportedPlanKind,
@@ -344,6 +489,13 @@ def _load_long_v1_evaluator_catalog(
             ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
             detail=f"the long-v1 evaluator catalog is invalid: {error}",
         ) from error
+    _require_frozen_long_v1_evaluator_catalog_identity(catalog, observed_build_lock_sha256)
+    return catalog
+
+
+def _require_frozen_long_v1_evaluator_catalog_identity(
+    catalog: EvaluatorCatalog, observed_build_lock_sha256: str,
+) -> None:
     if (
         catalog.content_sha256 != LONG_V1_EVALUATOR_CATALOG_CONTENT_SHA256
         or observed_build_lock_sha256
@@ -358,7 +510,6 @@ def _load_long_v1_evaluator_catalog(
             ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
             detail="the long-v1 evaluator catalog identity differs from the admitted catalog",
         )
-    return catalog
 
 
 def _load_runtime_lock(path: Path) -> dict[str, Any]:
@@ -424,7 +575,12 @@ def _load_runtime_lock(path: Path) -> dict[str, Any]:
         ) from error
 
 
-def _parse_locked_runtime(value: object, pins: dict[str, object]) -> _LockedRuntime:
+def _parse_locked_runtime(
+    value: object,
+    pins: dict[str, object],
+    *,
+    provider_hook_sidecar_source_sha256: str | None = None,
+) -> _LockedRuntime:
     runtime = _mapping_with_fields(
         value,
         "runtime",
@@ -444,13 +600,23 @@ def _parse_locked_runtime(value: object, pins: dict[str, object]) -> _LockedRunt
         runtime["oauth_feasibility_live_results"],
         pins,
     )
-    hook_result = parse_provider_hook_live_result(
-        json.dumps(
+    encoded_hook_result = json.dumps(
             runtime["provider_hook_live_result"],
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
         ).encode("utf-8")
+    hook_result = parse_provider_hook_live_result(
+        encoded_hook_result,
+        **(
+            {}
+            if provider_hook_sidecar_source_sha256 is None
+            else {
+                "expected_production_gateway_sidecar_source_sha256": (
+                    provider_hook_sidecar_source_sha256
+                )
+            }
+        ),
     )
     provider_evidence = {item.provider_id: item for item in hook_result.providers}
     agents_raw = _list(runtime["agents"], "runtime.agents")
@@ -506,6 +672,11 @@ def _parse_locked_runtime(value: object, pins: dict[str, object]) -> _LockedRunt
         agents=agents,
         profiles=gateway_profiles,
         project_oauth_source=project_oauth_source,
+        production_gateway_sidecar_source_sha256=(
+            PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+            if provider_hook_sidecar_source_sha256 is None
+            else provider_hook_sidecar_source_sha256
+        ),
     )
     return _LockedRuntime(
         agents=agents,
@@ -576,6 +747,7 @@ def _require_locked_oauth_feasibility_bindings(
     agents: tuple[_LockedAgent, ...],
     profiles: tuple[_LockedGatewayProfile, ...],
     project_oauth_source: ProjectOAuthSourceRuntimeConfiguration,
+    production_gateway_sidecar_source_sha256: str,
 ) -> None:
     if tuple(envelope.runtime_binding.provider for envelope in envelopes) != (
         AgentProvider.CLAUDE_CODE,
@@ -626,6 +798,9 @@ def _require_locked_oauth_feasibility_bindings(
                         materialization.profile_content_sha256,
                     ),
                     project_oauth_source_profile=(project_oauth_source.profile),
+                    production_gateway_sidecar_source_sha256=(
+                        production_gateway_sidecar_source_sha256
+                    ),
                 )
             ),
             credential_materialization_profile=RuntimeContractPin(
@@ -1596,6 +1771,7 @@ def _compose_runtime_bindings(
     runtime: _LockedRuntime,
     *,
     evaluator_catalog: EvaluatorCatalog | None = None,
+    rebind_current_gateway_sidecar: bool = False,
 ) -> FormalRuntimeBindings:
     locked_images = (
         tuple(agent.image for agent in runtime.agents)
@@ -1705,39 +1881,83 @@ def _compose_runtime_bindings(
     locked_agents = {value.coding_agent_id: value for value in runtime.agents}
     sidecar_program = build_production_gateway_sidecar_program()
     try:
-        gateway_profiles = tuple(
-            ProductionGatewayProfile(
-                coding_agent_id=locked.coding_agent_id,
-                provider=locked.provider,
-                gateway_image=admissions[runtime.gateway_image],
-                sidecar_program=sidecar_program,
-                model_runtime=ModelRuntimeDeclaration(
+        gateway_profiles = []
+        for locked in runtime.gateway_profiles:
+            values = {
+                "coding_agent_id": locked.coding_agent_id,
+                "provider": locked.provider,
+                "gateway_image": admissions[runtime.gateway_image],
+                "sidecar_program": sidecar_program,
+                "model_runtime": ModelRuntimeDeclaration(
                     requested_model_id=locked_agents[locked.coding_agent_id].requested_model_id,
                     resolved_model_id=locked_agents[locked.coding_agent_id].resolved_model_id,
                     model_request_parameters=locked_agents[
                         locked.coding_agent_id
                     ].model_request_parameters,
                 ),
-                attempt_gateway_policy=locked.attempt_gateway_policy,
-                oauth_bootstrap_gateway_policy=(locked.oauth_bootstrap_gateway_policy),
-                model_gateway_contract=locked.model_gateway_contract,
-                oauth_gateway_contract=locked.oauth_gateway_contract,
-                credential_materialization_profile=(locked.credential_materialization_profile),
-                requested_scopes=locked.requested_scopes,
-                bootstrap_method=locked.bootstrap_method,
-                profile_contract_id=locked.profile_contract_id,
-                profile_content_sha256=locked.profile_content_sha256,
+                "attempt_gateway_policy": locked.attempt_gateway_policy,
+                "oauth_bootstrap_gateway_policy": locked.oauth_bootstrap_gateway_policy,
+                "model_gateway_contract": locked.model_gateway_contract,
+                "oauth_gateway_contract": locked.oauth_gateway_contract,
+                "credential_materialization_profile": (
+                    locked.credential_materialization_profile
+                ),
+                "requested_scopes": locked.requested_scopes,
+                "bootstrap_method": locked.bootstrap_method,
+                "profile_contract_id": locked.profile_contract_id,
+            }
+            profile_sha256 = locked.profile_content_sha256
+            if rebind_current_gateway_sidecar:
+                profile_sha256 = production_gateway_profile_content_sha256(**values)
+            gateway_profiles.append(
+                ProductionGatewayProfile(
+                    **values,
+                    profile_content_sha256=profile_sha256,
+                )
             )
-            for locked in runtime.gateway_profiles
-        )
+        gateway_profiles = tuple(gateway_profiles)
     except (KeyError, ValueError) as error:
         raise ProductionRuntimeGateError(
             ProductionRuntimeGate.RUNTIME_LOCK_INVALID,
             detail=f"the production gateway profile is invalid: {error}",
         ) from error
+    declaration = runtime.execution_environment
+    if rebind_current_gateway_sidecar:
+        rebound_profile_contracts = tuple(
+            sorted(
+                (
+                    RuntimeContractPin(
+                        profile.profile_contract_id,
+                        profile.profile_content_sha256,
+                    )
+                    for profile in gateway_profiles
+                ),
+                key=lambda value: value.contract_id,
+            )
+        )
+        declaration = replace(
+            declaration,
+            configuration_sha256=_canonical_content_sha256(
+                {
+                    "schema_version": (
+                        "agent-memory-lab.learning-current-sidecar-environment/v1"
+                    ),
+                    "parent_configuration_sha256": declaration.configuration_sha256,
+                    "production_gateway_sidecar_source_sha256": (
+                        PRODUCTION_GATEWAY_SIDECAR_SOURCE_SHA256
+                    ),
+                    "gateway_profile_contracts": [
+                        (item.contract_id, item.content_sha256)
+                        for item in rebound_profile_contracts
+                    ],
+                    "historical_formal_admission_transferred": False,
+                }
+            ),
+            gateway_profile_contracts=rebound_profile_contracts,
+        )
     try:
         construction_spec = ExecutionEnvironmentConstructionSpec(
-            declaration=runtime.execution_environment,
+            declaration=declaration,
             agent_images=tuple(
                 ExecutionAgentImageBinding(agent.coding_agent_id, agent.image) for agent in agents
             ),
@@ -1784,21 +2004,7 @@ def _require_lock_plan(
         _SupportedPlanKind.CLAUDE_D79_FORENSIC,
         _SupportedPlanKind.LONG_V1_BATCH,
     ):
-        expected = {
-            "plan_id": "core-v1-batch-1-preflight-proposal",
-            "suite_id": "core-v1",
-            "suite_version": "1.0.0",
-            "suite_content_sha256": (
-                "7ba29149fe70238a3c70290155a61b88e2184c36287f1039230cca382d21b51b"
-            ),
-            "scenario_ids": ["flask-extension-sequence"],
-            "coding_agent_ids": ["claude-code", "codex"],
-            "mechanism_ids": [
-                "none",
-                "ai_wiki_no_router@b6607b0-default-v1",
-                "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
-            ],
-        }
+        expected = _frozen_runtime_lock_plan()
     else:
         expected = {
             "plan_id": planned.plan.plan_id,
@@ -1814,6 +2020,22 @@ def _require_lock_plan(
             ProductionRuntimeGate.UNSUPPORTED_PLAN,
             detail="the production runtime lock does not exactly bind the planned experiment",
         )
+
+
+def _frozen_runtime_lock_plan() -> dict[str, Any]:
+    """The unchanged static lock metadata shared by long/learning composition."""
+    return {
+        "plan_id": "core-v1-batch-1-preflight-proposal",
+        "suite_id": "core-v1",
+        "suite_version": "1.0.0",
+        "suite_content_sha256": "7ba29149fe70238a3c70290155a61b88e2184c36287f1039230cca382d21b51b",
+        "scenario_ids": ["flask-extension-sequence"],
+        "coding_agent_ids": ["claude-code", "codex"],
+        "mechanism_ids": [
+            "none", "ai_wiki_no_router@b6607b0-default-v1",
+            "pskoett_self_improvement_loop@20e64cec-full-hooks-v1",
+        ],
+    }
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
