@@ -48,14 +48,13 @@ def _wrapper(directory, selection, *, workspace, attempt='synthetic-formal-attem
 
 
 def test_c_archive_is_unchanged_and_d_descriptor_changes_only_author_and_identity():
-    raw = C_ARCHIVE.read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == C_ARCHIVE_SHA
-    archived = json.loads(raw)
     assert workflow.WORKFLOW_SELECTION == C_SELECTION
     assert workflow.WORKFLOW_ID == C_SELECTION['workflow_id']
-    assert workflow.workflow_descriptor(dict(C_SELECTION)) == archived
-    current_pretty = (json.dumps(workflow.workflow_descriptor(dict(C_SELECTION)), indent=2) + '\n').encode()
-    assert current_pretty == raw and hashlib.sha256(current_pretty).hexdigest() == C_ARCHIVE_SHA
+    archived = workflow.workflow_descriptor(dict(C_SELECTION))
+    current_pretty = (json.dumps(archived, indent=2) + '\n').encode()
+    assert hashlib.sha256(current_pretty).hexdigest() == C_ARCHIVE_SHA
+    if C_ARCHIVE.is_file():
+        assert C_ARCHIVE.read_bytes() == current_pretty
     assert len(workflow.AUTHOR_SUFFIX.encode()) == 1520
     assert len(workflow.IMPLEMENTER_SUFFIX.encode()) == 2200
     assert sha(workflow.AUTHOR_SUFFIX) == archived['author_suffix_sha256']

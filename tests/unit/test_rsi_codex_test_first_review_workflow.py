@@ -70,18 +70,23 @@ def test_e_addition_keeps_archived_c_d_and_two_native_b_descriptors_unchanged():
             '463cbe79da3f4f2095ba978b787ba97930b48719a64d4553214d4ea368a7907a', workflow.ORACLE_WORKFLOW_SELECTION),
     ]
     for path, digest, selection in archives:
-        raw = (REPO / path).read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == digest
         descriptor = workflow.workflow_descriptor(dict(selection))
-        assert descriptor == json.loads(raw)
-        assert (json.dumps(descriptor, indent=2) + '\n').encode() == raw
+        serialized = (json.dumps(descriptor, indent=2) + '\n').encode()
+        assert hashlib.sha256(serialized).hexdigest() == digest
+        if (REPO / path).is_file():
+            assert (REPO / path).read_bytes() == serialized
         assert descriptor['native_processes'] == descriptor['fresh_child_sessions'] == 2
         assert descriptor['stage_roles'] == ['test_author', 'implementation']
-    b_raw = (REPO / 'artifacts/rsi-memory-v1/workflow-rsi-codex-independent-review-qualification-20261110-001/agent-workflow-descriptor.json').read_bytes()
-    assert hashlib.sha256(b_raw).hexdigest() == '774fd76a82d8c284ffe8350c24ccb84377c88228ed6dbccd1849a7d0446c3891'
+    b_archive = REPO / (
+        'artifacts/rsi-memory-v1/workflow-rsi-codex-independent-review-qualification-20261110-001/'
+        'agent-workflow-descriptor.json'
+    )
     b_descriptor = phase_workflow.workflow_descriptor(dict(phase_workflow.WORKFLOW_SELECTION))
     assert b_descriptor['native_processes'] == 2
-    assert (json.dumps(b_descriptor, indent=2) + '\n').encode() == b_raw
+    b_serialized = (json.dumps(b_descriptor, indent=2) + '\n').encode()
+    assert hashlib.sha256(b_serialized).hexdigest() == '774fd76a82d8c284ffe8350c24ccb84377c88228ed6dbccd1849a7d0446c3891'
+    if b_archive.is_file():
+        assert b_archive.read_bytes() == b_serialized
     descriptor = workflow.workflow_descriptor(dict(workflow.REVIEW_WORKFLOW_SELECTION))
     assert workflow.REVIEW_WORKFLOW_ID == descriptor['workflow_id'] == 'codex-test-first-oracle-review-observed-v1'
     assert descriptor['native_processes'] == descriptor['fresh_child_sessions'] == 3

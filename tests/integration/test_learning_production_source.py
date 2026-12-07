@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.learning_runtime_fixtures import load_available_learning_runtime
+
 import agent_memory_lab.execution.learning_production_source as learning_source_module
 from agent_memory_lab.benchmark_suite.expansion import expand_benchmark_suite
 from agent_memory_lab.benchmark_suite.policy_resolution import (
@@ -55,9 +57,6 @@ from agent_memory_lab.experiment_orchestrator.learning_evaluation import (
 )
 from agent_memory_lab.experiment_orchestrator.learning_evidence_encoder import (
     _close_payload,
-)
-from agent_memory_lab.experiment_orchestrator.learning_production_application import (
-    load_frozen_learning_runtime,
 )
 from agent_memory_lab.experiment_orchestrator.learning_production_planner import (
     build_exact_learning_production_protocol_manifest,
@@ -1100,7 +1099,7 @@ def test_concrete_source_runs_every_position_with_fresh_sessions_and_safe_result
         expanded.repository_scenarios,
         key=lambda value: len(value.coding_tasks),
     )
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "claude-code")
     agent = _FreshSessionAgent(
         capabilities=frozen_agent.agent.capabilities,
@@ -1236,7 +1235,7 @@ def test_ai_wiki_capture_memory_write_reconciles_and_closes_credential_free(
     )
     scenario = replace(scenario, coding_tasks=scenario.coding_tasks[:1])
 
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "claude-code")
     agent = _FreshSessionAgent(
         capabilities=frozen_agent.agent.capabilities,
@@ -1352,7 +1351,7 @@ def test_frozen_docker_ai_wiki_capture_memory_write_reconciles_and_closes(
         coding_tasks=scenario.coding_tasks[:position_limit],
     )
 
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "claude-code")
     if (
         subprocess.run(
@@ -1475,7 +1474,7 @@ def _run_frozen_reference_learning_scenario(
     scenario = next(
         value for value in expanded.repository_scenarios if value.scenario_id == scenario_id
     )
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(
         agent for agent in frozen.agents if agent.coding_agent_id == coding_agent_id
     )
@@ -1761,7 +1760,7 @@ def test_pre_agent_position_close_still_destroys_environment_and_credentials(
         expanded.repository_scenarios,
         key=lambda value: len(value.coding_tasks),
     )
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "claude-code")
     agent_runtime = FormalAgentRuntime(
         coding_agent_id=frozen_agent.coding_agent_id,
@@ -1868,7 +1867,7 @@ def test_production_environment_open_failure_has_typed_public_reason(
         expanded.repository_scenarios,
         key=lambda value: len(value.coding_tasks),
     )
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "codex")
     agent_runtime = FormalAgentRuntime(
         coding_agent_id=frozen_agent.coding_agent_id,
@@ -1956,7 +1955,7 @@ def test_production_open_projects_payload_free_stage_and_proves_cleanup(
         expanded.repository_scenarios,
         key=lambda value: len(value.coding_tasks),
     )
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "codex")
     run_plan = next(
         run
@@ -2069,7 +2068,7 @@ def test_production_open_cleanup_failure_overrides_stage_without_payload(
         expanded.repository_scenarios,
         key=lambda value: len(value.coding_tasks),
     )
-    frozen = load_frozen_learning_runtime()
+    frozen = load_available_learning_runtime()
     frozen_agent = next(agent for agent in frozen.agents if agent.coding_agent_id == "codex")
     agent = _FreshSessionAgent(
         capabilities=frozen_agent.agent.capabilities,

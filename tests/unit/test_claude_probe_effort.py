@@ -76,6 +76,7 @@ def test_lease_renders_probe_effort_or_unchanged_legacy_phase_default(monkeypatc
     lease._learning_phase = phase
     lease._probe_effort = effort
     lease._diagnostic_event_sink = None
+    lease._progress_error = None
     calls = []
     monkeypatch.setattr(production_docker._DockerAgentPhaseLease, "execute_agent_process",
                         lambda self, req: calls.append(req))
@@ -93,6 +94,7 @@ def test_probe_keeps_later_effort_override_rejection(monkeypatch, override):
     lease._learning_phase = LearningWorkPhase.DIAGNOSTIC
     lease._probe_effort = LearningPhaseEffort.LOW
     lease._diagnostic_event_sink = None
+    lease._progress_error = None
     calls = []
     monkeypatch.setattr(production_docker._DockerAgentPhaseLease, "execute_agent_process",
                         lambda self, req: calls.append(req))

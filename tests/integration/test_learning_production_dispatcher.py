@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.learning_runtime_fixtures import load_available_learning_runtime
+
 from agent_memory_lab.authentication.project_oauth_keychain_store import (
     ProjectOAuthKeychainStore,
 )
@@ -68,7 +70,6 @@ from agent_memory_lab.experiment_orchestrator.learning_production_admission impo
 )
 from agent_memory_lab.experiment_orchestrator.learning_production_application import (
     PreparedLearningProduction,
-    load_frozen_learning_runtime,
     prepare_learning_production,
 )
 from agent_memory_lab.experiment_orchestrator.learning_production_dispatcher import (
@@ -128,7 +129,7 @@ NOW = datetime(2026, 8, 3, 1, 0, tzinfo=UTC)
 
 
 def test_learning_runtime_base_rebinds_current_sidecar_without_formal_lock_reuse() -> None:
-    runtime = load_frozen_learning_runtime()
+    runtime = load_available_learning_runtime()
     profiles = runtime.execution_environment_runtime.construction_spec.gateway_profiles
     assert len(profiles) == 2
     assert all(
@@ -381,7 +382,7 @@ def admitted_inputs():
     expanded = expand_benchmark_suite(LEARNING_SUITE, SCENARIOS)
     long_expanded = expand_benchmark_suite(LONG_SUITE, SCENARIOS)
     catalog = load_evaluator_catalog(CATALOG, expanded_suite=long_expanded)
-    runtime = load_frozen_learning_runtime()
+    runtime = load_available_learning_runtime()
     construction = runtime.execution_environment_runtime.construction_spec
     profiles = build_learning_gateway_profile_set(construction)
     image_by_agent = {

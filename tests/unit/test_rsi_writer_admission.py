@@ -8,8 +8,9 @@ import shutil
 
 import pytest
 
+from tests.learning_runtime_fixtures import load_available_learning_runtime
+
 from agent_memory_lab.execution.learning_production_source import candidate_tree_sha256
-from agent_memory_lab.experiment_orchestrator.learning_production_application import load_frozen_learning_runtime
 from agent_memory_lab.experiment_orchestrator.memory_probe_scenarios import load_probe_task, probe_task_content_sha256
 from agent_memory_lab.experiment_orchestrator.memory_probe_writer import (
     build_writer_bundle, source_evidence_bytes, writer_catalog, writer_prompt,
@@ -31,7 +32,7 @@ def _write(path, value):
 @pytest.fixture(scope="module")
 def runtime():
     # Runtime metadata only; this does not create a session or an evaluator.
-    return load_frozen_learning_runtime()
+    return load_available_learning_runtime()
 
 
 @pytest.fixture(scope="module")

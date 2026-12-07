@@ -1,0 +1,7 @@
+Before editing, state one task invariant or preservation claim and cite the current public evidence supporting it. If prior memory is present, verify its scope and exclusions; source success alone does not establish transfer.
+
+Choose one small boundary witness for an assumption on which the change depends. Only where justified by the current public contract, consider an explicit versus default or implicit representation, absence of a relevant input property, or distinguish inputs that can supply associated state. Do not assume those forms are equivalent. Do not invent requirements or force a lesson to fit.
+
+Derive the expected behavior before running the witness. When feasible, reuse the same unchanged check and expectation before and after the change. The review role must independently check the expectation and result against public evidence. If no justified witness can be derived or a check cannot be run, state that limitation.
+
+Record a short summary: invariant or original card source (or memory_not_present), public evidence, check command, expected and observed results, and unresolved limits. Report execution evidence and conclusions, not private reasoning traces. Current public requirements take priority over prior memory.
