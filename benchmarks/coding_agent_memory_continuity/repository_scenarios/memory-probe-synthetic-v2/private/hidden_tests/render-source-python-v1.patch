@@ -1,0 +1,27 @@
+diff --git a/tests/test_authoritative.py b/tests/test_authoritative.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_authoritative.py
+@@ -0,0 +1,22 @@
++from probe_project import rendering as api
++from probe_project import utilities
++
++def raises(exception, function, *args):
++    try:
++        function(*args)
++    except exception:
++        return
++    raise AssertionError('expected exception was not raised')
++
++def test_target():
++    assert api.render_tuple(("1",)) == "(1,)"
++    assert api.render_tuple(("'a,b'",)) == "('a,b',)"
++    assert api.render_tuple(("(x,)",)) == "((x,),)"
++
++def test_regression():
++    assert api.render_tuple(()) == "()"
++    assert api.render_tuple(("x", "y")) == "(x, y)"
++    assert api.render_atom("a,b") == "'a,b'"
++    assert api.render_atom(None) == "None"
++    assert utilities.stable_unique([3, 1, 3, 2]) == (3, 1, 2)
++    assert utilities.join_label('prefix', 'text') == 'prefix:text'

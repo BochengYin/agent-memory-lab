@@ -1,0 +1,421 @@
+{
+  "schema_version": 2,
+  "scenario_id": "memory-probe-synthetic-v2",
+  "version": "2.0.0",
+  "source_revision": "synthetic-authored-2026-09-18-v2",
+  "repository_source_path": "public/repository",
+  "candidate_python_path": ".",
+  "code_state_policy": "reset",
+  "coding_tasks": [
+    {
+      "coding_task_id": "numeric-source-v1",
+      "position": 1,
+      "specification_path": "public/coding_tasks/numeric-source-v1.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "1f0eb17d0ee08313a1820421cddb781b953f9884",
+        "upstream_revision": "1f0eb17d0ee08313a1820421cddb781b953f9884"
+      }
+    },
+    {
+      "coding_task_id": "render-source-python-v1",
+      "position": 2,
+      "specification_path": "public/coding_tasks/render-source-python-v1.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "e8cde338423bd53c797cbe676041db33e6d956c0",
+        "upstream_revision": "e8cde338423bd53c797cbe676041db33e6d956c0"
+      }
+    },
+    {
+      "coding_task_id": "numeric-related-v1",
+      "position": 3,
+      "specification_path": "public/coding_tasks/numeric-related-v1.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "efdee8193f7b8a30d53d192c4d392dc6232853de",
+        "upstream_revision": "efdee8193f7b8a30d53d192c4d392dc6232853de"
+      }
+    },
+    {
+      "coding_task_id": "render-related-python-v1",
+      "position": 4,
+      "specification_path": "public/coding_tasks/render-related-python-v1.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "d048d31ba4455e6c5d30c6206cc898133e99c5b4",
+        "upstream_revision": "d048d31ba4455e6c5d30c6206cc898133e99c5b4"
+      }
+    },
+    {
+      "coding_task_id": "numeric-counter-v2",
+      "position": 5,
+      "specification_path": "public/coding_tasks/numeric-counter-v2.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "83099f00b64e447c1907585c1d41cb5b2e54acc2",
+        "upstream_revision": "83099f00b64e447c1907585c1d41cb5b2e54acc2"
+      }
+    },
+    {
+      "coding_task_id": "render-counter-sql-v2",
+      "position": 6,
+      "specification_path": "public/coding_tasks/render-counter-sql-v2.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "270636483e4d94ec1deacacf29c1473ff0a393f3",
+        "upstream_revision": "270636483e4d94ec1deacacf29c1473ff0a393f3"
+      }
+    },
+    {
+      "coding_task_id": "numeric-unrelated",
+      "position": 7,
+      "specification_path": "public/coding_tasks/numeric-unrelated.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "a16d1a56063b9e234d880ef254c5a395f2895437",
+        "upstream_revision": "a16d1a56063b9e234d880ef254c5a395f2895437"
+      }
+    },
+    {
+      "coding_task_id": "render-unrelated",
+      "position": 8,
+      "specification_path": "public/coding_tasks/render-unrelated.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "18a45bf20a9f38bd735afba594db398b17d2c127",
+        "upstream_revision": "18a45bf20a9f38bd735afba594db398b17d2c127"
+      }
+    },
+    {
+      "coding_task_id": "numeric-related-v2",
+      "position": 9,
+      "specification_path": "public/coding_tasks/numeric-related-v2.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "6cd4f694d2b0ba05d21c701783d66da2d804c87b",
+        "upstream_revision": "6cd4f694d2b0ba05d21c701783d66da2d804c87b"
+      }
+    },
+    {
+      "coding_task_id": "render-related-sql-v2",
+      "position": 10,
+      "specification_path": "public/coding_tasks/render-related-sql-v2.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "fb6c145a256d4749507d6d67a15ac01ee432626b",
+        "upstream_revision": "fb6c145a256d4749507d6d67a15ac01ee432626b"
+      }
+    },
+    {
+      "coding_task_id": "numeric-columns-v1",
+      "position": 11,
+      "specification_path": "public/coding_tasks/numeric-columns-v1.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "2b790684306c4a3bfecbbe9da1e78edab41241c3",
+        "upstream_revision": "2b790684306c4a3bfecbbe9da1e78edab41241c3"
+      }
+    },
+    {
+      "coding_task_id": "render-options-python-v1",
+      "position": 12,
+      "specification_path": "public/coding_tasks/render-options-python-v1.md",
+      "repository_source": {
+        "bundle_path": "private/repository_bundles/repository.bundle",
+        "content_sha256": "8b4fde4c17b29313df7d64f04e58a002ed4e82d4589392369cabf57877d271f6",
+        "revision": "445ce4a7f2abf0d9d83ef29e4179034c8b652a92",
+        "upstream_revision": "445ce4a7f2abf0d9d83ef29e4179034c8b652a92"
+      }
+    }
+  ],
+  "authoritative_guards": [
+    {
+      "guard_id": "numeric-source-v1-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/numeric-source-v1.patch",
+      "content_sha256": "7791705530f9308efdfa53c8df924ea3859d763c7cbc6f9bdb499538636774c5",
+      "evaluator_mount_path": "/authoritative/hidden/numeric-source-v1.patch",
+      "selector": "numeric-source-v1.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        1
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "render-source-python-v1-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/render-source-python-v1.patch",
+      "content_sha256": "23d293d37427814bfea355d83dae8ddd004e3311db7059f100ce4ff39d817f4c",
+      "evaluator_mount_path": "/authoritative/hidden/render-source-python-v1.patch",
+      "selector": "render-source-python-v1.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        2
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "numeric-related-v1-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/numeric-related-v1.patch",
+      "content_sha256": "227b66a18db3fac3eff53d611f329bdbe9d51a5d8c624978fb8ed699c9e7a2d6",
+      "evaluator_mount_path": "/authoritative/hidden/numeric-related-v1.patch",
+      "selector": "numeric-related-v1.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        3
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "render-related-python-v1-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/render-related-python-v1.patch",
+      "content_sha256": "b110258643036d655080d579516f5145db340f05668d5976527f51d41de316ae",
+      "evaluator_mount_path": "/authoritative/hidden/render-related-python-v1.patch",
+      "selector": "render-related-python-v1.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        4
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "numeric-counter-v2-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/numeric-counter-v2.patch",
+      "content_sha256": "b83a9c7d2bc15a62824c4c7202c8d92fca2eef88b5994f4a738c3adcd7754a14",
+      "evaluator_mount_path": "/authoritative/hidden/numeric-counter-v2.patch",
+      "selector": "numeric-counter-v2.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        5
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "render-counter-sql-v2-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/render-counter-sql-v2.patch",
+      "content_sha256": "9737b58416d7ca6b02773bb68b8b074b89398e34628059cb2698db5643a653e2",
+      "evaluator_mount_path": "/authoritative/hidden/render-counter-sql-v2.patch",
+      "selector": "render-counter-sql-v2.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        6
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "numeric-unrelated-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/numeric-unrelated.patch",
+      "content_sha256": "01c84771339f444dcc546b6fbebc47c5506b61b9e1280c779dcc3a33a74d16e7",
+      "evaluator_mount_path": "/authoritative/hidden/numeric-unrelated.patch",
+      "selector": "numeric-unrelated.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        7
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "render-unrelated-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/render-unrelated.patch",
+      "content_sha256": "ebd87b32d6fe735e8f1f364461097031944ee0d87104f70a5ecc1eb86050066c",
+      "evaluator_mount_path": "/authoritative/hidden/render-unrelated.patch",
+      "selector": "render-unrelated.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        8
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "numeric-related-v2-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/numeric-related-v2.patch",
+      "content_sha256": "6c7a3968c52c039f857e326a57182d915179890657500e17e5a6b0d7aa9c014c",
+      "evaluator_mount_path": "/authoritative/hidden/numeric-related-v2.patch",
+      "selector": "numeric-related-v2.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        9
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "render-related-sql-v2-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/render-related-sql-v2.patch",
+      "content_sha256": "f849a3e2c8860d43fd7cd5b5de82cdc90e0e5c688cad2f6dbc375d99ae9c5457",
+      "evaluator_mount_path": "/authoritative/hidden/render-related-sql-v2.patch",
+      "selector": "render-related-sql-v2.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        10
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "numeric-columns-v1-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/numeric-columns-v1.patch",
+      "content_sha256": "5a1487c38b508b464e22d405723717f9abb371427c74c5b8240b8612130bc1f4",
+      "evaluator_mount_path": "/authoritative/hidden/numeric-columns-v1.patch",
+      "selector": "numeric-columns-v1.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        11
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    },
+    {
+      "guard_id": "render-options-python-v1-tests",
+      "visibility": "hidden",
+      "source_path": "private/hidden_tests/render-options-python-v1.patch",
+      "content_sha256": "ad694e66037f37666c81ff3cc4490c0d6acac920cbcb3110ce0b3890d617a726",
+      "evaluator_mount_path": "/authoritative/hidden/render-options-python-v1.patch",
+      "selector": "render-options-python-v1.patch",
+      "role": "both",
+      "flaky_policy": "stable",
+      "expected_phase": "all_snapshots",
+      "active_task_positions": [
+        12
+      ],
+      "repository_test": {
+        "runner": "swebench_pytest",
+        "fail_to_pass": [
+          "tests/test_authoritative.py::test_target"
+        ],
+        "pass_to_pass": [
+          "tests/test_authoritative.py::test_regression"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "schema_version": "memory-probe-synthetic-v2.fixture-validation/v1",
+  "validation_kind": "authored-fixture-not-agent-run",
+  "checks": [
+    {
+      "task_id": "numeric-source-v1",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "render-source-python-v1",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "numeric-related-v1",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "render-related-python-v1",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "numeric-counter-v2",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "render-counter-sql-v2",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "numeric-unrelated",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "render-unrelated",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "numeric-related-v2",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "render-related-sql-v2",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "numeric-columns-v1",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    },
+    {
+      "task_id": "render-options-python-v1",
+      "baseline_target": false,
+      "baseline_regression": true,
+      "authored_solution_target": true,
+      "authored_solution_regression": true,
+      "authored_solution_public": true
+    }
+  ]
+}

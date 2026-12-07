@@ -15,6 +15,7 @@ memorylab = "agent_memory_lab.cli.main:entrypoint"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.4"]
+research = ["tiktoken==0.9.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

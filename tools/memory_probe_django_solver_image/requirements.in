@@ -1,0 +1,3 @@
+# Public dependencies needed by the selected Django 4.0 source checkout.
+asgiref==3.8.1
+sqlparse==0.5.3

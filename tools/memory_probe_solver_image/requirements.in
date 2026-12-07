@@ -1,0 +1,24 @@
+# Public dependencies only; never install SymPy or Sphinx themselves.
+# Repository imports must resolve to the active candidate in /workspace.
+pytest==8.3.5
+mpmath==1.3.0
+Jinja2==3.0.3
+MarkupSafe==2.1.5
+docutils==0.17.1
+Babel==2.9.1
+Pygments==2.19.1
+snowballstemmer==2.2.0
+alabaster==0.7.12
+imagesize==1.4.1
+requests==2.32.3
+setuptools==75.8.2
+packaging==24.2
+sphinxcontrib-applehelp==1.0.2
+sphinxcontrib-devhelp==1.0.2
+sphinxcontrib-jsmath==1.0.1
+sphinxcontrib-htmlhelp==2.0.1
+sphinxcontrib-serializinghtml==1.1.5
+sphinxcontrib-qthelp==1.0.3
+html5lib==1.1
+pytest-cov==6.0.0
+cython==3.0.12

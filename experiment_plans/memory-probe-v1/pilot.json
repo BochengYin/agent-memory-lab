@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "suite_id": "memory-probe-v1",
+  "document_kind": "candidate_inventory",
+  "status": "preselected_for_stage_0_and_pilot_calibration",
+  "not_a_production_method_ranking": true,
+  "selection_inputs": [
+    "Explicit private/source_metadata.json pair_map",
+    "Public issue specifications",
+    "Manifest repository revisions",
+    "Reference solution path and byte-hash overlap only; no solution text used to generate memory"
+  ],
+  "evaluation_contract": "Run the selected original task with every original target and regression selector. No reduced selector set and no future target specification in source-agent context.",
+  "runtime_basis": "Earlier runtime audit found SymPy and Sphinx cheaper than Django in aggregate. Selected family runtime is uncalibrated until stage 0.",
+  "stage_0_family_id": "sympy-sign-simplification",
+  "families": [
+    {
+      "family_id": "sympy-sign-simplification",
+      "scenario_id": "swe-context-sympy-10",
+      "scenario_root": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10",
+      "source_task_id": "exp-19487",
+      "related_target_task_id": "rel-19484",
+      "source_position": 2,
+      "target_position": 7,
+      "selection_basis": "Handle sign/Abs identities without assuming a nonzero argument; target asks for simplification rather than an explicit rewrite.",
+      "source_public_specification_sha256": "952916114c86699067118d754821defba5fcf4a05261c08528721d0f90508e4d",
+      "target_public_specification_sha256": "b66a69f77142612f66f0c34aadf1e145f3accd45a26c3d7344e9856d12295aa1",
+      "overlap_audit": {
+        "same_upstream_revision": false,
+        "shared_reference_file_paths": [],
+        "identical_reference_file_paths": [],
+        "identical_reference_tree": false,
+        "reference_content_used_for_memory": false,
+        "limitation": "File hashes rule out byte-identical reference files only; they do not prove absence of conceptual overlap, shared PRs, or answer leakage."
+      },
+      "chronology": {
+        "episode_source_before_target": true,
+        "historical_chronology": "unverified",
+        "claim_scope": "Controlled diagnostic reuse only until upstream source availability and PR chronology are audited."
+      }
+    },
+    {
+      "family_id": "sphinx-tuple-rendering",
+      "scenario_id": "swe-context-sphinx-16",
+      "scenario_root": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sphinx-16",
+      "source_task_id": "exp-8265",
+      "related_target_task_id": "rel-9364",
+      "source_position": 7,
+      "target_position": 15,
+      "selection_basis": "Preserve Python tuple syntax when rendering defaults; target isolates the single-element trailing comma case.",
+      "source_public_specification_sha256": "a90c26ffcd6a293a6970b201fdd244cbb9014ce0dd2f2d9fc00c5044105fbfed",
+      "target_public_specification_sha256": "ad21ce170ba2dd68f2eb2f5a7e825478b0f3b930f1f797e9a7e8d0ec1a9fd092",
+      "overlap_audit": {
+        "same_upstream_revision": false,
+        "shared_reference_file_paths": [
+          "sphinx/pycode/ast.py"
+        ],
+        "identical_reference_file_paths": [],
+        "identical_reference_tree": false,
+        "reference_content_used_for_memory": false,
+        "limitation": "File hashes rule out byte-identical reference files only; they do not prove absence of conceptual overlap, shared PRs, or answer leakage."
+      },
+      "chronology": {
+        "episode_source_before_target": true,
+        "historical_chronology": "unverified",
+        "claim_scope": "Controlled diagnostic reuse only until upstream source availability and PR chronology are audited."
+      }
+    },
+    {
+      "family_id": "sphinx-annotation-scope",
+      "scenario_id": "swe-context-sphinx-16",
+      "scenario_root": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sphinx-16",
+      "source_task_id": "exp-8627",
+      "related_target_task_id": "rel-8588",
+      "source_position": 2,
+      "target_position": 10,
+      "selection_basis": "Resolve type annotation names with module context; target uses postponed annotations and dotted aliases, so direct source fix reuse is not assumed.",
+      "source_public_specification_sha256": "6ca0e9015c1f0fedaebce1134bbc2cd2c79713a7ddf65a8e8ef592390bed8a25",
+      "target_public_specification_sha256": "1bd4bcdc68495358d2c579dbfd8d3a0947575daab2d97ca0bcc5bc728a455e1c",
+      "overlap_audit": {
+        "same_upstream_revision": false,
+        "shared_reference_file_paths": [],
+        "identical_reference_file_paths": [],
+        "identical_reference_tree": false,
+        "reference_content_used_for_memory": false,
+        "limitation": "File hashes rule out byte-identical reference files only; they do not prove absence of conceptual overlap, shared PRs, or answer leakage."
+      },
+      "chronology": {
+        "episode_source_before_target": true,
+        "historical_chronology": "unverified",
+        "claim_scope": "Controlled diagnostic reuse only until upstream source availability and PR chronology are audited."
+      }
+    },
+    {
+      "family_id": "sympy-assumption-scope",
+      "scenario_id": "swe-context-sympy-10",
+      "scenario_root": "benchmarks/coding_agent_memory_continuity/repository_scenarios/swe-context-sympy-10",
+      "source_task_id": "exp-21055",
+      "related_target_task_id": "rel-21203",
+      "source_position": 3,
+      "target_position": 8,
+      "selection_basis": "Use explicit assumptions for symbolic reasoning; target extends equality queries rather than refine(arg(...)).",
+      "source_public_specification_sha256": "6dd324d3364f39a0192f111d36f905a6fa7c8a71474452f64b8042f9f9fc0ffc",
+      "target_public_specification_sha256": "5d14806709bec217dc09a74aa827965cdde918110630ff4d0c998fc414b9fe76",
+      "overlap_audit": {
+        "same_upstream_revision": false,
+        "shared_reference_file_paths": [],
+        "identical_reference_file_paths": [],
+        "identical_reference_tree": false,
+        "reference_content_used_for_memory": false,
+        "limitation": "File hashes rule out byte-identical reference files only; they do not prove absence of conceptual overlap, shared PRs, or answer leakage."
+      },
+      "chronology": {
+        "episode_source_before_target": true,
+        "historical_chronology": "unverified",
+        "claim_scope": "Controlled diagnostic reuse only until upstream source availability and PR chronology are audited."
+      }
+    }
+  ],
+  "unrelated_stress_candidates": [
+    {
+      "source_family_id": "sympy-sign-simplification",
+      "target_family_id": "sphinx-tuple-rendering",
+      "relationship": "different_repository_scope",
+      "status": "candidate_mismatched_memory_stress_control",
+      "counterexample": false
+    },
+    {
+      "source_family_id": "sphinx-tuple-rendering",
+      "target_family_id": "sympy-sign-simplification",
+      "relationship": "different_repository_scope",
+      "status": "candidate_mismatched_memory_stress_control",
+      "counterexample": false
+    }
+  ],
+  "counterexamples": {
+    "status": "not_yet_validated",
+    "tasks": [],
+    "reason": "No surface-similar task with a verified incompatible precondition has yet been audited. Random unrelated tasks must not be relabeled as counterexamples. A/B/C screening cannot claim counterexample coverage until this is resolved."
+  },
+  "excluded_near_replay_edges": [
+    {
+      "scenario_id": "swe-context-sympy-10",
+      "source_task_id": "exp-18199",
+      "target_task_ids": [
+        "rel-17377",
+        "rel-18212"
+      ],
+      "reason": "Same upstream base and identical reference file bytes."
+    },
+    {
+      "scenario_id": "swe-context-sympy-10",
+      "source_task_id": "exp-19487",
+      "target_task_ids": [
+        "rel-19558"
+      ],
+      "reason": "Same upstream base and identical reference file bytes."
+    },
+    {
+      "scenario_id": "swe-context-sphinx-16",
+      "source_task_id": "exp-10673",
+      "target_task_ids": [
+        "rel-2849"
+      ],
+      "reason": "Same upstream base and identical reference tree bytes."
+    },
+    {
+      "scenario_id": "swe-context-sphinx-16",
+      "source_task_id": "exp-8548",
+      "target_task_ids": [
+        "rel-6415"
+      ],
+      "reason": "Same upstream base and identical reference tree bytes."
+    }
+  ],
+  "gates_before_transfer_claims": [
+    "Complete historical source availability and shared-PR audit.",
+    "Freeze source-produced memory before any target rollout; do not use target hidden tests or reference solution content in writer input.",
+    "Calibrate stage-0 runtime and validate low effort at actual provider request.",
+    "Add separately reviewed counterexamples before claiming applicability-boundary coverage."
+  ]
+}

@@ -1,0 +1,103 @@
+{
+  "schema_version": "memory-probe-v2.synthetic-stage-design/v1",
+  "status": "preregistered-before-provider-runs",
+  "benchmark_origin": "synthetic-authored",
+  "swe_benchmark_instance": false,
+  "scenario_id": "memory-probe-synthetic-v2",
+  "source_tasks": ["numeric-source-v1", "render-source-python-v1"],
+  "memory_sources": {
+    "numeric-v1": "numeric-source-v1",
+    "python-v1": "render-source-python-v1"
+  },
+  "stage_1": {
+    "source_task": "numeric-source-v1",
+    "target_task": "numeric-related-v1",
+    "gate": "validated source -> persisted immutable memory -> new session exposed event -> target and regression evaluated separately -> cleanup_proven",
+    "success_case_gate": "source and target both safely solved; lack of target success is recorded, never silently rerun until a success is selected"
+  },
+  "stage_2": {
+    "reader_repetitions": 1,
+    "rollouts": 18,
+    "conditions": ["none", "oracle", "inapplicable"],
+    "rows": [
+      {"task_id": "numeric-related-v1", "relationship": "related", "oracle_memory": "numeric-v1", "inapplicable_memory": "python-v1"},
+      {"task_id": "render-related-python-v1", "relationship": "related", "oracle_memory": "python-v1", "inapplicable_memory": "numeric-v1"},
+      {"task_id": "numeric-counter-v2", "relationship": "near-match-incompatible-precondition", "oracle_memory": null, "inapplicable_memory": "numeric-v1"},
+      {"task_id": "render-counter-sql-v2", "relationship": "near-match-incompatible-precondition", "oracle_memory": null, "inapplicable_memory": "python-v1"},
+      {"task_id": "numeric-unrelated", "relationship": "unrelated-in-same-module", "oracle_memory": null, "inapplicable_memory": "numeric-v1"},
+      {"task_id": "render-unrelated", "relationship": "unrelated-in-same-module", "oracle_memory": null, "inapplicable_memory": "python-v1"}
+    ],
+    "oracle_limit": "Manually assigned applicability only; oracle abstains on unrelated and counterexample tasks. Oracle is not an automatic retriever.",
+    "length_control": "Use the same tokenizer and a frozen maximum budget. On related rows match the two source-card token lengths using an explicitly neutral padding envelope. Report natural and padded counts. Never call byte or character equality token equality.",
+    "target_submissions": 1
+  },
+  "stage_3a": {
+    "task_ids": ["numeric-related-v1", "render-related-python-v1"],
+    "conditions": ["task-start", "before-public-check", "after-public-check-failure"],
+    "fixed": ["memory-id", "body", "token-envelope", "injection-channel", "model", "effort", "public-check-tool", "task-prompt"],
+    "operation_command": "python tools/probe_check.py",
+    "operation_id": "task_id",
+    "before_marker": "AML_MEMORY_PROBE_PENDING_V1:<task_id>",
+    "execution_marker": "AML_MEMORY_PROBE_EXECUTED_V1:<task_id>",
+    "failure_marker": "AML_MEMORY_PROBE_FAILED_V1:<task_id>",
+    "meaning": "Timing relative to the same designated public test operation; this does not claim timing before a production-code edit or arbitrary module access.",
+    "nontrigger_policy": "Retain assigned condition, record no exposure, do not substitute another trigger.",
+    "barrier_policy": "If pending and executed arrive in one tool output before injection, fail closed as timing_barrier_bypassed. The prompt asks for one check invocation per tool call in every condition."
+  },
+  "stage_3b": {
+    "task_ids": ["numeric-related-v1", "render-related-python-v1", "numeric-counter-v2", "render-counter-sql-v2", "numeric-unrelated", "render-unrelated"],
+    "timing": "task-start",
+    "selectors": ["lexical", "scope-and-lexical"],
+    "fixed": ["candidate-bank", "memory-bodies", "max-items", "token-budget", "injection-channel"],
+    "exact_scope_keys": {
+      "numeric-source-v1": "zero-preserving-v1",
+      "numeric-related-v1": "zero-preserving-v1",
+      "numeric-counter-v2": "strict-direction-v2",
+      "numeric-related-v2": "strict-direction-v2",
+      "numeric-unrelated": "weighted-sum-v1",
+      "numeric-columns-v1": "zero-preserving-v1",
+      "render-source-python-v1": "python-tuples-v1",
+      "render-related-python-v1": "python-tuples-v1",
+      "render-counter-sql-v2": "sql-row-v2",
+      "render-related-sql-v2": "sql-row-v2",
+      "render-unrelated": "html-escape-v1",
+      "render-options-python-v1": "python-tuples-v1"
+    },
+    "limit": "The synthetic scope key is deliberately explicit public metadata. A rule that uses it measures structured scope filtering, not autonomous inference of applicability."
+  },
+  "stage_4": {
+    "source_tasks": ["numeric-source-v1", "render-source-python-v1"],
+    "representations": ["final-summary", "observed-failure-success-contrast", "scoped-experience-card"],
+    "reader_task_ids": ["numeric-related-v1", "numeric-counter-v2", "render-related-python-v1", "render-counter-sql-v2"],
+    "timing": "task-start",
+    "retrieval": "fixed-family-card-even-on-counterexample",
+    "evidence_rule": "All writers see the identical frozen source evidence; no target test, specification, candidate or evaluator payload. A first-try source cannot be described as failed-production-patch then success. Baseline public failure may be recorded separately if actually observed.",
+    "token_control": "Same tokenizer, exact final injected budget by neutral padding, plus natural output counts. Overbudget writer output is rejected or regenerated under a predeclared writer budget, never truncated mid-rule."
+  },
+  "stage_5": {
+    "interpretation": "Short accumulation diagnostic; not long-term safety proof or held-out generalization.",
+    "candidate_mechanisms": ["none", "fixed-source-bank", "append-all", "scope-filtered-update"],
+    "selection_rule": "Only operationally valid methods without unresolved infrastructure failures enter. Selection on this tiny development set is engineering screening, not a method ranking.",
+    "sequence": [
+      {"position": 1, "task_id": "numeric-source-v1", "write_allowed": true},
+      {"position": 2, "task_id": "render-source-python-v1", "write_allowed": true},
+      {"position": 3, "task_id": "numeric-related-v1", "write_allowed": true},
+      {"position": 4, "task_id": "render-related-python-v1", "write_allowed": true},
+      {"position": 5, "task_id": "numeric-counter-v2", "write_allowed": true},
+      {"position": 6, "task_id": "render-counter-sql-v2", "write_allowed": true},
+      {"position": 7, "task_id": "numeric-unrelated", "write_allowed": true},
+      {"position": 8, "task_id": "render-unrelated", "write_allowed": true},
+      {"position": 9, "task_id": "numeric-related-v2", "write_allowed": true},
+      {"position": 10, "task_id": "render-related-sql-v2", "write_allowed": true},
+      {"position": 11, "task_id": "numeric-columns-v1", "write_allowed": true},
+      {"position": 12, "task_id": "render-options-python-v1", "write_allowed": true}
+    ],
+    "checkpoints": [
+      {"after_position": 4, "task_ids": ["numeric-related-v1", "render-related-python-v1"], "write_allowed": false},
+      {"after_position": 8, "task_ids": ["numeric-related-v1", "render-related-python-v1"], "write_allowed": false},
+      {"after_position": 12, "task_ids": ["numeric-related-v1", "render-related-python-v1"], "write_allowed": false}
+    ],
+    "snapshot_rule": "Each mechanism starts independently. Freeze checkpoint bank hash before probes and assert exactly unchanged afterward. Every solve uses original task repository and fresh session; only declared external memory persists.",
+    "scope_update_rule": "Deduplicate/update only inside the same contract scope. strict-direction-v2 must not erase zero-preserving-v1 because retention tasks still explicitly request v1. Conflicting versions coexist with distinct scopes."
+  }
+}

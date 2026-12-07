@@ -109,6 +109,9 @@ def main(
             return _resume(arguments, stdout, formal_runtime_loader)
         if arguments.command == "replay-attempt":
             return _replay_attempt(arguments, stdout)
+        if arguments.command == "memory-probe":
+            from agent_memory_lab.experiment_orchestrator.memory_probe_cli import handle_memory_probe
+            return handle_memory_probe(arguments, stdout=stdout)
         if arguments.command == "learning-closed-loop":
             return _run_learning_closed_loop(arguments, stdout)
     except (OSError, ValueError, FormalRunExecutionError) as error:
@@ -127,6 +130,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Plan, validate, execute, score, and report Agent Memory Lab experiments.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    from agent_memory_lab.experiment_orchestrator.memory_probe_cli import add_memory_probe_parser
+    add_memory_probe_parser(commands)
 
     validate_suite = commands.add_parser(
         "validate-suite",
